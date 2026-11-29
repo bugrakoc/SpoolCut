@@ -15,13 +15,20 @@ Effects, transitions and multitrack compositing are outside that workflow.
 
 ## Download and run
 
-Get an AppImage for Fedora 44 x86-64 or a portable ZIP for Windows 11
-x86-64 from [GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-Use the 0.4.x release for public testing.
-The packages include Qt, libmpv, FFmpeg and FFprobe. Other Linux
-distributions are welcome to test the AppImage or build from source.
+Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
+[GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
+Use the 0.4.x release for public testing. The packages include Qt, libmpv,
+FFmpeg and FFprobe.
 
-- **Fedora.** Make the AppImage executable and open it. It adds a SpoolCut
+The Linux AppImage is built on Debian 13 and tested on Fedora 44.
+It is not restricted to Fedora; compatibility with other distributions
+is not yet verified and depends on host system and graphics libraries.
+Tests on other Linux distributions (including Debian, Ubuntu, Linux Mint
+and Arch Linux) are welcome, as are source-build reports.
+The 0.4.0 AppImage filename includes `Fedora` because Fedora 44 was the
+validated target; it is the Linux download.
+
+- **Linux.** Make the AppImage executable and open it. It adds a SpoolCut
   application launcher on first run. If you move it, run it from the new
   location to update the launcher. Use `--appimage-extract-and-run` if
   FUSE is unavailable.
@@ -92,7 +99,7 @@ cropped into two compatible test clips.
 ## Command line
 
 Use `spoolcut` from a CMake build, launch the AppImage with `--cli` on
-Fedora, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
+Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 
 ```sh
 spoolcut inspect camera-a.mp4
