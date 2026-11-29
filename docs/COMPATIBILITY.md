@@ -3,6 +3,29 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.5.0-rc.1
+
+| OS and session | Package | Test scope |
+| --- | --- | --- |
+| Debian 13, Qt offscreen | Native source build | Local core and desktop tests cover AAC-LC, PCM, mixed-container timelines and verified MKV, MP4 and MOV export. |
+| Fedora KDE Plasma / Wayland and Windows 11 | AppImage and portable ZIP | Maintainer checks pending. |
+
+The 0.5.0 AppImage build measured a minimum glibc symbol version of
+2.39. The host also provides the GL/EGL, DRM/GBM, Vulkan and Wayland
+libraries listed in the build's ABI report.
+
+| Host distribution | Display | Renderer | Automated package result |
+| --- | --- | --- | --- |
+| Fedora 44 | Headless Weston / Wayland | Software and Mesa OpenGL | Passed |
+| Debian 13 | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+| Ubuntu 24.04 | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+| Arch Linux rolling | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+
+These runs used the same relocated AppImage and bundled media tools.
+They covered mixed-container import and verified AAC export to MKV,
+MP4 and MOV. Hardware drivers and physical desktops require their own
+test evidence. [Hosted AppImage checks](https://github.com/bugrakoc/SpoolCut/actions/runs/46270971121)
+
 ## 0.4.x
 
 ### Maintainer-tested

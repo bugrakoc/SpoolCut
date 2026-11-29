@@ -13,19 +13,19 @@ for observed results. No automatic telemetry.
 
 ### Input, timeline and audio
 
-- [ ] Accept MKV input in addition to MP4 and MOV. Detect the actual
+- [x] Accept MKV input in addition to MP4 and MOV. Detect the actual
   demuxer/container rather than trusting extensions. Initially retain
   the supported H.264 and HEVC video scope, one video and one audio stream,
   safe closed-IDR boundaries and explicit rejection of unsupported data.
   Handle Matroska timestamps, coarse time bases, codec identifiers,
   decoder configuration and packet positions/lacing safely; use demuxed
   payloads where raw file offsets are not reliable.
-- [ ] Accept 24-bit little-endian PCM (pcm_s24le) in addition to AAC-LC
+- [x] Accept 24-bit little-endian PCM (pcm_s24le) in addition to AAC-LC
   in compatible containers. Trim at sample boundaries and preserve the
   original sample bytes, without an audio encoder. Keep complete AAC
   frames within selected video intervals and preserve the existing
   restrictions on unsafe boundaries, gaps and side data.
-- [ ] Allow different supported input containers on a single timeline
+- [x] Allow different supported input containers on a single timeline
   when their elementary streams are demonstrably compatible. Compare
   normalized codec configuration (e.g. AVC/HEVC parameter sets and AAC
   configuration), dimensions, profile, pixel/color properties,
@@ -36,7 +36,7 @@ for observed results. No automatic telemetry.
   necessary; reject ambiguous or unrepresentable timing, including MKV
   timestamp rounding and AAC priming/skip-sample cases that cannot be
   proved safe. Existing projects retain source-specific PTS semantics.
-- [ ] Allow different audio codecs and incompatible sources in the media
+- [x] Allow different audio codecs and incompatible sources in the media
   bin; reject incompatible timeline additions with an actionable error
   naming both codecs or differing stream properties, leaving the timeline
   unchanged. Validate again at export. Show audio codec alongside video
@@ -45,7 +45,7 @@ for observed results. No automatic telemetry.
 
 ### Export
 
-- [ ] Offer MKV, MP4 and MOV export via a shared core capability check.
+- [x] Offer MKV, MP4 and MOV export via a shared core capability check.
   Keep MKV as the default where valid. Determine allowed output formats
   from the actual timeline streams, codec configuration, timing and the
   bundled FFmpeg muxer capabilities, not input filename extensions.
@@ -53,11 +53,11 @@ for observed results. No automatic telemetry.
   timelines cannot export. Apply the same check to the CLI and recheck
   at export. Reject an incompatible extension or explicit format rather
   than silently switching containers or codecs.
-- [ ] Initially validate H.264/HEVC + AAC-LC for all three formats and
+- [x] Initially validate H.264/HEVC + AAC-LC for all three formats and
   H.264/HEVC + pcm_s24le for MKV and MOV; enable PCM in MP4 only if the
   exact muxer/codec representation and interoperability are demonstrated
   by tests. Do not infer support from a successful mux alone.
-- [ ] Generalize staging and verification for each output muxer, including
+- [x] Generalize staging and verification for each output muxer, including
   container-specific timestamp resolution, edit lists, stream tags and
   codec configuration. Explicitly use stream copy; allow only proven
   lossless packet framing/metadata changes, not encoders, resampling,
@@ -78,7 +78,7 @@ for observed results. No automatic telemetry.
 
 ### Linux distribution compatibility
 
-- [ ] Rename future AppImage and checksum assets and CI artifacts to
+- [x] Rename future AppImage and checksum assets and CI artifacts to
   SpoolCut-<version>-Linux-x86_64.AppImage (and matching names); update
   package scripts, smoke tests, release publication tooling, documentation
   and source/checksum verification together. Preserve immutable 0.4.0

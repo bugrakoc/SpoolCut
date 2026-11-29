@@ -23,13 +23,10 @@ Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
 Use the 0.4.x release for public testing. The packages include Qt, libmpv,
 FFmpeg and FFprobe.
 
-The Linux AppImage is built on Debian 13 and tested on Fedora 44.
-It is not restricted to Fedora; compatibility with other distributions
-is not yet verified and depends on host system and graphics libraries.
-Tests on other Linux distributions (including Debian, Ubuntu, Linux Mint
-and Arch Linux) are welcome, as are source-build reports.
-The 0.4.0 AppImage filename includes `Fedora` because Fedora 44 was the
-validated target; it is the Linux download.
+The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
+filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
+0.4.0 download retains its original filename. See the
+[compatibility matrix](docs/COMPATIBILITY.md) for observed host and renderer results.
 
 - **Linux.** Make the AppImage executable and open it. It adds a SpoolCut
   application launcher on first run. If you move it, run it from the new
@@ -61,7 +58,7 @@ The captures show the Qt application running the 0.4.0 candidate with
 [MDN's flower sample](https://github.com/mdn/interactive-examples/blob/9991b045e1561681d3ffc66215b92f68531ec97b/live-examples/media/cc0-videos/flower.mp4),
 cropped into two compatible test clips.
 
-1. Import MP4 or MOV files. Drag a bin item to the timeline or double-click
+1. Import MKV, MP4 or MOV files in 0.5.0. Drag a bin item to the timeline or double-click
    it to append it. Drag clip bodies to reorder them and drag their edges to
    trim. SpoolCut keeps the timeline gapless.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
@@ -74,26 +71,35 @@ cropped into two compatible test clips.
 4. Save your sequence as a SpoolCut JSON project. If a source moves, select
    it in the bin and choose **Relink source**. SpoolCut checks the existing
    cuts against the replacement before restoring playback.
-5. Choose **Export Matroska** to write a new MKV. The status bar shows
+5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
+   The format picker explains disabled options. The status bar shows
    planning, copying, joining and verification. **Cancel operation** stops
-   the active export or media inspection.
+   the active export or media inspection. In 0.4.x, use **Export Matroska**.
 
-### Supported footage
+### Supported footage in 0.5.0
 
-- MP4 or MOV with one H.264 (`avc1`) or HEVC (`hvc1`) video track and one
-  AAC-LC audio track. Version 0.4.0 rejects files with PCM audio, including
-  24-bit PCM in MOV, even in an empty project. Clips in a sequence must
-  share stream properties and decoder configuration. Extra tracks such
-  as subtitles and timecode are omitted. Other video tags, additional
-  audio tracks and stream side data such as a display rotation matrix
-  are unsupported.
+| Timeline streams | MKV export | MP4 export | MOV export |
+| --- | --- | --- | --- |
+| H.264 or HEVC with AAC-LC | Yes | Yes | Yes |
+| H.264 or HEVC with 24-bit little-endian PCM | Yes | Disabled | Yes |
+
+- Import one H.264 (`avc1`) or HEVC (`hvc1`) video track and one AAC-LC
+  or mono/stereo 24-bit little-endian PCM audio track. In MKV, AVC/HEVC
+  parameter sets must be in the decoder configuration. Extra tracks such as
+  subtitles and timecode are omitted. Additional audio tracks and stream
+  side data such as display rotation are unsupported.
+- The media bin shows both codecs. Compatible MKV, MP4 and MOV clips can
+  share a timeline. The video decoder configuration and display properties
+  and the audio codec, sample rate and channel layout must match.
 - Video cuts use closed IDRs that partition presentation order. The out
-  point is exclusive. Source end is usable when the final displayed frame
-  and audio range pass validation. Discarded, corrupt or otherwise unsafe
-  packets can disqualify a cut.
-- Export copies packets and keeps complete AAC frames inside each video
-  range. Audio may differ briefly at joins when cut points fall between AAC
-  frames. MKV packet timestamps round to milliseconds.
+  point is exclusive. SpoolCut rejects cuts with ambiguous timing, corrupt
+  packets, unsupported priming or padding, or audio that does not cover
+  the video interval closely enough.
+- Export keeps complete AAC-LC frames within each clip, so small gaps
+  can occur where cuts fall between AAC frames. PCM cuts use sample boundaries
+  and the exact sample bytes are preserved. SpoolCut rejects PCM joins that
+  would introduce a sample gap or overlap. Matroska timestamps have
+  millisecond precision in the tested muxer.
 - SpoolCut verifies the staged output before publication and preserves
   existing destinations. Allow space for the staged clips and joined file.
   Linux requires hard-link support in the destination folder. Windows uses
@@ -106,7 +112,7 @@ Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 
 ```sh
 spoolcut inspect camera-a.mp4
-spoolcut inspect camera-b.mp4
+spoolcut inspect camera-b.mkv
 spoolcut plan timeline.spoolcut.json
 spoolcut export timeline.spoolcut.json output.mkv
 ```
@@ -126,8 +132,10 @@ are examples.
 }
 ```
 
-`plan` reports the effective timeline in microseconds. Press Ctrl+C to
-cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
+`plan` reports the effective timeline in microseconds and lists the selected
+PCM sample ranges when present. In 0.5.0 the output suffix (`.mkv`, `.mp4`
+or `.mov`) selects the container and the CLI applies the same format checks
+as the editor. Press Ctrl+C to cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
 then on PATH. Set `SPOOLCUT_FFMPEG` and `SPOOLCUT_FFPROBE` to use specific
 executables.
 

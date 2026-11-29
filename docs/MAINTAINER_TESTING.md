@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.4.0-rc.1
+# Maintainer regression checklist for 0.5.0-rc.1
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -43,14 +43,21 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   46.785 s. Verify picture, sound and tail duration in VLC or another player.
 - [ ] Play through several joins in the default renderer. Note stutters
   or glitches and retest the known joins in Fedora software preview.
-- [ ] Reopen a pre-0.4.0 project and confirm its clip order and cuts. Save
+- [ ] Reopen a known 0.4.0 project and confirm its clip order and cuts. Save
   and reopen paths with spaces and Unicode. Compare expected and exported
   content across joins.
+- [ ] Repeat with a compatible MKV and MP4 or MOV on one timeline. Check
+  that AAC-LC appears in the media bin. Export as MKV, MP4 and MOV, then
+  verify picture, sound and joins in VLC or another regular player.
+- [ ] Import your native 24-bit PCM MOV and another compatible PCM clip.
+  Trim at a safe video cut and play through a join. Export to MKV and MOV.
+  Confirm that MP4 is disabled with a reason and that adding an AAC-LC
+  clip to the PCM timeline is rejected while both items stay in the bin.
 - [ ] Rename a source while the project is closed, then reopen. Confirm
   the missing styling in the bin and timeline and the relink message in
   preview. Relink and confirm the existing window resumes playback.
   Repeat with a source that disappears before playback reaches its join.
-- [ ] Cancel an export after it starts and confirm that no final MKV or
+- [ ] Cancel an export after it starts and confirm that no final output or
   staging files remain. Attempt export to a pre-existing destination and
   confirm the existing file is preserved. On the Windows VM, repeat export
   to the previously tested VirtIO share if available.
