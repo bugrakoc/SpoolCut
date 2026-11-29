@@ -14,9 +14,10 @@ SpoolCut 0.4.0 opens public testing on Linux and Windows.
 
 ### Downloads
 
-- **Fedora 44 x86-64.** Make the AppImage executable and open it. Use
+- **Linux x86-64 (AppImage tested on Fedora 44).** Make the AppImage executable and open it. Use
   `--appimage-extract-and-run` if FUSE is unavailable. Preview defaults
-  to OpenGL with a software fallback.
+  to OpenGL with a software fallback. Other distributions are welcome to
+  test the AppImage; the published filename includes `Fedora`.
 - **Windows 11 x86-64.** Extract the portable ZIP and open
   `SpoolCut/bin/SpoolCut.exe`. Preview defaults to software, with
   OpenGL available as an opt-in.

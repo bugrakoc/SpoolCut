@@ -28,9 +28,7 @@ problem**, cite the bug, and say which workflow and version it affects.
 
 | SpoolCut | Tester and scope | OS and session | GPU and preview | Package | Observed result |
 | --- | --- | --- | --- | --- | --- |
-| Qt 0.2.2 | Maintainer, partial | Fedora KDE Plasma / Wayland. Fedora version unspecified in the report. | NVIDIA GeForce RTX 4070 Ti. OpenGL and forced software. | Unspecified | Editing, scrubbing, joins and the original duration-regression export passed. Missing-media detection worked. The preview message and relink behavior prompted follow-up fixes. [Report](CPP_QT_STATUS.md#maintainer-acceptance-of-qt-022) |
-| Qt 0.2.2 | Maintainer, partial | Windows 11 / QEMU | VM display adapter model unspecified. Software. | Unspecified | Main 10 HEVC preview and export, join playback, relink, and saving/reopening passed. Export to the tested VirtIO shared folder passed. [Report](CPP_QT_STATUS.md#maintainer-acceptance-of-qt-022) |
-| 0.3.0 | Maintainer acceptance and automated checks | Fedora 44 / Weston Wayland and Windows hosted runner | Hosted Mesa software OpenGL on Fedora. Windows software default. | Fedora AppImage and Windows portable ZIP | Both relocated packages passed the production smoke checks. The maintainer approved the candidate. [Release evidence](CPP_QT_STATUS.md#030-release) |
+| 0.3.0 | Maintainer acceptance and automated checks | Fedora 44 / Weston Wayland and Windows hosted runner | Hosted Mesa software OpenGL on Fedora. Windows software default. | Linux AppImage and Windows portable ZIP | Both relocated packages passed the production smoke checks. The maintainer approved the candidate. [Release candidate PR](https://github.com/bugrakoc/SpoolCut/pull/4) |
 
 ## Priority configurations still needed for 0.4.x
 

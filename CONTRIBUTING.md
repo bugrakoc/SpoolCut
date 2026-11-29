@@ -15,4 +15,4 @@ contain private paths and names.
 For a code contribution, use the [build and test instructions](README.md#build-and-test)
 and open a pull request with the behavior you changed and the checks you
 ran. Include a reproducible test for an editing or export regression.
-See the [roadmap](ROADMAP_PUBLIC_TESTING.md) for the current milestone.
+See the [roadmap](ROADMAP.md) for the current milestone.

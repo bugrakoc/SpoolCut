@@ -110,7 +110,7 @@ QString projectDirectory(const QString &projectFile);
 // Resolve paths without folding symlink-sensitive parent components on Linux.
 QString resolveProjectSource(const QString &root, const QString &path);
 
-// Match the Rust editor: store sources inside the project directory as relative paths.
+// Store sources inside the project directory as relative paths.
 QString projectSourcePath(const QString &root, const QString &path);
 
 } // namespace spoolcut

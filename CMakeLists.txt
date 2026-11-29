@@ -17,7 +17,6 @@ add_subdirectory(cpp)
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(SPOOLCUT_RUST_REFERENCE "" CACHE FILEPATH "Rust CLI built at 39cb4ee for differential tests")
 
     add_executable(spoolcut-core-tests cpp/tests/core.cpp)
     target_link_libraries(spoolcut-core-tests PRIVATE spoolcut-core)
@@ -25,14 +24,9 @@ if(BUILD_TESTING)
     add_test(NAME core-unit COMMAND spoolcut-core-tests)
 
     foreach(case avc hevc main10 vfr short-tail rejected interrupt)
-        set(reference_args)
-        if(SPOOLCUT_RUST_REFERENCE)
-            set(reference_args --reference "${SPOOLCUT_RUST_REFERENCE}")
-        endif()
         add_test(NAME stream-copy-${case}
-            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/differential.py"
-                "${case}" --cli $<TARGET_FILE:spoolcut> --core-tests $<TARGET_FILE:spoolcut-core-tests>
-                ${reference_args})
+            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/stream_copy.py"
+                "${case}" --cli $<TARGET_FILE:spoolcut> --core-tests $<TARGET_FILE:spoolcut-core-tests>)
         set_tests_properties(stream-copy-${case} PROPERTIES TIMEOUT 120)
     endforeach()
 endif()

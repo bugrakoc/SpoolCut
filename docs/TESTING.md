@@ -1,7 +1,10 @@
 # Test SpoolCut in five minutes
 
-Download the AppImage for Fedora x86-64 or the portable ZIP for Windows
-11 x86-64 from [Releases](https://github.com/bugrakoc/SpoolCut/releases).
+Download the Linux x86-64 AppImage or the Windows 11 x86-64 portable ZIP
+from [Releases](https://github.com/bugrakoc/SpoolCut/releases).
+The Linux AppImage has been tested on Fedora 44; results from other Linux
+distributions are especially welcome, including launch failures. The 0.4.0
+asset includes `Fedora` in its filename but is not restricted to Fedora.
 Use a **0.4.x** build for this campaign. The [README](../README.md#download-and-run)
 includes launch instructions and renderer settings.
 

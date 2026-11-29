@@ -8,6 +8,9 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
+The application is written entirely in native C++20 with Qt Widgets,
+with a focus on speed, responsive editing and low overhead.
+
 > **Help test SpoolCut 0.4.x.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
@@ -15,13 +18,20 @@ Effects, transitions and multitrack compositing are outside that workflow.
 
 ## Download and run
 
-Get an AppImage for Fedora 44 x86-64 or a portable ZIP for Windows 11
-x86-64 from [GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-Use the 0.4.x release for public testing.
-The packages include Qt, libmpv, FFmpeg and FFprobe. Other Linux
-distributions are welcome to test the AppImage or build from source.
+Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
+[GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
+Use the 0.4.x release for public testing. The packages include Qt, libmpv,
+FFmpeg and FFprobe.
 
-- **Fedora.** Make the AppImage executable and open it. It adds a SpoolCut
+The Linux AppImage is built on Debian 13 and tested on Fedora 44.
+It is not restricted to Fedora; compatibility with other distributions
+is not yet verified and depends on host system and graphics libraries.
+Tests on other Linux distributions (including Debian, Ubuntu, Linux Mint
+and Arch Linux) are welcome, as are source-build reports.
+The 0.4.0 AppImage filename includes `Fedora` because Fedora 44 was the
+validated target; it is the Linux download.
+
+- **Linux.** Make the AppImage executable and open it. It adds a SpoolCut
   application launcher on first run. If you move it, run it from the new
   location to update the launcher. Use `--appimage-extract-and-run` if
   FUSE is unavailable.
@@ -92,7 +102,7 @@ cropped into two compatible test clips.
 ## Command line
 
 Use `spoolcut` from a CMake build, launch the AppImage with `--cli` on
-Fedora, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
+Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 
 ```sh
 spoolcut inspect camera-a.mp4
@@ -139,11 +149,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 Set `-DSPOOLCUT_BUILD_DESKTOP=OFF` for a CLI-only build with Qt Core.
-Run the desktop tests under a graphical session, Xvfb, or Weston. Use
-`-DSPOOLCUT_RUST_REFERENCE=/path/to/reference/spoolcut` to compare output
-with the pinned [Rust/GTK reference](https://github.com/bugrakoc/SpoolCut/tree/39cb4eecef8914f187871aac2187f8f023d14e0d).
-See the [migration evidence](docs/CPP_QT_STATUS.md) for automated and
-maintainer results.
+Run the desktop tests under a graphical session, Xvfb, or Weston.
+The core regression suite checks stream-copy packet identity, decoded
+frames, timing, cancellation and rejection of unsafe input. See the
+[compatibility matrix](docs/COMPATIBILITY.md) and [roadmap](ROADMAP.md).
 
 ## Reports and privacy
 

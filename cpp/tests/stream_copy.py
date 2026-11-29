@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise the Rust regression fixtures and compare JSON and exported packets."""
+"""Verify native stream-copy behavior, packet identity and failure handling."""
 
 import argparse
 import contextlib
@@ -67,10 +67,8 @@ def frames(path):
     return [line.rsplit(b",", 1)[-1].strip() for line in decoded.splitlines() if not line.startswith(b"#")]
 
 
-def unanimous(clis, *args, cwd=None):
-    results = [json.loads(run(cli, *args, cwd=cwd)) for cli in clis]
-    assert all(result == results[0] for result in results), results
-    return results[0]
+def cli_json(cli, *args, cwd=None):
+    return json.loads(run(cli, *args, cwd=cwd))
 
 
 def save_project(path, sources, clips):
@@ -130,14 +128,14 @@ def verify_output(output, plan, source_packets, expected_frames, aligned):
     return frame_hashes, actual, info, av_offsets
 
 
-def sequence(case, root, clis, core_tests):
+def sequence(case, root, cli, core_tests):
     # Distinct payloads, same decoder configuration. Include apostrophe, Unicode, space and leading dash.
     a = root / "A's kamera görüntüsü.mp4"
     b = root / "-B camera file.mp4"
     scales = (30000, 90000) if case in {"hevc", "main10"} else (12800, 12800)
     fixture(a, case, 0, scales[0])
     fixture(b, case, 1, scales[1])
-    ia, ib = [unanimous(clis, "inspect", source) for source in (a, b)]
+    ia, ib = [cli_json(cli, "inspect", source) for source in (a, b)]
     a_cuts, b_cuts = ia["safe_in_pts"], ib["safe_in_pts"]
     assert len(a_cuts) == len(b_cuts) == 4
     gop = 2 if case == "vfr" else 3
@@ -149,7 +147,7 @@ def sequence(case, root, clis, core_tests):
     ])
     elsewhere = root / "different cwd"
     elsewhere.mkdir()
-    plan = unanimous(clis, "plan", project, cwd=elsewhere)
+    plan = cli_json(cli, "plan", project, cwd=elsewhere)
     expected_us = {"avc": 1920000, "hevc": 1601600, "main10": 1601600, "vfr": 2040000}[case]
     assert abs(plan["duration_us"] - expected_us) <= 1
     assert [entry["source"] for entry in plan["clips"]] == ["a", "b", "a"]
@@ -169,18 +167,14 @@ def sequence(case, root, clis, core_tests):
         source: [packets(path, stream) for stream in ("v:0", "a:0")]
         for source, path in (("a", a), ("b", b))
     }
-    summaries = []
-    for index, cli in enumerate(clis):
-        name = "cpp" if index == 0 else "rust"
-        output = root / f"{name} {case}.mkv"
-        run(cli, "export", project, output, cwd=elsewhere)
-        summaries.append(verify_output(output, plan, source_packets, expected, aligned=case == "avc"))
-        if case == "main10":
-            assert summaries[-1][2]["streams"][0]["profile"] == "Main 10"
-    assert all(summary == summaries[0] for summary in summaries), "differential export mismatch"
+    output = root / f"{case}.mkv"
+    run(cli, "export", project, output, cwd=elsewhere)
+    summary = verify_output(output, plan, source_packets, expected, aligned=case == "avc")
+    if case == "main10":
+        assert summary[2]["streams"][0]["profile"] == "Main 10"
 
 
-def short_tail(root, clis):
+def short_tail(root, cli):
     # A 25 fps stream ends with a 30 ms sample instead of a 40 ms sample.
     # The fragmented MOV probe can infer 40 ms for it again during joining.
     original = root / "nominal.mp4"
@@ -198,22 +192,21 @@ def short_tail(root, clis):
         "-bsf:v", "setts=duration='if(eq(N,49),300,DURATION)'",
         "-video_track_timescale", "10000", shortened,
     )
-    info = unanimous(clis, "inspect", shortened)
+    info = cli_json(cli, "inspect", shortened)
     assert info["video_end_pts"] == 19900, info
     project = root / "short tail.json"
     save_project(project, {"a": shortened.name}, [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
-    plan = unanimous(clis, "plan", project)
+    plan = cli_json(cli, "plan", project)
     assert plan["duration_us"] == 1990000
     output = root / "short tail.mkv"
-    # The Rust export is kept as a reference for the previous accepted fixtures.
-    run(clis[0], "export", project, output)
+    run(cli, "export", project, output)
     verify_output(output, plan, {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]},
                   frames(shortened), aligned=False)
     tail = probe(output, "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts,duration")
     assert tail["packets"][-1] == {"pts": 1960, "duration": 30}, tail["packets"][-1]
 
 
-def rejected(root, clis):
+def rejected(root, cli):
     source = root / "open gop.mp4"
     other = root / "different codec.mp4"
     different_audio = root / "different audio.mp4"
@@ -222,10 +215,10 @@ def rejected(root, clis):
     fixture(other, "avc", 1, 12800)
     fixture(different_audio, "avc", 1, 12800, sample_rate=44100)
     fixture(mov, "avc", 0, 12800)
-    assert len(unanimous(clis, "inspect", mov)["safe_in_pts"]) == 4
-    info = unanimous(clis, "inspect", source)
-    other_info = unanimous(clis, "inspect", other)
-    audio_info = unanimous(clis, "inspect", different_audio)
+    assert len(cli_json(cli, "inspect", mov)["safe_in_pts"]) == 4
+    info = cli_json(cli, "inspect", source)
+    other_info = cli_json(cli, "inspect", other)
+    audio_info = cli_json(cli, "inspect", different_audio)
     flagged = next(
         packet["pts"] for packet in packets(source, "v:0")
         if "K" in packet["flags"] and packet["pts"] not in info["safe_in_pts"]
@@ -248,18 +241,16 @@ def rejected(root, clis):
     ]
     for clips, message in cases:
         save_project(project, sources, clips)
-        for cli in clis:
-            run(cli, "plan", project, failure=message)
-            run(cli, "export", project, output, failure=message)
-            assert not output.exists()
+        run(cli, "plan", project, failure=message)
+        run(cli, "export", project, output, failure=message)
+        assert not output.exists()
     save_project(project, sources, [b_valid])
-    for cli in clis:
-        run(cli, "export", project, output.with_suffix(".mp4"), failure=".mkv extension")
-        output.write_bytes(b"existing")
-        run(cli, "export", project, output, failure="output already exists")
-        assert output.read_bytes() == b"existing"
-        output.unlink()
-        run(cli, "inspect", root / "missing.mp4", failure="inspecting")
+    run(cli, "export", project, output.with_suffix(".mp4"), failure=".mkv extension")
+    output.write_bytes(b"existing")
+    run(cli, "export", project, output, failure="output already exists")
+    assert output.read_bytes() == b"existing"
+    output.unlink()
+    run(cli, "inspect", root / "missing.mp4", failure="inspecting")
     assert not list(root.glob(".spoolcut-*"))
 
     if os.name != "nt":
@@ -270,9 +261,9 @@ def rejected(root, clis):
         link = link_home / "alias"
         link.symlink_to(child, target_is_directory=True)
         via_parent = link / ".."
-        assert unanimous(clis, "inspect", via_parent / other.name) == other_info
-        assert unanimous(clis, "plan", via_parent / project.name) == unanimous(clis, "plan", project)
-        run(clis[0], "export", via_parent / project.name, via_parent / output.name)
+        assert cli_json(cli, "inspect", via_parent / other.name) == other_info
+        assert cli_json(cli, "plan", via_parent / project.name) == cli_json(cli, "plan", project)
+        run(cli, "export", via_parent / project.name, via_parent / output.name)
         assert output.is_file() and not (link_home / output.name).exists()
 
 
@@ -300,10 +291,10 @@ def interrupt_process(child, kernel):
         kernel.FreeConsole()
 
 
-def interrupt(root, clis):
+def interrupt(root, cli):
     a = root / "a.mp4"
     fixture(a, "avc", 0, 12800)
-    info = unanimous(clis, "inspect", a)
+    info = cli_json(cli, "inspect", a)
     project = root / "interrupt.json"
     save_project(project, {"a": a.name}, [clip("a", *info["safe_in_pts"][:2])] * 25)
     output = root / "interrupt.mkv"
@@ -314,26 +305,25 @@ def interrupt(root, clis):
 
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         flags = subprocess.CREATE_NEW_CONSOLE
-    for cli in clis:
-        # A process inherits its parent's Ctrl+C ignore flag, even when
-        # launched with its own console. Enable delivery before each spawn.
-        if kernel is not None and not kernel.SetConsoleCtrlHandler(None, False):
-            raise ctypes.WinError(ctypes.get_last_error())
-        with subprocess.Popen([cli, "export", project, output], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, creationflags=flags) as child:
-            try:
-                deadline = time.monotonic() + 12
-                while not list(root.glob(".spoolcut-*")) and child.poll() is None:
-                    assert time.monotonic() < deadline, f"{cli} did not reach staging"
-                    time.sleep(0.005)
-                assert child.poll() is None and list(root.glob(".spoolcut-*"))
-                with interrupt_process(child, kernel):
-                    _, errors = child.communicate(timeout=10)
-                assert child.returncode == 130 and b"cancelled" in errors, (cli, child.returncode, errors)
-            finally:
-                if child.poll() is None:
-                    child.kill()
-        assert not output.exists() and not list(root.glob(".spoolcut-*"))
+    # A process inherits its parent's Ctrl+C ignore flag, even when
+    # launched with its own console. Enable delivery before each spawn.
+    if kernel is not None and not kernel.SetConsoleCtrlHandler(None, False):
+        raise ctypes.WinError(ctypes.get_last_error())
+    with subprocess.Popen([cli, "export", project, output], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, creationflags=flags) as child:
+        try:
+            deadline = time.monotonic() + 12
+            while not list(root.glob(".spoolcut-*")) and child.poll() is None:
+                assert time.monotonic() < deadline, f"{cli} did not reach staging"
+                time.sleep(0.005)
+            assert child.poll() is None and list(root.glob(".spoolcut-*"))
+            with interrupt_process(child, kernel):
+                _, errors = child.communicate(timeout=10)
+            assert child.returncode == 130 and b"cancelled" in errors, (cli, child.returncode, errors)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert not output.exists() and not list(root.glob(".spoolcut-*"))
     return 0
 
 
@@ -342,21 +332,18 @@ def main():
     parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
-    parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
-    clis = [args.cli.resolve()]
-    if args.reference:
-        clis.append(args.reference.resolve())
-    with tempfile.TemporaryDirectory(prefix="spoolcut-differential-") as tmp:
+    cli = args.cli.resolve()
+    with tempfile.TemporaryDirectory(prefix="spoolcut-stream-copy-") as tmp:
         root = Path(tmp)
         if args.case == "interrupt":
-            return interrupt(root, clis)
+            return interrupt(root, cli)
         if args.case == "short-tail":
-            short_tail(root, clis)
+            short_tail(root, cli)
         elif args.case == "rejected":
-            rejected(root, clis)
+            rejected(root, cli)
         else:
-            sequence(args.case, root, clis, args.core_tests.resolve())
+            sequence(args.case, root, cli, args.core_tests.resolve())
     return 0
 
 
