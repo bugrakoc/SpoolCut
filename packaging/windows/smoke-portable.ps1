@@ -62,12 +62,14 @@ try {
     $silent = Join-Path $root 'video-only.mov'
     $speedProject = Join-Path $root 'speed.spoolcut.json'
     $speedOutput = Join-Path $root 'half-speed.mp4'
-    & $ffmpeg -nostdin -v error -i $avc -map 0:v:0 -c copy $silent
+    & $ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=320x180:rate=50:duration=2' -c:v libx264 -an $silent
     $info = ((& $cli inspect $silent) -join [Environment]::NewLine) | ConvertFrom-Json
-    if ($info.audio_codec) { throw "Expected a video-only speed fixture" }
+    if ($info.audio_codec -or $info.nominal_frame_rate.numerator -ne 50 -or $info.nominal_frame_rate.denominator -ne 1) {
+        throw "Expected a video-only 50 fps speed fixture"
+    }
     @{
         sources = @{ silent = Split-Path -Leaf $silent }
-        timeline_fps = @{ mode = 'manual'; rate = "$($info.nominal_frame_rate.numerator)/$(2 * $info.nominal_frame_rate.denominator)" }
+        timeline_fps = @{ mode = 'manual'; rate = '25/1' }
         clips = @(@{ source = 'silent'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts })
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $speedProject -Encoding utf8NoBOM
     & $cli export $speedProject $speedOutput

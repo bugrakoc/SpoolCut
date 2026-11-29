@@ -258,7 +258,7 @@ def pcm(root, cli):
     run(cli, "plan", project, failure="(AAC-LC and PCM 24-bit)")
 
 
-def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False):
+def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False, level=None):
     tag = tag or ("avc1" if codec == "avc" else "hvc1")
     options = "keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes=2"
     if repeat_headers:
@@ -266,10 +266,10 @@ def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, 
     if codec == "avc":
         if constrained:
             options += ":nal-hrd=cbr:vbv-maxrate=1000:vbv-bufsize=1000:bitrate=1000"
-        encoding = ["-c:v", "libx264", "-level:v", "4.2", "-x264-params", options]
+        encoding = ["-c:v", "libx264", "-level:v", level or "4.2", "-x264-params", options]
     else:
         encoding = ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params",
-                    options + ":pools=none:frame-threads=1:log-level=error:level-idc=4.1"]
+                    options + f":pools=none:frame-threads=1:log-level=error:level-idc={level or '4.1'}"]
     timing = ["-vf", "setpts=N+floor((N+8)/16)", "-fps_mode", "vfr"] if vfr else []
     run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=96x64:rate={rate}",
         "-frames:v", "48", "-threads", "1", *encoding, *timing, "-tag:v", tag, "-an", "-video_track_timescale", "120000", path)
@@ -391,6 +391,20 @@ def playback_speed(root, cli):
         entry = clip(source.name, *metadata["safe_in_pts"][:2])
         save_project(project, {source.name: source.name}, [entry], fps=25)
         run(cli, "plan", project, failure=reason)
+
+    # The packaged encoders can produce streams below level 4. Retain
+    # verified slowdowns while preserving the acceleration restriction.
+    for codec in ("avc", "main10"):
+        source = root / f"{codec}-low-level.mp4"
+        video_fixture(source, codec, "25", level="2")
+        metadata = cli_json(cli, "inspect", source)
+        entry = clip("v", *metadata["safe_in_pts"][:2])
+        save_project(project, {"v": source.name}, [entry], fps=Fraction(25, 2))
+        lowered = root / f"{codec}-low-level-half.mp4"
+        run(cli, "export", project, lowered)
+        assert frames(lowered) == frames(source)[:12]
+        save_project(project, {"v": source.name}, [entry], fps=30)
+        run(cli, "plan", project, failure="video decoder throughput limit")
 
     # The old schema migrates only when its effective rates already agree.
     source = root / "legacy.mp4"

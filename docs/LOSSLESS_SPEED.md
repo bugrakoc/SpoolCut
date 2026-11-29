@@ -8,6 +8,10 @@ alone. Use the toolbar to select a rate. A populated timeline shows the
 proposed speeds and durations before applying a change. FPS changes and
 confirmed additions that require a new FPS are single undoable edits.
 
+Manual presets are 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94,
+60, 100, 119.88 and 120 fps. Automatic mode can also use verified
+nonstandard source rates up to 120 fps.
+
 The project stores exact rates such as `30000/1001`, separately from
 `30/1`. A compatible video-only CFR clip plays at timeline FPS divided by
 source FPS. For example, 25 fps on a 30 fps timeline plays at 6/5× and
@@ -37,8 +41,9 @@ values for readability. Hover over a retimed clip for the exact values.
 - A rate change requires video-only CFR, verified progressive video and a
   ratio from 0.5× to 2×. SpoolCut checks SPS timing, HRD and SEI, keeps an
   effective limit of 120 fps, checks the declared decoder level and caps
-  the estimated throughput from the largest packet at 12 Mbit/s. Audio
-  clips, VFR and clips with irregular timing can use only their native rate.
+  the estimated throughput from the largest packet at 12 Mbit/s. Level 4
+  or higher is required for acceleration. Audio clips, VFR and clips with
+  irregular timing can use only their native rate.
   Video-only clips and footage with audio use separate timelines.
 
 ## Codec and output compatibility
@@ -71,3 +76,6 @@ on disk. An explicit save writes an accepted migration in the new format.
 
 See the [maintainer checks](MAINTAINER_TESTING.md) and [roadmap](../ROADMAP.md)
 for the release gates and future VFR and audio retiming work.
+
+Decoder processing limits use the level tables in [ITU-T H.264 Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.264-202408-I%21%21PDF-E&lang=e&type=items)
+and [ITU-T H.265 Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.265-201304-S%21%21PDF-E&lang=e&type=items).

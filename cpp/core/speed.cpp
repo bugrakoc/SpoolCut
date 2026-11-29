@@ -91,7 +91,7 @@ void verifyCodecTiming(const Media &media, bool avc, const Cancel &cancel)
             u"video-only editing requires all parameter sets in the decoder configuration"_s);
 }
 
-bool withinDecoderLevel(const Stream &video, TimeBase rate, bool avc, qint64 largestPacket)
+bool withinDecoderLevel(const Stream &video, TimeBase sourceRate, TimeBase rate, bool avc, qint64 largestPacket)
 {
     // Cap the first release at an effective 120 fps and a conservative
     // 12 Mbit/s even if the bitstream declares more decoder headroom.
@@ -102,13 +102,21 @@ bool withinDecoderLevel(const Stream &video, TimeBase rate, bool avc, qint64 lar
     const auto level = video.parameters.value(u"level"_s).toInt();
     const auto width = video.parameters.value(u"coded_width"_s).toInt();
     const auto height = video.parameters.value(u"coded_height"_s).toInt();
-    if (width <= 0 || height <= 0 || level < (avc ? 40 : 120))
+    if (width <= 0 || height <= 0)
         return false;
-    // AVC MaxMBPS and HEVC MaxLumaSr for the declared level.
+    // Lower levels have been validated for slowing down. Acceleration still
+    // requires at least level 4, where the existing speed-up limits apply.
+    if (level < (avc ? 40 : 120) && frequency * sourceRate.denominator > Wide{sourceRate.numerator} * scale)
+        return false;
+    // MaxMBPS from H.264 Annex A and MaxLumaSr from H.265 Annex A.
+    // AVC level_idc 11 can represent 1b. Use the lower limit for both.
     static const std::map<int, qint64> avcLimits{
+        {9, 1485}, {10, 1485}, {11, 1485}, {12, 6000}, {13, 11880}, {20, 11880},
+        {21, 19800}, {22, 20250}, {30, 40500}, {31, 108000}, {32, 216000},
         {40, 245760}, {41, 245760}, {42, 522240},
         {50, 589824}, {51, 983040}, {52, 2073600}, {60, 4177920}, {61, 8355840}, {62, 16711680}};
     static const std::map<int, qint64> hevcLimits{
+        {30, 552960}, {60, 3686400}, {63, 7372800}, {90, 16588800}, {93, 33177600},
         {120, 66846720},
         {123, 133693440}, {150, 267386880}, {153, 534773760}, {156, 1069547520},
         {180, 1069547520}, {183, 2139095040}, {186, 4278190080}};
@@ -299,7 +307,7 @@ PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps)
     const qint64 denominator = qint64{timelineFps.denominator} * source.numerator;
     require(Wide{numerator} * 2 >= denominator && numerator <= Wide{denominator} * 2,
             mismatch + u"the required speed is outside the validated 0.5× to 2× range"_s);
-    require(withinDecoderLevel(media.video, timelineFps, media.video.parameter(u"codec_name"_s) == u"h264"_s,
+    require(withinDecoderLevel(media.video, source, timelineFps, media.video.parameter(u"codec_name"_s) == u"h264"_s,
                                media.frameGrid->largestPacket),
             mismatch + u"the required speed exceeds the verified video decoder throughput limit"_s);
     const auto divisor = std::gcd(numerator, denominator);

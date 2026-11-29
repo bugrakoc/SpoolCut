@@ -24,10 +24,11 @@ env PATH=/usr/bin:/bin "$bundle/AppRun" --cli --version | grep -Fx "SpoolCut $ve
 env PATH=/usr/bin:/bin "$bundle/AppRun" --version | grep -Fx "SpoolCut $version"
 cli() { env PATH=/usr/bin:/bin "$bundle/AppRun" --cli "$@"; }
 media() { env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffmpeg" -nostdin -v error "$@"; }
+hevc_encoding=(-c:v libx265 -tag:v hvc1 -pix_fmt yuv420p10le -x265-params pools=1:frame-threads=1:log-level=error:open-gop=0)
 for video in avc hevc; do
     encoding=(-c:v libx264)
     if [[ $video == hevc ]]; then
-        encoding=(-c:v libx265 -tag:v hvc1 -pix_fmt yuv420p10le -x265-params pools=1:frame-threads=1:log-level=error:open-gop=0)
+        encoding=("${hevc_encoding[@]}")
     fi
     source="$workspace/$video ü video.mp4"
     other="$workspace/$video ü video.mkv"
@@ -70,16 +71,15 @@ PYJSON
         esac
     done
 done
-# Use the HEVC fixture with its video track copied into a separate,
-# deliberately video-only source. Exercise the bundled speed path.
+# Exercise the bundled 50-to-25 fps stream-copy path with video-only HEVC.
 silent="$workspace/video-only.mov"
 speed_project="$workspace/speed.spoolcut.json"
 speed_output="$workspace/half-speed.mp4"
-media -i "$source" -map 0:v:0 -c copy -tag:v hvc1 "$silent"
+media -f lavfi -i testsrc2=size=320x180:rate=50:duration=2 "${hevc_encoding[@]}" \
+    -an -video_track_timescale 12800 "$silent"
 cli inspect "$silent" > silent.json
 python3 - "$speed_project" <<'PYJSON'
 import json
-from fractions import Fraction
 from pathlib import Path
 import sys
 
@@ -87,9 +87,8 @@ info = json.loads(Path("silent.json").read_text())
 assert not info["audio_codec"]
 clip = dict(source="silent", in_pts=info["safe_in_pts"][0],
             out_pts=info["video_end_pts"])
-rate = info["nominal_frame_rate"]
-target = Fraction(rate["numerator"], 2 * rate["denominator"])
-fps = dict(mode="manual", rate=f"{target.numerator}/{target.denominator}")
+assert info["nominal_frame_rate"] == {"numerator": 50, "denominator": 1}
+fps = dict(mode="manual", rate="25/1")
 Path(sys.argv[1]).write_text(json.dumps(dict(sources={"silent": "video-only.mov"}, clips=[clip], timeline_fps=fps)))
 PYJSON
 cli export "$speed_project" "$speed_output"
