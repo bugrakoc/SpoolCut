@@ -130,12 +130,14 @@ PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
     const auto last = media.videoPackets.begin() + end;
     require(std::all_of(first, last, [](const Packet &packet) { return packet.usable; }),
             u"selected video contains discard flags, corrupt packets, or packet side data"_s);
-    if (media.frameGrid) {
+    if (media.videoTiming && media.videoTiming->reorderFrames) {
         const auto ns = frameTime(timelineFps, Wide{gridFrames} + end - start, 1'000'000'000) -
                         frameTime(timelineFps, gridFrames, 1'000'000'000);
         const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
         require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
-        return {clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, timelineFps};
+        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, timelineFps};
+        verifyRetimeLoad(media, result);
+        return result;
     }
     const auto finalFrame = std::max_element(first, last, [](const Packet &a, const Packet &b) {
         return a.pts < b.pts;
@@ -151,13 +153,14 @@ PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
     }
     if (!media.audio) {
         require(first->dts.has_value(),
-                u"native variable or boundary timing needs a decode timestamp at the cut. Use the original MP4/MOV source."_s);
-        const auto ns = videoTimeNs(media.videoBase, Wide{clip.outPts} - clip.inPts);
+                u"variable or boundary timing needs a decode timestamp at the cut. Use the original MP4/MOV source."_s);
+        const auto ns = videoTimeNs(media.videoBase, Wide{clip.outPts} - clip.inPts, speed);
         const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
         require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
-        PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns};
+        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed};
         require(decodeOffsetUs(media, result, end - start - 1) < result.durationUs,
-                u"native video decode timestamps overlap the next clip"_s);
+                u"video decode timestamps overlap the next clip"_s);
+        verifyRetimeLoad(media, result);
         return result;
     }
     const auto duration = micros(media.videoBase, Wide{clip.outPts} - clip.inPts);

@@ -13,7 +13,7 @@ Manual presets are 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94,
 nonstandard source rates up to 120 fps.
 
 The project stores exact rates such as `30000/1001`, separately from
-`30/1`. A compatible video-only CFR clip plays at timeline FPS divided by
+`30/1`. A compatible video-only clip plays at timeline FPS divided by
 source FPS. For example, 25 fps on a 30 fps timeline plays at 6/5× and
 60 fps on a 30 fps timeline plays at 1/2×. Timeline labels show rounded
 values for readability. Hover over a retimed clip for the exact values.
@@ -25,26 +25,29 @@ values for readability. Hover over a retimed clip for the exact values.
   base tick. This accounts for source container quantization. SpoolCut
   verifies the actual cadence after muxing, including fractional rates.
 - **Minor irregularities.** A reliable nominal rate can coexist with a
-  shortened final frame or a small number of small interval deviations.
-  The editor preserves those timings at native speed. This includes the
-  tested 25 fps `hev1` recording with 40 ms intervals, one 35 ms interval
-  and a 30 ms final frame.
+  shortened final frame or small interval deviations. The tested 25 fps
+  `hev1` recording has 40 ms intervals, one 35 ms interval and a 30 ms final
+  frame. At a 30 fps timeline rate each interval and the full duration
+  scale by 5/6. The 25 ms retimed tail is preserved.
 - **Genuine VFR.** At least three quarters of the presentation intervals
   must support the declared nominal rate. Where the muxer reports an
   average without a reliable nominal rate, a single standard rate can be
   inferred from a packet grid that also accounts for longer gaps. Sources
   without adequate evidence remain in the bin and cannot join the
-  timeline. Matching CFR and VFR can share a timeline. Variable
-  presentation timing and average frame rate are preserved to container
-  precision. Video-only variable or irregular timing needs a usable
-  decode timestamp at the cut and a decode clock that fits the clip.
-- A rate change requires video-only CFR, verified progressive video and a
-  ratio from 0.5× to 2×. SpoolCut checks SPS timing, HRD and SEI, keeps an
-  effective limit of 120 fps, checks the declared decoder level and caps
-  the estimated throughput from the largest packet at 12 Mbit/s. Level 4
-  or higher is required for acceleration. Audio clips, VFR and clips with
-  irregular timing can use only their native rate.
-  Video-only clips and footage with audio use separate timelines.
+  timeline. Compatible CFR and VFR can share a timeline. A conformed VFR
+  clip scales its original presentation and decode intervals by the same
+  exact ratio. Its measured average FPS can differ from the nominal FPS.
+  Variable or irregular timing needs a usable decode timestamp at each
+  selected cut and a decode clock that fits the clip.
+- A rate change requires video-only footage, progressive AVC or verified
+  frame-coded HEVC, and a ratio from 0.5× to 2×. The editor checks codec
+  timing, HRD and SEI, a maximum effective rate of 120 fps, and the declared
+  decoder level. Acceleration requires at least level 4. It screens
+  sustained picture load and burst load on the planned decode clock,
+  allowing one picture of lookahead. For HEVC Main and Main 10 it also
+  checks the declared tier and level's bitrate and coded-buffer budget.
+  AVC and other HEVC profiles keep the conservative 12 Mbit/s estimate.
+  Audio-backed clips retain their native rate on separate timelines.
 
 ## Codec and output compatibility
 
@@ -56,13 +59,14 @@ uses verified `avc1` or `hvc1` configuration. AAC-LC and compatible
 24-bit PCM remain at their original rate. MP4 output is disabled for PCM.
 
 Stream copy stages selected packets and supplies timestamps to the muxer.
-Lossless CFR retiming uses exact rational rescaling on the verified frame
-clock. Native variable timing uses individual presentation and decode
-timestamps. A common decode lead lets video-only joins preserve decode
-order and valid composition offsets. Verification checks encoded payloads,
-codec configuration and output timing before publication. Matroska uses
-millisecond timestamps with the supported muxer. MP4 and MOV use finer
-clocks. Tests compare decoded frame hashes and seek results.
+Verified CFR uses the frame clock. Variable timing uses individual
+presentation and decode timestamps, scaled from the source time base to
+the planned clock. A common decode lead lets video-only joins preserve
+decode order and valid composition offsets. Verification checks encoded
+payloads, codec configuration, unique presentation times, and tail
+duration before publication. Matroska uses millisecond timestamps with
+the supported muxer. MP4 and MOV use finer clocks and carry decode timing
+explicitly. Tests compare decoded frame hashes and seek results.
 
 ## Older projects
 

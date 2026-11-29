@@ -116,12 +116,13 @@ timeline resets automatic selection and keeps a manual selection.
 Changing the rate of a populated timeline requires confirmation and can
 be undone. The original source cuts are preserved.
 
-Compatible video-only CFR footage can conform to the timeline at an exact
+Compatible video-only footage can conform to the timeline at an exact
 speed between 0.5× and 2×. A 25 fps clip on a 30 fps timeline plays at 1.2×.
-Retimed clips show both rates and their speed. The tooltip gives the exact
-fractions. Footage with audio or variable timing plays at its original speed
-and must match the timeline's nominal rate. A VFR export can report a
-different measured average FPS. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
+Retimed clips show both nominal rates and their speed. The tooltip gives
+the exact fractions. Compatible VFR and short boundary intervals scale
+with the playback speed and produce variable-timing output. Footage with
+audio stays at its original speed and must match the timeline's nominal
+rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
 ## Command line
 

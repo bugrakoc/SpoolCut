@@ -667,18 +667,69 @@ private slots:
         window.close();
     }
 
+    void cameraRetimedPreview()
+    {
+        const auto path = qEnvironmentVariable("SPOOLCUT_HEVC_REGRESSION");
+        if (path.isEmpty())
+            QSKIP("Set SPOOLCUT_HEVC_REGRESSION to the supplied HEVC recording");
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        const auto source = spoolcut::IndexedSource::open(path, cancel);
+        const auto &info = source.info();
+        QCOMPARE(info.timing, spoolcut::FrameTiming::Irregular);
+        QVERIFY(info.safeInPts.size() > 3);
+        editor.import({path});
+        editor.setIndex(path, source);
+        editor.apply(editor.prepareFps(spoolcut::TimeBase{30, 1}));
+        editor.insertSource("source-1", 0);
+        editor.trim(0, false, info.videoBase.seconds(info.safeInPts[1]));
+        const auto native = directory.filePath("native-30.mp4");
+        spoolcut::exportProject(editor.project(), directory.path(), native, cancel);
+        editor.remove(0);
+        editor.insertSource("source-1", 0);
+        editor.trim(0, true, info.videoBase.seconds(info.safeInPts[info.safeInPts.size() - 2]));
+        editor.import({native});
+        editor.setIndex(native, spoolcut::IndexedSource::open(native, cancel));
+        editor.insertSource("source-2", 1);
+        const auto segments = editor.segments();
+        QCOMPARE(segments[0].speed.fraction(), QString("6/5"));
+        QCOMPARE(segments[1].speed.fraction(), QString("1/1"));
+        QCOMPARE(segments[0].sourceEnd, 46.785);
+        const auto saved = directory.filePath("camera.json");
+        editor.save(saved);
+
+        Window window;
+        QSignalSpy idle(&window, &Window::idle);
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy frames(window.preview(), &Preview::frameDrawn);
+        QSignalSpy ended(window.preview(), &Preview::ended);
+        window.show();
+        QVERIFY(window.openProject(saved));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 10000);
+        QVERIFY(window.timeline()->clips().front().retiming.contains("Variable timing"));
+        window.scrub(static_cast<double>(segments[0].endUs) / 1e6 - 0.25);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() > 46.4, 10000);
+        window.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(!ended.isEmpty(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() < segments[1].sourceEnd, 3000);
+        window.close();
+        QCOMPARE(failures.size(), 0);
+    }
+
     void alternativeTimelineFps()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto path = makeMedia(directory, "cfr.mp4", "red", false, {});
         QVERIFY(!path.isEmpty());
-        const auto variable = directory.filePath("vfr.mp4");
+        const auto slower = directory.filePath("half-rate.mp4");
         QProcess remux;
         remux.start(QStandardPaths::findExecutable("ffmpeg"),
                     {"-v", "error", "-i", path, "-c", "copy", "-bsf:v",
-                     "setts=pts=PTS+gte(PTS\\,25600)*512:dts=DTS+gte(DTS\\,25600)*512:duration=DURATION",
-                     variable});
+                     "setts=pts=PTS*2:dts=DTS*2:duration=DURATION*2", slower});
         QVERIFY(remux.waitForFinished(15000));
         QCOMPARE(remux.exitCode(), 0);
 
@@ -698,7 +749,7 @@ private slots:
         window.show();
         QVERIFY(window.openProject(saved));
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
-        window.importFiles({variable});
+        window.importFiles({slower});
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
         auto *bin = window.findChild<QListWidget *>();
         auto *fps = window.findChild<QComboBox *>("timelineFps");
@@ -720,12 +771,12 @@ private slots:
         add(QMessageBox::Cancel);
         QCOMPARE(window.clipCount(), size_t{2});
         QCOMPARE(fps->currentText(), QString("30 fps"));
-        QVERIFY(details.contains("25 fps") && details.contains("native speed only"));
+        QVERIFY(details.contains("12.5 fps") && details.contains("outside the validated"));
         QVERIFY(details.contains("Clip 1") && details.contains("Clip 2"));
         add(QMessageBox::Yes);
         QCOMPARE(problems.size(), 0);
         QCOMPARE(window.clipCount(), size_t{3});
-        QCOMPARE(fps->currentText(), QString("25 fps"));
+        QCOMPARE(fps->currentText(), QString("12.5 fps"));
         const auto actions = window.findChildren<QAction *>();
         const auto undo = std::find_if(actions.begin(), actions.end(), [](const QAction *action) {
             return action->text() == "Undo";

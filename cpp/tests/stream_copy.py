@@ -14,9 +14,9 @@ from decimal import Decimal
 from fractions import Fraction
 
 
-def run(*args, cwd=None, failure=None):
+def run(*args, cwd=None, failure=None, timeout=45):
     command = [os.fspath(arg) for arg in args]
-    result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=45)
+    result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=timeout)
     error = result.stderr.decode("utf-8", errors="replace")
     if failure is None:
         assert result.returncode == 0, (command, result.returncode, error)
@@ -56,14 +56,14 @@ def probe(path, *args):
 def packets(path, stream):
     return probe(
         path, "-select_streams", stream, "-show_packets", "-show_data_hash", "sha256",
-        "-show_entries", "packet=pts,pts_time,flags,data_hash",
+        "-show_entries", "packet=pts,pts_time,dts,duration,flags,data_hash",
     )["packets"]
 
 
-def frames(path):
+def frames(path, *, threads="1", timeout=45):
     decoded = run(
-        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i", path,
-        "-map", "0:v:0", "-fps_mode", "passthrough", "-threads", "1", "-f", "framemd5", "-",
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", threads, "-i", path,
+        "-map", "0:v:0", "-fps_mode", "passthrough", "-threads", "1", "-f", "framemd5", "-", timeout=timeout,
     )
     return [line.rsplit(b",", 1)[-1].strip() for line in decoded.splitlines() if not line.startswith(b"#")]
 
@@ -258,9 +258,9 @@ def pcm(root, cli):
     run(cli, "plan", project, failure="(AAC-LC and PCM 24-bit)")
 
 
-def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False, level=None):
+def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False, level=None, bframes=2):
     tag = tag or ("avc1" if codec == "avc" else "hvc1")
-    options = "keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes=2"
+    options = f"keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes={bframes}"
     if repeat_headers:
         options += ":repeat-headers=1"
     if codec == "avc":
@@ -275,14 +275,14 @@ def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, 
         "-frames:v", "48", "-threads", "1", *encoding, *timing, "-tag:v", tag, "-an", "-video_track_timescale", "120000", path)
 
 
-def verify_video_seek(path, duration):
+def verify_video_seek(path, duration, *, threads="1", timeout=45):
     seek = ["-ss", f"{float(duration * Fraction(5, 9)):.6f}"]
     input_file = ["-i", path]
     data = []
     for order in (seek + input_file, input_file + seek):
-        output = run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+        output = run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", threads,
                      *order, "-map", "0:v:0", "-frames:v", "4", "-fps_mode", "passthrough",
-                     "-threads", "1", "-f", "framemd5", "-")
+                     "-threads", "1", "-f", "framemd5", "-", timeout=timeout)
         data.append([line.rsplit(b",", 1)[-1].strip()
                      for line in output.splitlines() if not line.startswith(b"#")])
     assert len(data[0]) == 4 and data[0] == data[1], (path, seek, data)
@@ -382,7 +382,6 @@ def playback_speed(root, cli):
     assert not list(root.glob(".spoolcut-*"))
 
     for name, options, reason in (
-        ("variable.mp4", {"vfr": True}, "native speed only"),
         ("hrd.mp4", {"constrained": True}, "codec timing or HRD"),
     ):
         source = root / name
@@ -512,6 +511,147 @@ def native_video_timing(root, cli):
     assert "nominal_frame_rate" not in ma, ma
     save_project(project, {"v": ambiguous.name}, [clip("v", *ma["safe_in_pts"][:2])], fps=30)
     run(cli, "plan", project, failure="nominal FPS is ambiguous")
+
+
+def verify_scaled_video(output, order, sources, frames_expected, *, camera=False):
+    # Compute every timestamp directly from the source ticks and speed.
+    # The only allowance is one muxer tick plus microsecond staging.
+    output_base = Fraction(probe(output, "-show_entries", "stream=time_base")["streams"][0]["time_base"])
+    tolerance = output_base + Fraction(2, 1_000_000)
+    actual = packets(output, "v:0")
+    expected = []
+    clock = Fraction(0)
+    for key, start, end, speed in order:
+        path, base, original = sources[key]
+        clip_packets = [p for p in original if start <= p["pts"] < end]
+        assert clip_packets[0]["pts"] == start and "K" in clip_packets[0]["flags"], (path, start)
+        first_dts = clip_packets[0]["dts"]
+        expected.extend((p["data_hash"], clock + (p["pts"] - start) * base / speed,
+                         clock + (p["dts"] - first_dts) * base / speed) for p in clip_packets)
+        clock += (end - start) * base / speed
+    for packet, (digest, pts, dts) in zip(actual, expected, strict=True):
+        assert packet["data_hash"] == digest, output
+        assert abs(packet["pts"] * output_base - pts) <= tolerance, (output, packet, pts)
+        if output.suffix != ".mkv":
+            # All segments share the same decode lead. Matroska stores only PTS.
+            assert abs((packet["dts"] - actual[0]["dts"]) * output_base - dts) <= tolerance, (output, packet, dts)
+    assert len({packet["pts"] for packet in actual}) == len(expected), output
+    actual_end = Fraction(probe(output, "-show_entries", "format=duration")["format"]["duration"])
+    assert abs(actual_end - clock) <= tolerance, (output, actual_end, clock)
+    assert frames(output, threads="4", timeout=240) == frames_expected, output
+    if camera:
+        # Compare a real seek with the already verified linear decode.
+        seek = f"{float(clock * Fraction(5, 9)):.6f}"
+        presented = sorted(packet["pts"] * output_base for packet in actual)
+        index = next(i for i, pts in enumerate(presented) if pts >= Fraction(seek))
+        output_hashes = run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "4",
+                            "-ss", seek, "-i", output, "-map", "0:v:0", "-frames:v", "4", "-fps_mode", "passthrough",
+                            "-threads", "1", "-f", "framemd5", "-")
+        sought = [line.rsplit(b",", 1)[-1].strip() for line in output_hashes.splitlines() if not line.startswith(b"#")]
+        assert len(sought) == 4 and sought == frames_expected[index:index + 4], (output, seek)
+    else:
+        verify_video_seek(output, clock)
+    print(f"{output.name}: {len(expected)} copied packets and identical decoded frames, duration {float(actual_end):.6f}s", flush=True)
+
+
+def variable_speed(root, cli, camera=None):
+    project = root / "variable-speed.json"
+    options = (("main10", camera),) if camera else (("avc", None), ("main10", None))
+    for codec, original in options:
+        source = original or root / f"{codec}-variable.mp4"
+        if not original:
+            video_fixture(source, codec, "25", vfr=True, tag="hev1" if codec == "main10" else "avc1")
+        info = cli_json(cli, "inspect", source)
+        assert info["frame_timing"] == ("irregular" if camera else "vfr"), info
+        assert info["nominal_frame_rate"] == {"numerator": 25, "denominator": 1}, info
+        base = Fraction(info["video_time_base"]["numerator"], info["video_time_base"]["denominator"])
+        original_packets = packets(source, "v:0")
+        presentation = sorted(p["pts"] for p in original_packets if "D" not in p["flags"])
+        points = info["safe_in_pts"]
+        # Some FFmpeg versions mark the last reordered packet in a
+        # generated VFR fixture discard. Use complete interior GOPs there.
+        end = info["video_end_pts"] if camera else points[-1]
+        speed = Fraction(6, 5)
+        decoded = frames(source, threads="4", timeout=240)
+        if camera:
+            presented = sorted(p["pts"] for p in original_packets)
+            assert len(presented) == 1170 and Fraction(end) * base == Fraction("46.785")
+            assert {Fraction(b - a) * base for a, b in zip(presented, presented[1:])} == {Fraction("0.04"), Fraction("0.035")}
+            assert (end - presented[-1]) * base == Fraction("0.030")
+            save_project(project, {"v": str(source)}, [clip("v", points[0], end)], fps=40)
+            run(cli, "plan", project, failure="decoder throughput limit")
+        else:
+            save_project(project, {"v": str(source)}, [clip("v", *points[-2:])], fps=30)
+            run(cli, "plan", project, failure="decode timestamps overlap the next clip")
+
+        sources = {"v": (source, base, original_packets)}
+        save_project(project, {"v": str(source)}, [clip("v", points[0], end)], fps=30)
+        for ext in ("mp4", "mov", "mkv"):
+            output = root / f"{codec}-retimed.{ext}"
+            run(cli, "export", project, output, timeout=120)
+            standalone = [frame for pts, frame in zip(presentation, decoded, strict=True)
+                          if pts < end]
+            verify_scaled_video(output, [("v", points[0], end, speed)], sources, standalone, camera=bool(camera))
+            output.unlink()
+
+        # Build a genuinely CFR, timeline-rate counterpart with the same
+        # decoder configuration. The camera's first GOP is on a regular clock.
+        native = root / f"{codec}-native.mp4"
+        if camera:
+            save_project(project, {"v": str(source)}, [clip("v", *points[:2])], fps=30)
+            run(cli, "export", project, native)
+        else:
+            video_fixture(native, codec, "25")
+            native_info = cli_json(cli, "inspect", native)
+            cfr = root / f"{codec}-cfr.mp4"
+            save_project(project, {"v": str(native)}, [clip("v", *native_info["safe_in_pts"][:2])], fps=30)
+            run(cli, "export", project, cfr)
+            native = cfr
+        native_info = cli_json(cli, "inspect", native)
+        assert native_info["frame_timing"] == "cfr", native_info
+        assert native_info["nominal_frame_rate"] == {"numerator": 30, "denominator": 1}, native_info
+        native_base = Fraction(native_info["video_time_base"]["numerator"], native_info["video_time_base"]["denominator"])
+        sources["n"] = (native, native_base, packets(native, "v:0"))
+        native_start = native_info["safe_in_pts"][0]
+        native_end = native_info["video_end_pts"]
+        tail_start, tail_end = (points[-1], end) if camera else points[:2]
+        order = [("v", points[1], points[2], speed), ("n", native_start, native_end, 1),
+                 ("v", tail_start, tail_end, speed)]
+        expected_frames = []
+        for key, start, stop, _ in order:
+            _, _, encoded = sources[key]
+            original_decoded = decoded if key == "v" else frames(native, threads="4")
+            presented = sorted(p["pts"] for p in encoded if "D" not in p["flags"])
+            expected_frames.extend(frame for pts, frame in zip(presented, original_decoded, strict=True)
+                                   if start <= pts < stop)
+        save_project(project, {key: str(path) for key, (path, _, _) in sources.items()},
+                     [clip(key, start, stop) for key, start, stop, _ in order], fps=30)
+        for ext in ("mp4", "mov", "mkv"):
+            output = root / f"{codec}-mixed-retimed.{ext}"
+            run(cli, "export", project, output, timeout=120)
+            verify_scaled_video(output, order, sources, expected_frames, camera=bool(camera))
+
+
+def irregular_speed(root, cli):
+    cfr = root / "regular-hevc.mp4"
+    source = root / "short-intervals-hevc.mp4"
+    video_fixture(cfr, "main10", "25", tag="hev1", bframes=0)
+    # Preserve all payloads. Move one boundary five ms earlier and shorten
+    # the final packet to 30 ms in the source's 120 kHz time base.
+    run("ffmpeg", "-v", "error", "-i", cfr, "-c", "copy", "-tag:v", "hev1",
+        "-bsf:v", r"setts=ts=TS-gte(N\,24)*600:duration=if(eq(N\,47)\,3600\,DURATION)",
+        "-video_track_timescale", "120000", source)
+    info = cli_json(cli, "inspect", source)
+    assert info["frame_timing"] == "irregular", info
+    entry = clip("v", info["safe_in_pts"][0], info["video_end_pts"])
+    project = root / "irregular-rate.json"
+    save_project(project, {"v": source.name}, [entry], fps=30)
+    expected = frames(cfr)
+    encoded = {"v": (source, Fraction(1, 120000), packets(source, "v:0"))}
+    for extension in ("mp4", "mkv", "mov"):
+        output = root / f"short-intervals-retimed.{extension}"
+        run(cli, "export", project, output)
+        verify_scaled_video(output, [("v", entry["in_pts"], entry["out_pts"], Fraction(6, 5))], encoded, expected)
 
 
 def short_tail(root, cli):
@@ -687,10 +827,13 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video", "variable-speed", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
+    parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
     args = parser.parse_args()
+    if args.case == "camera-retiming" and not args.camera:
+        parser.error("camera-retiming requires --camera")
     cli = args.cli.resolve()
     with tempfile.TemporaryDirectory(prefix="spoolcut-stream-copy-") as tmp:
         root = Path(tmp)
@@ -708,6 +851,10 @@ def main():
             rational_rates(root, cli)
         elif args.case == "native-video":
             native_video_timing(root, cli)
+        elif args.case in ("variable-speed", "camera-retiming"):
+            variable_speed(root, cli, args.camera.resolve() if args.case == "camera-retiming" else None)
+            if args.case == "variable-speed":
+                irregular_speed(root, cli)
         elif args.case == "rejected":
             rejected(root, cli)
         else:

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -199,7 +200,7 @@ private:
         }
         if (!options.isEmpty())
             options += ',';
-        options += "speed=" + QByteArray::number(speed_);
+        options += "speed=" + QByteArray::number(speed_, 'g', std::numeric_limits<double>::max_digits10);
         send(1, {"loadfile", file.constData(), "replace", "-1", options.constData()});
     }
 

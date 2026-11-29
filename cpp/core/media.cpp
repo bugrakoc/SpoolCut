@@ -602,10 +602,11 @@ qint64 IndexedSource::timelineOffsetUs(const PlannedClip &clip, qint64 point, qi
 {
     const auto &media = data_->media;
     const auto ticks = detail::Wide{point} - clip.clip.inPts;
-    if (!clip.gridRate)
+    if (media.audio)
         return detail::micros(media.videoBase, ticks);
-    const auto frames = detail::frameNumber(*media.nominalRate, media.videoBase, ticks);
-    const auto offsetNs = detail::frameTime(*clip.gridRate, frames, 1'000'000'000);
+    const auto offsetNs = clip.gridRate
+        ? detail::frameTime(*clip.gridRate, detail::frameNumber(*media.nominalRate, media.videoBase, ticks), 1'000'000'000)
+        : detail::videoTimeNs(media.videoBase, ticks, clip.speed);
     return detail::videoClockUs(detail::Wide{clockNs} + offsetNs) - detail::videoClockUs(clockNs);
 }
 

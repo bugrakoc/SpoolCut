@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <set>
 #include <span>
 
 using namespace Qt::StringLiterals;
@@ -89,8 +90,9 @@ QString videoTimestamps(const Media &media, const PlannedClip &clip, qint64 dela
                   "duration=%3:time_base=1/1000000"_s
             .arg(source.numerator).arg(source.denominator).arg(period).arg(delay);
     } else {
-        filter = u",setts=pts=(PTS-STARTPTS)*TB*1000000:dts=(DTS-STARTDTS)*TB*1000000-%1:"
-                  "duration=DURATION*TB*1000000:time_base=1/1000000"_s.arg(delay);
+        const auto scale = u"(TB*1000000*%1/%2)"_s.arg(clip.speed.denominator).arg(clip.speed.numerator);
+        filter = u",setts=pts=(PTS-STARTPTS)*%1:dts=(DTS-STARTDTS)*%1-%2:"
+                  "duration=DURATION*%1:time_base=1/1000000"_s.arg(scale).arg(delay);
     }
     if (prescale)
         filter += u":prescale=1"_s;
@@ -248,6 +250,7 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
     const auto &clips = prepared.plan.clips;
     const auto &reference = prepared.sources.at(clips.front().clip.source);
     std::optional<qint64> previousDts;
+    std::set<qint64> videoPresentationTimes;
     for (size_t i = 0; i < clips.size(); ++i) {
         checkCancelled(cancel);
         const auto &clip = clips[i];
@@ -262,6 +265,8 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
             if (!source.audio) {
                 for (auto ordinal = beginning; ordinal < videoOffset; ++ordinal) {
                     const auto &packet = *streams[0][ordinal];
+                    require(videoPresentationTimes.insert(*packet.pts).second,
+                            u"output video timestamps collide at container precision"_s);
                     if (!packet.dts) {
                         require(matroska && !previousDts, u"output video lost a decode timestamp"_s);
                         continue;
@@ -444,7 +449,7 @@ void exportProject(const Project &project, const QString &root, const QString &o
         for (const auto &clip : prepared.plan.clips) {
             const auto &source = prepared.sources.at(clip.clip.source);
             if (clip.gridRate) {
-                const auto frames = source.frameGrid->reorderFrames;
+                const auto frames = *source.videoTiming->reorderFrames;
                 if (frames > 0)
                     videoDelay = std::max(videoDelay, frameTime(*clip.gridRate, frames, 1'000'000) + 1);
                 continue;

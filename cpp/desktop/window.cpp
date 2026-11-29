@@ -936,11 +936,16 @@ void Window::refresh()
             const auto &segment = segments_[i];
             view.duration = seconds(segment.endUs - segment.startUs);
             if (segment.speed != PlaybackRatio{}) {
-                const auto rate = *editor_.index(clip.source).info().nominalFrameRate;
+                const auto &info = editor_.index(clip.source).info();
+                const auto rate = *info.nominalFrameRate;
                 const auto target = segment.timelineFps;
                 view.retiming = tr("%1 → %2 fps · %3").arg(fpsLabel(rate), fpsLabel(target), speedLabel(segment.speed));
-                view.timingDetail = tr("%1\nExact FPS: %2 → %3\nExact playback speed: %4×")
+                view.timingDetail = tr("%1\nNominal FPS: %2 → %3\nExact playback speed: %4×")
                     .arg(name, rate.fraction(), target.fraction(), segment.speed.fraction());
+                if (info.timing != spoolcut::FrameTiming::Constant) {
+                    view.retiming += tr(" · Variable timing");
+                    view.timingDetail += tr("\nSource frame intervals scale with playback speed.");
+                }
             }
             view.safeOffsets.reserve(segment.safePoints.size());
             for (const auto time : segment.safePoints)

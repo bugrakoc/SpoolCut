@@ -3,12 +3,12 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
-## 0.6.0-rc.2
+## 0.6.0-rc.3
 
 | Environment | Test scope |
 | --- | --- |
-| Debian 13, Qt 6.8.2, FFmpeg 7.1.5 | Native source build. Core and offscreen desktop checks include rational CFR retiming, native-speed VFR, migration and preserved codec configuration. |
-| Debian 13, FFmpeg 7.1.5 | The supplied video-only HEVC Main 10 `hev1` recording imported at nominal 25 fps. MKV, MP4 and MOV exports retained 1,170 encoded packets and decoded frames and the 46.785 s running time. |
+| Debian 13, Qt 6.8.2, FFmpeg 7.1.5 | Native source build. Checks cover rational CFR and variable-timing retiming, reordered AVC and HEVC, migration, and preserved codec configuration. |
+| Debian 13, FFmpeg 7.1.5 | Camera regression for the supplied Main 10 High-tier `hev1` source at 25 → 30 fps, including a short interval, a short final frame, safe trimming and joins with a native 30 fps clip. |
 | Fedora KDE Plasma / Wayland and Windows 11 | Physical desktop and VM checks are on the [combined maintainer checklist](MAINTAINER_TESTING.md). |
 
 Hosted Linux and Windows checks and package artifacts are available from

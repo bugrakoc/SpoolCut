@@ -64,7 +64,7 @@ bool nearPeriod(TimeBase rate, TimeBase base, Wide delta, qint64 intervals = 1)
     return actual >= expected - tick && actual <= expected + tick;
 }
 
-void verifyCodecTiming(const Media &media, bool avc, const Cancel &cancel)
+bool verifyCodecTiming(const Media &media, bool avc, const Cancel &cancel)
 {
     const auto types = avc ? u"6|7|8|13|15"_s : u"32-34|39|40"_s;
     const auto trace = QString::fromUtf8(runTool(u"ffmpeg"_s,
@@ -74,8 +74,9 @@ void verifyCodecTiming(const Media &media, bool avc, const Cancel &cancel)
          u"-bsf:v"_s, u"filter_units=pass_types=%1,trace_headers"_s.arg(types), u"-f"_s, u"null"_s, u"-"_s},
          cancel, ToolOutput::Diagnostics));
 
-    const QRegularExpression constrained(uR"(\b(?:fixed_frame_rate_flag|.*hrd_parameters_present_flag|.*poc_proportional_to_timing_flag|pic_struct_present_flag|frame_field_info_present_flag|field_seq_flag)\s+[01]+\s+=\s+1\b)"_s);
-    require(trace.contains(u"Sequence Parameter Set"_s) && !constrained.match(trace).hasMatch(),
+    const QRegularExpression constrained(uR"(\b(?:fixed_frame_rate_flag|.*hrd_parameters_present_flag|.*poc_proportional_to_timing_flag|pic_struct_present_flag|frame_field_info_present_flag|field_seq_flag|general_interlaced_source_flag)\s+[01]+\s+=\s+1\b)"_s);
+    const QRegularExpression vpsHrd(uR"(\bvps_num_hrd_parameters\s+[01]+\s+=\s+[1-9]\d*\b)"_s);
+    require(trace.contains(u"Sequence Parameter Set"_s) && !constrained.match(trace).hasMatch() && !vpsHrd.match(trace).hasMatch(),
             u"video-only editing requires progressive video without fixed codec timing or HRD"_s);
 
     const QRegularExpression sei(uR"((?:(\bff_byte\s+11111111\s+=\s+255)[^\n]*\n[^\n]*)?\blast_payload_type_byte\s+[01]+\s+=\s+(\d+)\b)"_s);
@@ -89,42 +90,85 @@ void verifyCodecTiming(const Media &media, bool avc, const Cancel &cancel)
     const QRegularExpression parameters(u"(?:Video|Sequence|Picture) Parameter Set"_s);
     require(packetTrace < 0 || !parameters.match(trace, packetTrace).hasMatch(),
             u"video-only editing requires all parameter sets in the decoder configuration"_s);
+    const auto fieldOrder = media.video.parameters.value(u"field_order"_s).toString();
+    // Some HEVC cameras omit field_order and the general source flags.
+    // An explicit SPS field_seq_flag of zero still identifies frame coding.
+    const QRegularExpression frameSequence(uR"(\bfield_seq_flag\s+0\s+=\s+0\b)"_s);
+    require(fieldOrder == u"progressive"_s ||
+                (!avc && (fieldOrder.isEmpty() || fieldOrder == u"unknown"_s) && frameSequence.match(trace).hasMatch()),
+            u"retiming requires verified progressive or frame-coded video"_s);
+    if (avc)
+        return false;
+    const QRegularExpression tierFlag(uR"(\bgeneral_tier_flag\s+[01]\s+=\s+([01])\b)"_s);
+    std::optional<bool> highTier;
+    for (auto matches = tierFlag.globalMatch(trace); matches.hasNext();) {
+        const bool flag = matches.next().captured(1) == u"1"_s;
+        require(!highTier || *highTier == flag, u"HEVC parameter sets disagree on the decoder tier"_s);
+        highTier = flag;
+    }
+    require(highTier.has_value(), u"HEVC decoder tier could not be verified"_s);
+    return *highTier;
 }
 
-bool withinDecoderLevel(const Stream &video, TimeBase sourceRate, TimeBase rate, bool avc, qint64 largestPacket)
+struct DecoderBudget {
+    qint64 pictureWork;
+    qint64 workPerSecond;
+    qint64 bitsPerSecond = 0;
+    qint64 codedBufferBits = 0;
+};
+
+std::optional<DecoderBudget> decoderBudget(const Media &media)
 {
-    // Cap the first release at an effective 120 fps and a conservative
-    // 12 Mbit/s even if the bitstream declares more decoder headroom.
-    const Wide frequency = rate.numerator;
-    const Wide scale = rate.denominator;
-    if (frequency > 120 * scale || largestPacket * frequency * 8 > 12'000'000 * scale)
-        return false;
+    const auto &video = media.video;
     const auto level = video.parameters.value(u"level"_s).toInt();
     const auto width = video.parameters.value(u"coded_width"_s).toInt();
     const auto height = video.parameters.value(u"coded_height"_s).toInt();
     if (width <= 0 || height <= 0)
-        return false;
-    // Lower levels have been validated for slowing down. Acceleration still
-    // requires at least level 4, where the existing speed-up limits apply.
-    if (level < (avc ? 40 : 120) && frequency * sourceRate.denominator > Wide{sourceRate.numerator} * scale)
-        return false;
-    // MaxMBPS from H.264 Annex A and MaxLumaSr from H.265 Annex A.
-    // AVC level_idc 11 can represent 1b. Use the lower limit for both.
+        return {};
+    // AVC MaxMBPS from H.264 Annex A. level_idc 11 can represent 1b.
     static const std::map<int, qint64> avcLimits{
         {9, 1485}, {10, 1485}, {11, 1485}, {12, 6000}, {13, 11880}, {20, 11880},
         {21, 19800}, {22, 20250}, {30, 40500}, {31, 108000}, {32, 216000},
-        {40, 245760}, {41, 245760}, {42, 522240},
-        {50, 589824}, {51, 983040}, {52, 2073600}, {60, 4177920}, {61, 8355840}, {62, 16711680}};
-    static const std::map<int, qint64> hevcLimits{
-        {30, 552960}, {60, 3686400}, {63, 7372800}, {90, 16588800}, {93, 33177600},
-        {120, 66846720},
-        {123, 133693440}, {150, 267386880}, {153, 534773760}, {156, 1069547520},
-        {180, 1069547520}, {183, 2139095040}, {186, 4278190080}};
-    const auto &limits = avc ? avcLimits : hevcLimits;
-    const auto limit = limits.find(level);
-    const Wide units = avc ? ((Wide{width} + 15) / 16) * ((Wide{height} + 15) / 16)
-                           : Wide{width} * height;
-    return limit != limits.end() && units * frequency <= limit->second * scale;
+        {40, 245760}, {41, 245760}, {42, 522240}, {50, 589824}, {51, 983040},
+        {52, 2073600}, {60, 4177920}, {61, 8355840}, {62, 16711680}};
+    if (video.parameter(u"codec_name"_s) == u"h264"_s) {
+        const auto limit = avcLimits.find(level);
+        if (limit == avcLimits.end())
+            return {};
+        return DecoderBudget{((qint64{width} + 15) / 16) * ((qint64{height} + 15) / 16), limit->second};
+    }
+
+    struct HevcLevel {
+        qint64 lumaSamplesPerSecond;
+        int mainKilobitsPerSecond;
+        int highKilobitsPerSecond;
+        int mainBufferKilobits;
+    };
+    // H.265 Annex A Main/Main 10 MaxLumaSr, MaxBR and MaxCPB.
+    // For these levels High-tier MaxCPB has the same numeric value as MaxBR.
+    static const std::map<int, HevcLevel> hevcLimits{
+        {30, {552960, 128, 0, 350}}, {60, {3686400, 1500, 0, 1500}},
+        {63, {7372800, 3000, 0, 3000}}, {90, {16588800, 6000, 0, 6000}},
+        {93, {33177600, 10000, 0, 10000}}, {120, {66846720, 12000, 30000, 12000}},
+        {123, {133693440, 20000, 50000, 20000}}, {150, {267386880, 25000, 100000, 25000}},
+        {153, {534773760, 40000, 160000, 40000}}, {156, {1069547520, 60000, 240000, 60000}},
+        {180, {1069547520, 60000, 240000, 60000}}, {183, {2139095040, 120000, 480000, 120000}},
+        {186, {4278190080, 240000, 800000, 240000}}};
+    const auto limit = hevcLimits.find(level);
+    if (limit == hevcLimits.end())
+        return {};
+    const auto [work, mainRate, highRate, mainBuffer] = limit->second;
+    const auto profile = video.parameters.value(u"profile"_s).toString();
+    const auto pixels = qint64{width} * height;
+    if (profile != u"Main"_s && profile != u"Main 10"_s)
+        return DecoderBudget{pixels, work};
+    if (media.videoTiming->hevcHighTier && highRate == 0)
+        return {};
+    // Count the entire packet against the unscaled VCL budget. This also
+    // counts length prefixes and non-VCL bytes against the smaller budget.
+    const auto rate = media.videoTiming->hevcHighTier ? highRate : mainRate;
+    const auto buffer = media.videoTiming->hevcHighTier ? highRate : mainBuffer;
+    return DecoderBudget{pixels, work, qint64{rate} * 1000, qint64{buffer} * 1000};
 }
 
 } // namespace
@@ -139,9 +183,15 @@ qint64 frameNumber(TimeBase rate, TimeBase source, Wide ticks)
     return rounded(ticks * source.numerator * rate.numerator, Wide{source.denominator} * rate.denominator);
 }
 
-qint64 videoTimeNs(TimeBase base, Wide ticks)
+qint64 videoTimeNs(TimeBase base, Wide ticks, PlaybackRatio speed)
 {
-    return rounded(ticks * base.numerator * 1'000'000'000, base.denominator);
+    const auto time = ticks * base.numerator * 1'000'000'000;
+    const auto whole = checkedTicks(time / base.denominator, u"source timestamp overflows"_s);
+    const auto scaled = Wide{whole} * speed.denominator;
+    const auto remainder = (scaled % speed.numerator) * base.denominator +
+                           (time % base.denominator) * speed.denominator;
+    return checkedTicks(scaled / speed.numerator + rounded(remainder, Wide{base.denominator} * speed.numerator),
+                        u"video playback clock overflows"_s);
 }
 
 qint64 videoClockUs(Wide nanoseconds)
@@ -152,9 +202,11 @@ qint64 videoClockUs(Wide nanoseconds)
 qint64 presentationOffsetUs(const Media &media, const PlannedClip &clip, qint64 pts)
 {
     const auto ticks = Wide{pts} - clip.clip.inPts;
-    if (!clip.gridRate)
+    if (media.audio)
         return checkedTicks(Wide{micros(media.videoBase, pts)} - micros(media.videoBase, clip.clip.inPts),
                             u"relative video timestamp overflows"_s);
+    if (!clip.gridRate)
+        return videoClockUs(videoTimeNs(media.videoBase, ticks, clip.speed));
     const auto frame = frameNumber(*media.nominalRate, media.videoBase, ticks);
     return frameTime(*clip.gridRate, frame, 1'000'000);
 }
@@ -165,9 +217,8 @@ qint64 decodeOffsetUs(const Media &media, const PlannedClip &clip, qsizetype ord
         return frameTime(*clip.gridRate, ordinal, 1'000'000);
     const auto &first = media.videoPackets[static_cast<size_t>(clip.videoPackets.start)];
     const auto &packet = media.videoPackets[static_cast<size_t>(clip.videoPackets.start + ordinal)];
-    require(first.dts && packet.dts,
-            u"preserving native video timing requires valid decode timestamps"_s);
-    return micros(media.videoBase, Wide{*packet.dts} - *first.dts);
+    require(first.dts && packet.dts, u"preserving video timing requires valid decode timestamps"_s);
+    return videoClockUs(videoTimeNs(media.videoBase, Wide{*packet.dts} - *first.dts, clip.speed));
 }
 
 void classifyTiming(Media &media, const Cancel &cancel)
@@ -211,21 +262,27 @@ void classifyTiming(Media &media, const Cancel &cancel)
     const auto variableTiming = [&](TimeBase rate, bool requireGrid) {
         size_t regular = 0;
         bool onlySmallDeviations = true;
+        bool onLattice = true;
+        bool regularRunsMatch = true;
+        size_t runStart = 0;
         qint64 previousFrame = 0;
         for (size_t i = 1; i < points.size(); ++i) {
             const auto delta = Wide{points[i]} - points[i - 1];
             if (nearPeriod(rate, base, delta)) {
                 ++regular;
+                if (requireGrid && regularRunsMatch)
+                    regularRunsMatch = nearPeriod(rate, base, Wide{points[i]} - points[runStart],
+                                                  static_cast<qint64>(i - runStart));
             } else {
+                runStart = i;
                 const Wide actual = delta * base.numerator * rate.numerator * 4;
                 const Wide expected = Wide{base.denominator} * rate.denominator;
                 onlySmallDeviations &= actual >= 3 * expected && actual <= 5 * expected;
             }
-            if (requireGrid) {
+            if (requireGrid && onLattice) {
                 const auto fromStart = Wide{points[i]} - points.front();
                 const auto frame = frameNumber(rate, base, fromStart);
-                if (frame <= previousFrame || !nearPeriod(rate, base, fromStart, frame))
-                    return FrameTiming::Unknown;
+                onLattice = frame > previousFrame && nearPeriod(rate, base, fromStart, frame);
                 previousFrame = frame;
             }
         }
@@ -237,8 +294,10 @@ void classifyTiming(Media &media, const Cancel &cancel)
         const Wide tail = (Wide{media.videoEndPts} - points.back()) * base.numerator * rate.numerator;
         const Wide period = Wide{base.denominator} * rate.denominator;
         const Wide tick = Wide{base.numerator} * rate.numerator;
-        return gaps - regular <= std::max<size_t>(1, gaps / 200) && onlySmallDeviations &&
-                tail > 0 && tail <= period + tick ? FrameTiming::Irregular : FrameTiming::Variable;
+        if (regularRunsMatch && gaps - regular <= std::max<size_t>(1, gaps / 200) && onlySmallDeviations &&
+            tail > 0 && tail <= period + tick)
+            return FrameTiming::Irregular;
+        return onLattice ? FrameTiming::Variable : FrameTiming::Unknown;
     };
     if (!media.nominalRate && points.size() >= 3) {
         if (reported) {
@@ -247,9 +306,9 @@ void classifyTiming(Media &media, const Cancel &cancel)
                 media.nominalRate = reported;
         }
         if (!media.nominalRate) {
-            // Some muxers give FFprobe only an average. Recover a standard
-            // cadence when the complete presentation grid, including gaps,
-            // independently identifies exactly one candidate.
+            // Some muxers report an average or the greatest common divisor
+            // of the intervals. Require one candidate supported by the full
+            // packet lattice or by the established boundary-irregular test.
             for (const auto rate : timelineFpsPresets()) {
                 checkCancelled(cancel);
                 const auto timing = variableTiming(rate, true);
@@ -266,27 +325,30 @@ void classifyTiming(Media &media, const Cancel &cancel)
         }
     }
 
-    if (media.audio || media.timing != FrameTiming::Constant)
+    if (media.audio || !media.nominalRate)
         return;
-    FrameGrid grid{*media.nominalRate, 0, 0, {}};
+    VideoTiming timing;
+    const bool onGrid = media.timing == FrameTiming::Constant;
+    if (onGrid)
+        timing.reorderFrames = 0;
     for (size_t i = 0; i < packets.size(); ++i) {
         const auto &packet = packets[i];
-        const auto frame = frameNumber(grid.rate, base, Wide{*packet.pts} - points.front());
-        grid.reorderFrames = std::max(grid.reorderFrames, static_cast<qint64>(i) - frame);
+        if (onGrid) {
+            const auto frame = frameNumber(*media.nominalRate, base, Wide{*packet.pts} - points.front());
+            timing.reorderFrames = std::max(*timing.reorderFrames, static_cast<qint64>(i) - frame);
+        }
         bool validSize = false;
         const auto bytes = packet.size.toLongLong(&validSize);
         require(validSize && bytes > 0, u"video packet has no valid size"_s);
-        grid.largestPacket = std::max(grid.largestPacket, bytes);
+        timing.largestPacket = std::max(timing.largestPacket, bytes);
     }
     try {
-        require(media.video.parameter(u"field_order"_s) == u"progressive"_s,
-                u"retiming requires verified progressive video"_s);
-        verifyCodecTiming(media, media.video.parameter(u"codec_name"_s) == u"h264"_s, cancel);
+        timing.hevcHighTier = verifyCodecTiming(media, media.video.parameter(u"codec_name"_s) == u"h264"_s, cancel);
     } catch (const Error &error) {
         checkCancelled(cancel);
-        grid.retimeUnavailable = QString::fromUtf8(error.what());
+        timing.retimeUnavailable = QString::fromUtf8(error.what());
     }
-    media.frameGrid = std::move(grid);
+    media.videoTiming = std::move(timing);
 }
 
 PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps)
@@ -299,19 +361,61 @@ PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps)
     const auto mismatch = u"source %1 fps cannot conform to timeline %2 fps: "_s
         .arg(source.fraction(), timelineFps.fraction());
     require(!media.audio, mismatch + u"speed changes require a video-only source. Audio remains at its original speed."_s);
-    require(media.timing != FrameTiming::Variable, mismatch + u"genuine VFR is supported at native speed only"_s);
-    require(media.timing != FrameTiming::Irregular, mismatch + u"boundary timing irregularities are supported at native speed only"_s);
-    require(media.frameGrid.has_value(), mismatch + u"retiming requires a verified constant frame rate"_s);
-    require(media.frameGrid->retimeUnavailable.isEmpty(), mismatch + media.frameGrid->retimeUnavailable);
+    require(media.videoTiming.has_value(), mismatch + u"retiming requires verified packet timing"_s);
+    require(media.videoTiming->retimeUnavailable.isEmpty(), mismatch + media.videoTiming->retimeUnavailable);
     const qint64 numerator = qint64{timelineFps.numerator} * source.denominator;
     const qint64 denominator = qint64{timelineFps.denominator} * source.numerator;
     require(Wide{numerator} * 2 >= denominator && numerator <= Wide{denominator} * 2,
             mismatch + u"the required speed is outside the validated 0.5× to 2× range"_s);
-    require(withinDecoderLevel(media.video, source, timelineFps, media.video.parameter(u"codec_name"_s) == u"h264"_s,
-                               media.frameGrid->largestPacket),
+    const auto budget = decoderBudget(media);
+    const auto level = media.video.parameters.value(u"level"_s).toInt();
+    const bool avc = media.video.parameter(u"codec_name"_s) == u"h264"_s;
+    const Wide frequency = timelineFps.numerator;
+    const Wide scale = timelineFps.denominator;
+    require(budget && (numerator <= denominator || level >= (avc ? 40 : 120)) &&
+                budget->pictureWork * frequency <= budget->workPerSecond * scale &&
+                (budget->bitsPerSecond > 0 || media.videoTiming->largestPacket * frequency * 8 <= 12'000'000 * scale),
             mismatch + u"the required speed exceeds the verified video decoder throughput limit"_s);
     const auto divisor = std::gcd(numerator, denominator);
     return {numerator / divisor, denominator / divisor};
+}
+
+void verifyRetimeLoad(const Media &media, const PlannedClip &clip)
+{
+    if (clip.speed == PlaybackRatio{})
+        return;
+    const auto budget = *decoderBudget(media);
+    constexpr Wide microseconds = 1'000'000;
+    const auto count = clip.videoPackets.end - clip.videoPackets.start;
+    const Wide pictureRate = std::min(Wide{budget.workPerSecond}, Wide{budget.pictureWork} * 120);
+    const Wide picture = budget.pictureWork * microseconds;
+    Wide queuedWork = 0;
+    Wide queuedBits = 0;
+    Wide totalBits = 0;
+    qint64 previousTime = 0;
+    for (qsizetype i = 0; i < count; ++i) {
+        const auto time = decodeOffsetUs(media, clip, i);
+        const auto delta = time - previousTime;
+        require(i == 0 || delta > 0, u"retiming makes decode timestamps collide at export precision"_s);
+        // Model picture processing at the level's sustained rate. Allow one
+        // picture of lookahead for bursts; repeated short intervals must drain.
+        queuedWork = std::max(Wide{0}, queuedWork - delta * pictureRate) + picture;
+        require(queuedWork <= 2 * picture, u"retimed video bursts exceed the decoder picture-processing budget"_s);
+        if (budget.bitsPerSecond > 0) {
+            const auto &packet = media.videoPackets[static_cast<size_t>(clip.videoPackets.start + i)];
+            const Wide bits = Wide{packet.size.toLongLong()} * 8 * microseconds;
+            totalBits += bits;
+            queuedBits = std::max(Wide{0}, queuedBits - Wide{delta} * budget.bitsPerSecond) + bits;
+            require(queuedBits <= budget.codedBufferBits * microseconds,
+                    u"retimed HEVC bursts exceed the declared tier and level's coded buffer"_s);
+        }
+        previousTime = time;
+    }
+    // A clip span is the difference of independently rounded endpoints.
+    const Wide durationNs = Wide{clip.durationNs} + 1;
+    require(budget.pictureWork * Wide{count} * 1'000'000'000 <= pictureRate * durationNs &&
+                totalBits * 1000 <= budget.bitsPerSecond * durationNs,
+            u"retimed video exceeds the sustained decoder throughput of the declared tier and level"_s);
 }
 
 } // namespace detail

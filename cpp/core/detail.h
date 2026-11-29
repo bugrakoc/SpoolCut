@@ -91,10 +91,10 @@ struct Packet {
 std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
                                 int rate, int blockSize, bool matroska);
 
-struct FrameGrid {
-    TimeBase rate;
-    qint64 reorderFrames;
-    qint64 largestPacket;
+struct VideoTiming {
+    std::optional<qint64> reorderFrames;
+    qint64 largestPacket = 0;
+    bool hevcHighTier = false;
     QString retimeUnavailable;
 };
 
@@ -117,7 +117,7 @@ struct Media {
     qint64 videoEndPts;
     std::optional<TimeBase> nominalRate;
     FrameTiming timing;
-    std::optional<FrameGrid> frameGrid;
+    std::optional<VideoTiming> videoTiming;
 
     static Media open(const QString &path, const Cancel &cancel, bool hashPackets = false);
     [[nodiscard]] MediaInfo info() const;
@@ -128,7 +128,8 @@ void classifyTiming(Media &media, const Cancel &cancel);
 PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps);
 qint64 frameTime(TimeBase rate, Wide frames, qint64 ticksPerSecond);
 qint64 frameNumber(TimeBase rate, TimeBase source, Wide ticks);
-qint64 videoTimeNs(TimeBase base, Wide ticks);
+qint64 videoTimeNs(TimeBase base, Wide ticks, PlaybackRatio speed = {});
+void verifyRetimeLoad(const Media &media, const PlannedClip &clip);
 qint64 presentationOffsetUs(const Media &media, const PlannedClip &clip, qint64 pts);
 qint64 decodeOffsetUs(const Media &media, const PlannedClip &clip, qsizetype ordinal);
 qint64 videoClockUs(Wide nanoseconds);

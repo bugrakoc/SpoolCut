@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.2
+# Maintainer regression checklist for 0.6.0-rc.3
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -66,9 +66,12 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 ## Timeline FPS, video-only retiming and VFR
 
 - [ ] Import the supplied HEVC Main 10 `hev1` MP4. The media bin should
-  show nominal 25 fps and irregular timing. Add it to an empty timeline,
-  scrub and seek near the end, and export MKV, MP4 and MOV. Check 46.785 s
-  duration, correct playback through the final frame and no audio track.
+  show nominal 25 fps and irregular timing. Add it to an empty timeline
+  and confirm the native duration is 46.785 s. Change the timeline to 30 fps
+  and confirm it shows 1.2× and variable timing. Scrub and seek near the end,
+  then export MKV, MP4 and MOV. Check about 38.988 s, correct playback
+  through the final frame and no audio track. Trim at a safe cut, then
+  play and seek across a join with a compatible native 30 fps clip.
 - [ ] Start a new project and import two sources. **Auto FPS** should
   remain unassigned. Append one, check the assigned FPS, remove it and
   check that automatic FPS clears. Repeat with a manual FPS and confirm
@@ -85,9 +88,9 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   duration in your normal player. Where compatible footage is available,
   join clips with different original rates on one timeline and verify
   that the result has the selected cadence.
-- [ ] Try adding genuine VFR at its nominal FPS and at a different FPS.
-  Check native-speed playback and preserved timing. Confirm that changing
-  VFR or audio-backed playback speed is rejected. Add incompatible audio
+- [ ] Try compatible video-only VFR at its nominal FPS and at a different
+  FPS. Check native and retimed playback and preserved variable intervals.
+  Confirm that changing audio-backed playback speed is rejected. Add incompatible audio
   or a different decoder configuration and check that the source stays
   in the media bin. For alternatives offered by the editor, inspect the
   proposed speed and duration of every existing clip, then test cancel,
@@ -100,3 +103,13 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
 is available on the preserved checkpoint.
+
+For a local source build, run the camera regression with the supplied file:
+
+```sh
+recording=/absolute/path/to/SpoolCut-stream-0-video-hevc.mp4
+python3 cpp/tests/stream_copy.py camera-retiming \
+  --cli build/spoolcut --core-tests build/spoolcut-core-tests --camera "$recording"
+SPOOLCUT_HEVC_REGRESSION="$recording" SPOOLCUT_QT_PREVIEW=software \
+  build/cpp/desktop/spoolcut-desktop-tests cameraRetimedPreview
+```

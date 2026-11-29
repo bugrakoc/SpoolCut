@@ -108,21 +108,21 @@ passed. It retains a separate maintainer checklist and packages.
 - [x] Set a single nominal timeline FPS with automatic and manual modes.
   Validate all clips before changing the rate. Preserve cuts and include
   changes in undo and redo.
-- [x] Support rational, lossless retiming for compatible video-only CFR
-  footage at 0.5×–2×, within the verified decoder limits.
-- [x] Preserve matching nominal-rate VFR input and output at native speed,
-  including compatible video-only sources.
+- [x] Support rational, lossless retiming for compatible video-only footage
+  at 0.5×–2×, including short boundary intervals and validated VFR.
+- [x] Preserve native-speed VFR and scale variable presentation timing
+  proportionally when clips are retimed.
 - [x] Recognize HEVC `hev1` and AVC `avc3` with verified out-of-band
   decoder configuration, including compatible HEVC Main 10 footage.
 - [ ] Complete Linux and Windows hosted validation and the combined
   [maintainer checks](docs/MAINTAINER_TESTING.md). The 0.5.0 checkpoint
   remains separately testable and releasable.
 
-## 0.7.0 — Variable frame rate retiming
+## 0.7.0 — Broader timing compatibility
 
-- [ ] Investigate proportional VFR retiming without video re-encoding.
-  Preserve original timing intervals proportionally and expand compatibility
-  where testing proves that packet timing and decoder behavior remain safe.
+- [ ] Expand validated VFR retiming to more camera, codec and container
+  combinations, including footage with incomplete decode timestamps where
+  the original timing can be recovered and proved safe.
 
 ## 0.8.0 — Audio retiming
 
