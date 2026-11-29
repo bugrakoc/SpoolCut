@@ -604,7 +604,7 @@ void Window::pickExport()
         const spoolcut::Cancel cancel{false};
         bool available = false;
         for (auto format : spoolcut::exportFormats(reference.info(), cancel)) {
-            auto *radio = new QRadioButton(format.name, &dialog);
+            auto *radio = new QRadioButton(tr("%1 (.%2)").arg(format.name, format.extension), &dialog);
             layout->addWidget(radio);
             if (!format.unavailableReason.isEmpty()) {
                 radio->setEnabled(false);
@@ -628,7 +628,8 @@ void Window::pickExport()
         for (const auto &[radio, format] : choices) {
             if (!radio->isChecked())
                 continue;
-            QFileDialog picker(this, tr("Export timeline"), {}, format.name);
+            const auto filter = tr("%1 (*.%2)").arg(format.name, format.extension);
+            QFileDialog picker(this, tr("Export timeline"), {}, filter);
             picker.setAcceptMode(QFileDialog::AcceptSave);
             picker.setOption(QFileDialog::DontConfirmOverwrite);
             picker.setDefaultSuffix(format.extension);

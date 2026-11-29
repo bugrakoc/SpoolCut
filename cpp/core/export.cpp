@@ -320,9 +320,9 @@ std::vector<ExportFormat> exportFormats(const MediaInfo &media, const Cancel &ca
     };
     const auto mp4Reason = media.audioCodec == u"pcm_s24le"_s
         ? u"24-bit PCM is supported in Matroska and QuickTime. Select MKV or MOV."_s : missingMuxer(u"mp4"_s);
-    return {{u"mkv"_s, u"Matroska (.mkv)"_s, missingMuxer(u"matroska"_s)},
-            {u"mp4"_s, u"MPEG-4 (.mp4)"_s, mp4Reason},
-            {u"mov"_s, u"QuickTime (.mov)"_s, missingMuxer(u"mov"_s)}};
+    return {{u"mkv"_s, u"Matroska"_s, missingMuxer(u"matroska"_s)},
+            {u"mp4"_s, u"MPEG-4"_s, mp4Reason},
+            {u"mov"_s, u"QuickTime"_s, missingMuxer(u"mov"_s)}};
 }
 
 void exportProject(const Project &project, const QString &root, const QString &output,
