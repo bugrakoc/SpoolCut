@@ -60,14 +60,17 @@ struct SourceIdentity {
 };
 
 QString findTool(const QString &name, const QString &appDirectory);
+enum class ToolOutput { None, Standard, Diagnostics };
 QByteArray runTool(const QString &name, const QStringList &arguments, const Cancel &cancel,
-                   bool capture = false, const QString &directory = {});
+                   ToolOutput output = ToolOutput::None, const QString &directory = {});
 
 struct Stream {
     qint64 index;
     QString type;
     QString timeBase;
     QString averageFrameRate;
+    std::optional<qint64> startPts;
+    std::optional<qint64> durationTicks;
     QJsonObject parameters;
     [[nodiscard]] QString parameter(const QString &name) const;
 };
@@ -87,13 +90,19 @@ struct Packet {
 std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
                                 int rate, int blockSize, bool matroska);
 
+struct FrameGrid {
+    TimeBase rate;
+    qint64 reorderFrames;
+    bool doubleSpeedAllowed;
+};
+
 struct Media {
     QString path;
     QString sourcePath;
     QString demuxer;
     SourceIdentity identity;
     Stream video;
-    Stream audio;
+    std::optional<Stream> audio;
     TimeBase videoBase;
     TimeBase audioBase;
     qint64 audioFrameTicks;
@@ -104,15 +113,22 @@ struct Media {
     std::vector<Packet> audioPackets;
     std::map<qint64, qsizetype> cuts;
     qint64 videoEndPts;
+    std::optional<FrameGrid> frameGrid;
 
     static Media open(const QString &path, const Cancel &cancel, bool hashPackets = false);
     [[nodiscard]] MediaInfo info() const;
     void checkSource() const;
 };
 
+FrameGrid verifyFrameGrid(const Media &media, const Cancel &cancel);
+qint64 frameTime(TimeBase rate, Wide frames, PlaybackSpeed speed, qint64 ticksPerSecond);
+qint64 frameNumber(TimeBase rate, TimeBase source, Wide ticks);
+qint64 videoClockUs(Wide nanoseconds);
+
 bool sameConfiguration(const QString &codec, const QString &left, const QString &right);
 QString audioCodecLabel(const QString &codec);
 void checkCompatibility(const Stream &reference, const Stream &other);
+void checkCompatibility(const Media &reference, const Media &other);
 
 QByteArray decodeExtradata(const QString &dump);
 QJsonObject probe(const QString &path, const QString &format, const QStringList &options,
@@ -125,7 +141,7 @@ struct Prepared {
     std::map<QString, Media> sources;
 };
 
-PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart);
+PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart, qint64 videoClockNs = 0);
 Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets = false);
 
 } // namespace spoolcut::detail

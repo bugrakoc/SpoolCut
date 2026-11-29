@@ -41,7 +41,7 @@ void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
     auto args = ffmpegOptions;
     args << u"-guess_layout_max"_s << u"0"_s
          << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << media.demuxer
-         << u"-i"_s << mediaPath(media.path) << u"-map"_s << u"0:%1"_s.arg(media.audio.index)
+         << u"-i"_s << mediaPath(media.path) << u"-map"_s << u"0:%1"_s.arg(media.audio->index)
          << u"-bsf:a"_s << selectPackets(clip.audioPackets);
     copyOutput(args, u"s24le"_s, extracted);
     runTool(u"ffmpeg"_s, args, cancel);
@@ -78,10 +78,22 @@ void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
     require(input.remove(), input.errorString());
 }
 
-void writeClip(const Media &media, const PlannedClip &clip, const QString &output,
-               QCryptographicHash &pcmHash, bool settsPrescale, const Cancel &cancel)
+QString retime(const FrameGrid &grid, PlaybackSpeed speed, qint64 delay, bool prescale)
 {
-    const auto offset = micros(media.videoBase, -Wide{clip.clip.inPts});
+    const auto period = u"(%1*100000000/%2/%3)"_s.arg(grid.rate.denominator)
+        .arg(grid.rate.numerator).arg(static_cast<int>(speed));
+    auto filter = u",setts=pts=round((PTS-STARTPTS)*TB*%1/%2)*%3:dts=N*%3-%4:"
+                   "duration=%3:time_base=1/1000000"_s
+        .arg(grid.rate.numerator).arg(grid.rate.denominator).arg(period).arg(delay);
+    if (prescale)
+        filter += u":prescale=1"_s;
+    return filter;
+}
+
+void writeClip(const Media &media, const PlannedClip &clip, const QString &output,
+               QCryptographicHash &pcmHash, bool settsPrescale, qint64 videoDelay, const Cancel &cancel)
+{
+    const auto offset = media.audio ? micros(media.videoBase, -Wide{clip.clip.inPts}) : 0;
     auto args = ffmpegOptions;
     // Select by demuxed packet ordinal. Timestamp seeking can choose other packets.
     args << u"-copyts"_s << u"-itsoffset"_s << ffmpegTime(offset)
@@ -93,24 +105,29 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
         // Timestamp, sample count and payload are checked independently.
         args << u"-loglevel"_s << u"error"_s << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << u"s24le"_s
              << u"-ar"_s << QString::number(media.audioRate)
-             << u"-ch_layout"_s << media.audio.parameter(u"channel_layout"_s)
+             << u"-ch_layout"_s << media.audio->parameter(u"channel_layout"_s)
              << u"-i"_s << mediaPath(pcmPath);
     }
     args << u"-map"_s << u"0:%1"_s.arg(media.video.index)
-         << u"-map"_s << (clip.pcm ? u"1:a:0"_s : u"0:%1"_s.arg(media.audio.index))
-         << u"-tag:v"_s << (media.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s)
-         << u"-bsf:v"_s << selectPackets(clip.videoPackets);
-    if (!clip.pcm) {
-        auto audioFilter = selectPackets(clip.audioPackets);
-        if (!media.audioSamplePts.empty()) {
-            const auto start = media.audioSamplePts[static_cast<size_t>(clip.audioPackets.start)];
-            const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
-            const auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{start} - origin, u"AAC offset overflows"_s));
-            audioFilter += u",setts=ts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
-            if (settsPrescale)
-                audioFilter += u":prescale=1"_s;
+         << u"-tag:v"_s << (media.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
+    auto videoFilter = selectPackets(clip.videoPackets);
+    if (media.frameGrid)
+        videoFilter += retime(*media.frameGrid, clip.clip.speed, videoDelay, settsPrescale);
+    args << u"-bsf:v"_s << videoFilter;
+    if (media.audio) {
+        args << u"-map"_s << (clip.pcm ? u"1:a:0"_s : u"0:%1"_s.arg(media.audio->index));
+        if (!clip.pcm) {
+            auto audioFilter = selectPackets(clip.audioPackets);
+            if (!media.audioSamplePts.empty()) {
+                const auto start = media.audioSamplePts[static_cast<size_t>(clip.audioPackets.start)];
+                const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
+                const auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{start} - origin, u"AAC offset overflows"_s));
+                audioFilter += u",setts=ts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
+                if (settsPrescale)
+                    audioFilter += u":prescale=1"_s;
+            }
+            args << u"-bsf:a"_s << audioFilter;
         }
-        args << u"-bsf:a"_s << audioFilter;
     }
 
     // Fragmentation preserves AAC timing without source priming or inferred
@@ -128,7 +145,8 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
 void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBase base,
                    qint64 sourceStart, qint64 timelineStart, const std::vector<const Packet *> &output,
                    size_t &offset, const QString &label, TimeBase outputBase, qint64 tolerance,
-                   const std::vector<qint64> &samplePts = {})
+                   const std::vector<qint64> &samplePts = {}, const TimeBase *frameRate = nullptr,
+                   const Clip *retimed = nullptr)
 {
     const auto selected = std::span(source).subspan(static_cast<size_t>(range.start),
                                                      static_cast<size_t>(range.end - range.start));
@@ -139,7 +157,10 @@ void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBas
         require(actual.pts.has_value(), u"output packet has no PTS"_s);
         const auto pts = samplePts.empty() ? *packet.pts : samplePts[sourceOrdinal];
         ++sourceOrdinal;
-        const auto expected = Wide{micros(base, pts)} - sourceStart + timelineStart;
+        const auto relative = frameRate
+            ? frameTime(*frameRate, frameNumber(*frameRate, base, Wide{pts} - retimed->inPts), retimed->speed, 1'000'000)
+            : checkedTicks(Wide{micros(base, pts)} - sourceStart, u"relative output timestamp overflows"_s);
+        const auto expected = Wide{relative} + timelineStart;
         const auto actualUs = micros(outputBase, *actual.pts);
         const auto delta = expected - actualUs;
         if (delta < -tolerance || delta > tolerance)
@@ -158,10 +179,10 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const QStri
     const auto info = probe(path, muxer == u"matroska"_s ? muxer : u"mov"_s, {u"-show_format"_s, u"-show_streams"_s, u"-show_data"_s},
                             u"format=duration:stream=codec_type,codec_name,extradata,time_base,sample_rate,channels,channel_layout:stream_disposition=default"_s, cancel);
     const auto streams = info.value(u"streams"_s).toArray();
-    require(streams.size() == 2, u"expected one video and one audio stream"_s);
     const auto &reference = prepared.sources.at(prepared.plan.clips.front().clip.source);
-    const std::array<const Stream *, 2> expected{&reference.video, &reference.audio};
-    for (size_t i = 0; i < expected.size(); ++i) {
+    require(streams.size() == (reference.audio ? 2 : 1), u"output has an unexpected stream layout"_s);
+    const std::array<const Stream *, 2> expected{&reference.video, reference.audio ? &*reference.audio : nullptr};
+    for (size_t i = 0; i < static_cast<size_t>(streams.size()); ++i) {
         const auto actual = streams[static_cast<qsizetype>(i)].toObject();
         timeBases[i] = parseTimeBase(actual.value(u"time_base"_s).toString());
         const auto &source = *expected[i];
@@ -193,13 +214,14 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const QStri
     require(secondsOk && fractionOk && seconds >= 0, u"invalid output duration"_s);
     const auto actual = Wide{seconds} * 1'000'000 + fraction;
     const auto difference = actual - prepared.plan.durationUs;
-    if (difference < -2000 || difference > 2000)
+    const auto tolerance = reference.audio ? 2000 : muxer == u"matroska"_s ? 1000 : 25;
+    if (difference < -tolerance || difference > tolerance)
         return u"output duration is %1 s, expected %2 µs"_s.arg(duration).arg(prepared.plan.durationUs);
     return {};
 }
 
 QString verify(const QString &path, const Prepared &prepared, const QString &muxer,
-               QByteArrayView pcmHash, const Cancel &cancel)
+               QByteArrayView pcmHash, qint64 videoDelay, const Cancel &cancel)
 {
     std::array<TimeBase, 2> bases{};
     const auto durationError = verifyStreams(path, prepared, muxer, cancel, bases);
@@ -213,16 +235,38 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
     size_t videoOffset = 0;
     size_t audioOffset = 0;
     const auto &clips = prepared.plan.clips;
+    const auto &reference = prepared.sources.at(clips.front().clip.source);
+    std::optional<qint64> previousDts;
     for (size_t i = 0; i < clips.size(); ++i) {
         checkCancelled(cancel);
         const auto &clip = clips[i];
         const auto &source = prepared.sources.at(clip.clip.source);
         const auto start = micros(source.videoBase, clip.clip.inPts);
         context(u"clip %1"_s.arg(i + 1), [&] {
+            const auto beginning = videoOffset;
             verifyPackets(source.videoPackets, clip.videoPackets, source.videoBase, start,
                           clip.timelineStartUs, streams[0], videoOffset, u"video"_s, bases[0],
-                          matroska ? 1001 : micros(bases[0], 1) + 2);
-            if (!clip.pcm) {
+                          matroska ? 1001 : micros(bases[0], 1) + 2, {},
+                          source.frameGrid ? &source.frameGrid->rate : nullptr, &clip.clip);
+            if (source.frameGrid) {
+                for (auto ordinal = beginning; ordinal < videoOffset; ++ordinal) {
+                    const auto &packet = *streams[0][ordinal];
+                    if (!packet.dts) {
+                        require(matroska && !previousDts, u"output video lost a decode timestamp"_s);
+                        continue;
+                    }
+                    require(*packet.dts <= *packet.pts && (!previousDts || *previousDts < *packet.dts),
+                            u"output video decode timestamps are inconsistent"_s);
+                    previousDts = packet.dts;
+                    if (!matroska) {
+                        const auto relative = frameTime(source.frameGrid->rate, ordinal - beginning, clip.clip.speed, 1'000'000);
+                        const auto delta = Wide{clip.timelineStartUs} + relative - videoDelay - micros(bases[0], *packet.dts);
+                        const auto tolerance = micros(bases[0], 1) + 2;
+                        require(delta >= -tolerance && delta <= tolerance, u"output video decode clock changed"_s);
+                    }
+                }
+            }
+            if (source.audio && !clip.pcm) {
                 const auto audioBase = source.audioSamplePts.empty() ? source.audioBase : TimeBase{1, source.audioRate};
                 verifyPackets(source.audioPackets, clip.audioPackets, audioBase, start,
                               clip.timelineStartUs, streams[1], audioOffset, u"audio"_s, bases[1],
@@ -233,15 +277,14 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
     require(videoOffset == streams[0].size(), u"unexpected extra output video packets"_s);
     if (!clips.front().pcm) {
         require(audioOffset == streams[1].size(), u"unexpected extra output audio packets"_s);
-        if (!matroska) {
-            const auto rate = prepared.sources.at(clips.front().clip.source).audioRate;
+        if (!matroska && reference.audio) {
+            const auto rate = reference.audioRate;
             const auto &lastAudio = *streams[1].back();
             require(lastAudio.duration && compare(bases[1], *lastAudio.duration, {1, rate}, 1024) == 0,
                     u"output trims the final AAC frame"_s);
         }
         return durationError;
     }
-    const auto &reference = prepared.sources.at(clips.front().clip.source);
     const auto blockSize = reference.pcmBlockSize;
     const TimeBase sampleBase{1, reference.audioRate};
     Wide sampleCount = 0;
@@ -263,7 +306,7 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
     const auto hash = runTool(u"ffmpeg"_s,
         {u"-nostdin"_s, u"-v"_s, u"error"_s, u"-xerror"_s, u"-protocol_whitelist"_s, u"file"_s,
          u"-f"_s, matroska ? muxer : u"mov"_s, u"-i"_s, mediaPath(path), u"-map"_s, u"0:a:0"_s,
-         u"-c"_s, u"copy"_s, u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, true);
+         u"-c"_s, u"copy"_s, u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, ToolOutput::Standard);
     require(hash.trimmed() == "SHA256=" + QByteArray(pcmHash.data(), pcmHash.size()).toHex(),
             u"output PCM sample bytes changed"_s);
     return durationError;
@@ -282,6 +325,18 @@ QString finalVideoDuration(const Prepared &prepared)
     Wide lastOrdinal = lastFrame - begin;
     for (auto clip = clips.begin(); clip != std::prev(clips.end()); ++clip)
         lastOrdinal += clip->videoPackets.end - clip->videoPackets.start;
+
+    const auto &source = prepared.sources.at(lastClip.clip.source);
+    if (source.frameGrid) {
+        const auto count = lastClip.videoPackets.end - lastClip.videoPackets.start;
+        const auto lastDecode = lastOrdinal - (lastFrame - begin) + count - 1;
+        const auto tail = lastClip.durationUs - frameTime(source.frameGrid->rate, count - 1, lastClip.clip.speed, 1'000'000);
+        // The ISO muxer also uses the final decode-order packet duration.
+        return u"setts=pts=PTS:dts=DTS:duration='if(eq(N,%1),max(0,%3-PTS),if(eq(N,%2),%4,min(DURATION,max(0,%3-PTS))))'"_s
+            .arg(checkedTicks(lastOrdinal, u"video packet ordinal overflows"_s))
+            .arg(checkedTicks(lastDecode, u"video packet ordinal overflows"_s))
+            .arg(prepared.plan.durationUs).arg(tail);
+    }
 
     // Fragmented MOV probing can infer a nominal duration for the tail.
     // The planner knows the last presented frame and the exclusive end.
@@ -312,7 +367,7 @@ void appendClip(QFile &manifest, const QString &name, const QString &path, qint6
 
 std::vector<ExportFormat> exportFormats(const MediaInfo &media, const Cancel &cancel)
 {
-    const auto muxers = QString::fromUtf8(runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-muxers"_s}, cancel, true));
+    const auto muxers = QString::fromUtf8(runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-muxers"_s}, cancel, ToolOutput::Standard));
     const auto missingMuxer = [&](const QString &name) {
         const QRegularExpression entry(u"^\\s*E\\s+%1(?:\\s|,)"_s.arg(name),
                                        QRegularExpression::MultilineOption);
@@ -347,13 +402,26 @@ void exportProject(const Project &project, const QString &root, const QString &o
             require(format.unavailableReason.isEmpty(), format.unavailableReason);
     }
     bool settsPrescale = false;
-    if (reference.pcmBlockSize == 0 && std::any_of(prepared.sources.begin(), prepared.sources.end(), [](const auto &entry) {
-            return !entry.second.audioSamplePts.empty();
-        })) {
+    if (!reference.audio || (reference.pcmBlockSize == 0 &&
+            std::any_of(prepared.sources.begin(), prepared.sources.end(), [](const auto &entry) {
+                return !entry.second.audioSamplePts.empty();
+            }))) {
         // Newer setts evaluates expressions in input ticks by default.
         // This expression uses sample ticks, which were the older default.
-        const auto help = runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-h"_s, u"bsf=setts"_s}, cancel, true);
+        const auto help = runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-h"_s, u"bsf=setts"_s}, cancel, ToolOutput::Standard);
         settsPrescale = help.contains("-prescale ");
+    }
+    qint64 videoDelay = 0;
+    if (!reference.audio) {
+        // All clips share one decode lead. This keeps DTS monotonic when
+        // adjoining GOPs have different speeds or reorder depths.
+        for (const auto &clip : prepared.plan.clips) {
+            const auto &grid = *prepared.sources.at(clip.clip.source).frameGrid;
+            if (grid.reorderFrames > 0) {
+                // A rounded PTS and a rounded DTS can differ by one extra tick.
+                videoDelay = std::max(videoDelay, frameTime(grid.rate, grid.reorderFrames, clip.clip.speed, 1'000'000) + 1);
+            }
+        }
     }
     const auto parent = canonicalPath(projectDirectory(output));
     const auto destination = QDir(parent).filePath(outputInfo.fileName());
@@ -378,7 +446,7 @@ void exportProject(const Project &project, const QString &root, const QString &o
         const auto path = QDir(directory).filePath(name);
         source.checkSource();
         context(u"copying clip %1 (%2)"_s.arg(i + 1).arg(clip.clip.source), [&] {
-            writeClip(source, clip, path, pcmHash, settsPrescale, cancel);
+            writeClip(source, clip, path, pcmHash, settsPrescale, videoDelay, cancel);
         });
         appendClip(manifest, name, path, clip.durationUs);
     }
@@ -396,15 +464,18 @@ void exportProject(const Project &project, const QString &root, const QString &o
     const auto &workingDirectory = directory;
     args << u"1"_s << u"-auto_convert"_s << u"0"_s << u"-i"_s << manifestName;
 #endif
-    args << u"-map"_s << u"0:v:0"_s << u"-map"_s << u"0:a:0"_s
-         << u"-disposition:v:0"_s << u"default"_s << u"-disposition:a:0"_s << u"default"_s;
+    args << u"-map"_s << u"0:v:0"_s << u"-disposition:v:0"_s << u"default"_s;
+    if (reference.audio)
+        args << u"-map"_s << u"0:a:0"_s << u"-disposition:a:0"_s << u"default"_s;
+    else
+        args << u"-bsf:v"_s << finalVideoDuration(prepared);
     if (extension != u"mkv"_s) {
         args << u"-movie_timescale"_s << u"1000000"_s
              << u"-video_track_timescale"_s << QString::number(extension == u"mov"_s ? 60'000 : stagingVideoTimescale)
              << u"-use_editlist"_s << u"1"_s
              << u"-tag:v"_s << (reference.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
         const auto &first = prepared.plan.clips.front();
-        if (!first.pcm) {
+        if (reference.audio && !first.pcm) {
             const auto ordinal = static_cast<size_t>(first.audioPackets.start);
             const bool normalized = !reference.audioSamplePts.empty();
             const auto audioBase = normalized ? TimeBase{1, reference.audioRate} : reference.audioBase;
@@ -419,12 +490,13 @@ void exportProject(const Project &project, const QString &root, const QString &o
     const auto joinAndVerify = [&](QStringList options) {
         copyOutput(options, muxer, staged);
         notify({ExportStage::Joining});
-        context(u"joining copied clips"_s, [&] { runTool(u"ffmpeg"_s, options, cancel, false, workingDirectory); });
+        context(u"joining copied clips"_s, [&] { runTool(u"ffmpeg"_s, options, cancel, ToolOutput::None, workingDirectory); });
         notify({ExportStage::Verifying});
-        return context(u"verifying joined output"_s, [&] { return verify(staged, prepared, muxer, pcmHash.resultView(), cancel); });
+        return context(u"verifying joined output"_s, [&] { return verify(staged, prepared, muxer, pcmHash.resultView(), videoDelay, cancel); });
     };
 
     if (const auto durationError = joinAndVerify(args); !durationError.isEmpty()) {
+        require(reference.audio.has_value(), durationError);
         checkCancelled(cancel);
         QFile previous(staged);
         require(previous.remove(), u"replacing the staged output: %1"_s.arg(previous.errorString()));

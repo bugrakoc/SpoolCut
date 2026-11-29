@@ -131,6 +131,7 @@ private:
         std::optional<QString> source;
         std::optional<qint64> in;
         std::optional<qint64> out;
+        std::optional<PlaybackSpeed> speed;
         members([&](const QString &key) {
             if (key == QStringLiteral("source") && !source)
                 source = string();
@@ -138,11 +139,16 @@ private:
                 in = integer();
             else if (key == QStringLiteral("out_pts") && !out)
                 out = integer();
-            else
+            else if (key == QStringLiteral("speed_percent") && !speed) {
+                const auto value = integer();
+                detail::require(value == 50 || value == 100 || value == 200,
+                                QStringLiteral("speed_percent must be 50, 100 or 200"));
+                speed = static_cast<PlaybackSpeed>(value);
+            } else
                 throw Error(QStringLiteral("unknown or duplicate clip field %1").arg(key));
         });
         detail::require(source && in && out, QStringLiteral("clip requires source, in_pts and out_pts"));
-        return {*source, *in, *out};
+        return {*source, *in, *out, speed.value_or(PlaybackSpeed::Normal)};
     }
 
     QByteArray data_;
@@ -151,9 +157,12 @@ private:
 
 QJsonObject clipJson(const Clip &clip)
 {
-    return {{QStringLiteral("source"), clip.source},
-            {QStringLiteral("in_pts"), clip.inPts},
-            {QStringLiteral("out_pts"), clip.outPts}};
+    QJsonObject result{{QStringLiteral("source"), clip.source},
+                       {QStringLiteral("in_pts"), clip.inPts},
+                       {QStringLiteral("out_pts"), clip.outPts}};
+    if (clip.speed != PlaybackSpeed::Normal)
+        result.insert(QStringLiteral("speed_percent"), static_cast<int>(clip.speed));
+    return result;
 }
 
 } // namespace

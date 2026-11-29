@@ -20,7 +20,7 @@ void checkCompatibility(const Stream &reference, const Stream &other)
     fields += other.parameters.keys();
     for (const auto &field : fields) {
         // Import has already validated the permitted codec tags for this demuxer.
-        if (field == u"codec_tag_string"_s)
+        if (field == u"codec_tag_string"_s || field == u"coded_width"_s || field == u"coded_height"_s)
             continue;
         if (field == u"extradata"_s &&
             sameConfiguration(codec, reference.parameters.value(field).toString(), other.parameters.value(field).toString()))
@@ -30,6 +30,15 @@ void checkCompatibility(const Stream &reference, const Stream &other)
             throw Error(u"%1 streams differ in %2"_s.arg(other.type, name));
         }
     }
+}
+
+void checkCompatibility(const Media &reference, const Media &other)
+{
+    require(reference.audio.has_value() == other.audio.has_value(),
+            u"video-only clips and clips with audio need separate timelines"_s);
+    if (reference.audio)
+        checkCompatibility(*reference.audio, *other.audio);
+    checkCompatibility(reference.video, other.video);
 }
 
 namespace {
@@ -98,8 +107,12 @@ std::pair<PacketRange, PcmRange> planPcm(const Media &media, const Clip &clip)
 
 } // namespace
 
-PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart)
+PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart, qint64 videoClockNs)
 {
+    require(clip.speed == PlaybackSpeed::Half || clip.speed == PlaybackSpeed::Normal ||
+                clip.speed == PlaybackSpeed::Double, u"unsupported playback speed"_s);
+    require(!media.audio || clip.speed == PlaybackSpeed::Normal,
+            u"playback speed changes require a video-only source. Audio is kept at its original speed."_s);
     require(clip.inPts < clip.outPts, u"in_pts must be less than out_pts"_s);
     const auto begin = media.cuts.find(clip.inPts);
     require(begin != media.cuts.end(),
@@ -118,6 +131,16 @@ PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart)
     const auto last = media.videoPackets.begin() + end;
     require(std::all_of(first, last, [](const Packet &packet) { return packet.usable; }),
             u"selected video contains discard flags, corrupt packets, or packet side data"_s);
+    if (media.frameGrid) {
+        const auto &grid = *media.frameGrid;
+        require(clip.speed != PlaybackSpeed::Double || grid.doubleSpeedAllowed,
+                u"2× exceeds the verified video decoder throughput limit. Choose 1× or 0.5×."_s);
+        const auto ns = frameTime(grid.rate, end - start, clip.speed, 1'000'000'000);
+        const auto startUs = videoClockUs(videoClockNs);
+        const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
+        require(endUs > startUs, u"clip is shorter than one microsecond"_s);
+        return {clip, startUs, endUs - startUs, {start, end}, {0, 0}, {}, ns};
+    }
     const auto finalFrame = std::max_element(first, last, [](const Packet &a, const Packet &b) {
         return a.pts < b.pts;
     });
@@ -147,6 +170,7 @@ Prepared prepare(const Project &project, const QString &root, const Cancel &canc
     Prepared result{{{}, 0}, {}};
     result.plan.clips.reserve(project.clips.size());
     qint64 pcmSamples = 0;
+    qint64 videoClockNs = 0;
     for (const auto &clip : project.clips) {
         checkCancelled(cancel);
         const auto planned = context(u"clip %1 (%2)"_s.arg(result.plan.clips.size() + 1).arg(clip.source), [&] {
@@ -158,12 +182,11 @@ Prepared prepare(const Project &project, const QString &root, const Cancel &canc
                 auto media = context(u"inspecting %1"_s.arg(path), [&] { return Media::open(path, cancel, hashPackets); });
                 if (!result.plan.clips.empty()) {
                     const auto &reference = result.sources.at(result.plan.clips.front().clip.source);
-                    checkCompatibility(reference.audio, media.audio);
-                    checkCompatibility(reference.video, media.video);
+                    checkCompatibility(reference, media);
                 }
                 source = result.sources.emplace(clip.source, std::move(media)).first;
             }
-            return planClip(source->second, clip, result.plan.durationUs);
+            return planClip(source->second, clip, result.plan.durationUs, videoClockNs);
         });
         if (planned.pcm) {
             const auto rate = result.sources.at(clip.source).audioRate;
@@ -171,6 +194,7 @@ Prepared prepare(const Project &project, const QString &root, const Cancel &canc
                     u"PCM join would introduce a sample gap or overlap. Choose a different cut point."_s);
             pcmSamples = checkedTicks(Wide{pcmSamples} + planned.pcm->sampleCount, u"PCM sample count overflows"_s);
         }
+        videoClockNs = checkedTicks(Wide{videoClockNs} + planned.durationNs, u"video playback clock overflows"_s);
         result.plan.durationUs = checkedTicks(Wide{result.plan.durationUs} + planned.durationUs,
                                               u"timeline duration overflows"_s);
         result.plan.clips.push_back(planned);

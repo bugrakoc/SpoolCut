@@ -14,7 +14,7 @@ using namespace Qt::StringLiterals;
 namespace spoolcut::detail {
 namespace {
 
-const auto streamFields = u"stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=side_data_type"_s;
+const auto streamFields = u"stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,coded_width,coded_height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate,start_pts,duration_ts:stream_disposition=attached_pic:stream_side_data=side_data_type"_s;
 const auto packetFields = u"packet=stream_index,pts,dts,duration,pos,size,data_hash,flags:packet_side_data=side_data_type"_s;
 
 enum class VideoCodec { H264, Hevc };
@@ -41,11 +41,13 @@ Stream parseStream(QJsonObject stream)
     const auto type = stream.take(u"codec_type"_s);
     const auto timeBase = stream.take(u"time_base"_s);
     const auto frameRate = stream.take(u"avg_frame_rate"_s);
+    const auto start = integer(stream.take(u"start_pts"_s));
+    const auto duration = integer(stream.take(u"duration_ts"_s));
     stream.remove(u"disposition"_s);
     stream.remove(u"tags"_s);
     stream.remove(u"side_data_list"_s);
     require(index && *index >= 0 && type.isString() && timeBase.isString(), u"invalid ffprobe stream"_s);
-    return {*index, type.toString(), timeBase.toString(), frameRate.toString(), std::move(stream)};
+    return {*index, type.toString(), timeBase.toString(), frameRate.toString(), start, duration, std::move(stream)};
 }
 
 void validateTimestamps(const std::vector<Packet> &packets, bool audio, bool allowMissingInitialDts = false)
@@ -256,6 +258,8 @@ bool sameConfiguration(const QString &codec, const QString &left, const QString 
 
 QString audioCodecLabel(const QString &codec)
 {
+    if (codec.isEmpty())
+        return u"Video only"_s;
     if (codec == u"aac"_s)
         return u"AAC-LC"_s;
     if (codec == u"pcm_s24le"_s)
@@ -278,7 +282,7 @@ QJsonObject probe(const QString &path, const QString &format, const QStringList 
         args << u"-f"_s << format;
     args += options;
     args << u"-show_entries"_s << fields << u"-of"_s << u"json"_s << u"-i"_s << mediaPath(path);
-    const auto bytes = runTool(u"ffprobe"_s, args, cancel, true);
+    const auto bytes = runTool(u"ffprobe"_s, args, cancel, ToolOutput::Standard);
     QJsonParseError error{};
     const auto json = QJsonDocument::fromJson(bytes, &error);
     require(error.error == QJsonParseError::NoError && json.isObject(), u"reading ffprobe JSON: %1"_s.arg(error.errorString()));
@@ -365,7 +369,6 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
         selected = parseStream(stream);
     }
     require(video.has_value(), u"missing video stream"_s);
-    require(audio.has_value(), u"missing audio stream"_s);
 
     const auto videoCodec = video->parameter(u"codec_name"_s);
     const auto tag = video->parameter(u"codec_tag_string"_s);
@@ -374,11 +377,11 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
                 (videoCodec == u"hevc"_s && (matroska || tag == u"hvc1"_s)),
             u"expected H.264 (avc1) or HEVC (hvc1) video"_s);
     const auto codec = isAvc ? VideoCodec::H264 : VideoCodec::Hevc;
-    const auto audioCodec = audio->parameter(u"codec_name"_s);
+    const auto audioCodec = audio ? audio->parameter(u"codec_name"_s) : QString{};
     const bool pcm = audioCodec == u"pcm_s24le"_s;
-    require(pcm || (audioCodec == u"aac"_s && audio->parameter(u"profile"_s) == u"LC"_s),
+    require(!audio || pcm || (audioCodec == u"aac"_s && audio->parameter(u"profile"_s) == u"LC"_s),
             u"expected AAC-LC audio or 24-bit little-endian PCM, found %1"_s.arg(audioCodec));
-    const auto channels = audio->parameters.value(u"channels"_s).toInt();
+    const auto channels = audio ? audio->parameters.value(u"channels"_s).toInt() : 0;
     if (pcm) {
         require(channels == 1 || channels == 2, u"24-bit PCM must be mono or stereo"_s);
         const auto layout = audio->parameters.value(u"channel_layout"_s).toString();
@@ -387,13 +390,13 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
         audio->parameters.insert(u"channel_layout"_s, canonical);
     }
     const auto videoBase = parseTimeBase(video->timeBase);
-    const auto audioBase = parseTimeBase(audio->timeBase);
+    const auto audioBase = audio ? parseTimeBase(audio->timeBase) : TimeBase{1, 1};
     bool validRate = false;
-    const auto rate = audio->parameter(u"sample_rate"_s).toInt(&validRate);
+    const auto rate = audio ? audio->parameter(u"sample_rate"_s).toInt(&validRate) : 0;
     const auto frameNumerator = qint64{1024} * audioBase.denominator;
     const auto frameDenominator = qint64{rate} * audioBase.numerator;
-    require(validRate && rate > 0, u"audio has an invalid sample rate"_s);
-    require(pcm || matroska || frameNumerator % frameDenominator == 0,
+    require(!audio || (validRate && rate > 0), u"audio has an invalid sample rate"_s);
+    require(!audio || pcm || matroska || frameNumerator % frameDenominator == 0,
             u"audio time base does not represent a whole AAC frame"_s);
 
     std::vector<Packet> videoPackets;
@@ -401,11 +404,12 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     for (auto &packet : readPackets(path, demuxer, cancel, hashPackets)) {
         if (packet.streamIndex == video->index)
             videoPackets.push_back(std::move(packet));
-        else if (packet.streamIndex == audio->index)
+        else if (audio && packet.streamIndex == audio->index)
             audioPackets.push_back(std::move(packet));
     }
     validateTimestamps(videoPackets, false, matroska);
-    validateTimestamps(audioPackets, true);
+    if (audio)
+        validateTimestamps(audioPackets, true);
 
     const auto config = decodeExtradata(video->parameter(u"extradata"_s));
     const auto lengthOffset = isAvc ? 4 : 21;
@@ -423,7 +427,7 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
             {u"-v"_s, u"error"_s, u"-nostdin"_s, u"-xerror"_s, u"-protocol_whitelist"_s, u"file"_s,
              u"-f"_s, demuxer, u"-i"_s, mediaPath(path), u"-map"_s, streamId, u"-c"_s, u"copy"_s,
              u"-bsf:v"_s, u"filter_units=pass_types=%1"_s.arg(types),
-             u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, true);
+             u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, ToolOutput::Standard);
         require(parameterSets.trimmed() == "SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 u"Matroska video has in-band parameter sets. Export a source with out-of-band AVC/HEVC configuration."_s);
 
@@ -441,12 +445,19 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
         require(openedKeys, demuxedKeys.errorString());
     }
     auto [cuts, end] = indexCuts(videoPackets, matroska ? demuxedKeys : file, codec, lengthBytes, matroska, cancel);
+    // MOV and MP4 declare the video track duration explicitly. Demuxed
+    // packet durations can still be inferred from the original codec clock
+    // after a lossless remux. Validate the container end on the frame grid.
+    if (!audio && !matroska && video->startPts && video->durationTicks && *video->durationTicks > 0)
+        end = checkedTicks(Wide{*video->startPts} + *video->durationTicks, u"video track end overflows"_s);
     const int blockSize = pcm ? 3 * channels : 0;
-    auto samplePts = pcm || matroska ? sampleClock(audioPackets, audioBase, rate, blockSize, matroska)
+    auto samplePts = audio && (pcm || matroska) ? sampleClock(audioPackets, audioBase, rate, blockSize, matroska)
                                      : std::vector<qint64>{};
-    Media media{path, sourcePath, demuxer, identity, std::move(*video), std::move(*audio), videoBase, audioBase,
-                frameNumerator / frameDenominator, rate, blockSize, std::move(samplePts),
-                std::move(videoPackets), std::move(audioPackets), std::move(cuts), end};
+    Media media{path, sourcePath, demuxer, identity, std::move(*video), std::move(audio), videoBase, audioBase,
+                frameDenominator == 0 ? 0 : frameNumerator / frameDenominator, rate, blockSize, std::move(samplePts),
+                std::move(videoPackets), std::move(audioPackets), std::move(cuts), end, {}};
+    if (!media.audio)
+        media.frameGrid = verifyFrameGrid(media, cancel);
     media.checkSource();
     return media;
 }
@@ -481,7 +492,7 @@ MediaInfo Media::info() const
             // Frame rate is informational and ffprobe can report 0/0.
         }
     }
-    return {video.parameter(u"codec_name"_s), audio.parameter(u"codec_name"_s), videoBase,
+    return {video.parameter(u"codec_name"_s), audio ? audio->parameter(u"codec_name"_s) : QString{}, videoBase,
             std::move(safe), videoEndPts,
             {video.parameters.value(u"width"_s).toInt(), video.parameters.value(u"height"_s).toInt()},
             rate, std::move(keyframes)};
@@ -515,15 +526,29 @@ IndexedSource IndexedSource::open(const QString &path, const Cancel &cancel)
 }
 
 const MediaInfo &IndexedSource::info() const { return data_->info; }
-PlannedClip IndexedSource::planClip(const Clip &clip) const { return detail::planClip(data_->media, clip, 0); }
+PlannedClip IndexedSource::planClip(const Clip &clip, qint64 videoClockNs) const
+{
+    return detail::planClip(data_->media, clip, 0, videoClockNs);
+}
 void IndexedSource::checkSource() const { data_->media.checkSource(); }
 void IndexedSource::checkCompatibility(const IndexedSource &other) const
 {
-    detail::checkCompatibility(data_->media.audio, other.data_->media.audio);
-    detail::checkCompatibility(data_->media.video, other.data_->media.video);
+    detail::checkCompatibility(data_->media, other.data_->media);
 }
 
 QString MediaInfo::audioLabel() const { return detail::audioCodecLabel(audioCodec); }
+
+qint64 IndexedSource::timelineOffsetUs(const Clip &clip, qint64 point, qint64 clockNs) const
+{
+    const auto &media = data_->media;
+    const auto ticks = detail::Wide{point} - clip.inPts;
+    if (!media.frameGrid)
+        return detail::micros(media.videoBase, ticks);
+    const auto rate = media.frameGrid->rate;
+    const auto frames = detail::frameNumber(rate, media.videoBase, ticks);
+    const auto offsetNs = detail::frameTime(rate, frames, clip.speed, 1'000'000'000);
+    return detail::videoClockUs(detail::Wide{clockNs} + offsetNs) - detail::videoClockUs(clockNs);
+}
 
 double IndexedSource::frameAt(const Clip &clip, double sourceSeconds) const
 {

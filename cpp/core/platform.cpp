@@ -211,7 +211,7 @@ QString findTool(const QString &name, const QString &appDirectory)
 }
 
 QByteArray runTool(const QString &name, const QStringList &arguments, const Cancel &cancel,
-                   bool capture, const QString &directory)
+                   ToolOutput output, const QString &directory)
 {
     checkCancelled(cancel);
     const auto program = findTool(name, QCoreApplication::applicationDirPath());
@@ -221,7 +221,7 @@ QByteArray runTool(const QString &name, const QStringList &arguments, const Canc
     const auto stderrPath = logs.filePath(QStringLiteral("stderr"));
     QProcess process;
     process.setStandardInputFile(QProcess::nullDevice());
-    process.setStandardOutputFile(capture ? stdoutPath : QProcess::nullDevice());
+    process.setStandardOutputFile(output == ToolOutput::Standard ? stdoutPath : QProcess::nullDevice());
     process.setStandardErrorFile(stderrPath);
     if (!directory.isEmpty())
         process.setWorkingDirectory(directory);
@@ -246,12 +246,18 @@ QByteArray runTool(const QString &name, const QStringList &arguments, const Canc
     QFile stderrFile(stderrPath);
     const bool stderrOpened = stderrFile.open(QIODevice::ReadOnly);
     require(stderrOpened, stderrFile.errorString());
-    const auto errors = QString::fromUtf8(stderrFile.read(16'384)).trimmed();
+    const bool diagnostics = output == ToolOutput::Diagnostics;
+    const auto errors = stderrFile.read(diagnostics ? 4'000'000 : 16'384).trimmed();
     require(stderrFile.error() == QFileDevice::NoError, stderrFile.errorString());
-    require(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && errors.isEmpty(),
-            QStringLiteral("%1 (exit %2): %3").arg(program).arg(process.exitCode()).arg(errors));
-
-    if (!capture)
+    require(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
+                (diagnostics || errors.isEmpty()),
+            QStringLiteral("%1 (exit %2): %3").arg(program).arg(process.exitCode())
+                .arg(QString::fromUtf8(errors.first(std::min<qsizetype>(errors.size(), 16'384)))));
+    if (diagnostics) {
+        require(stderrFile.atEnd(), QStringLiteral("too much codec timing metadata to verify safely"));
+        return errors;
+    }
+    if (output == ToolOutput::None)
         return {};
     QFile stdoutFile(stdoutPath);
     const bool stdoutOpened = stdoutFile.open(QIODevice::ReadOnly);

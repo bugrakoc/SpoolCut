@@ -30,10 +30,14 @@ struct TimeBase {
     [[nodiscard]] QJsonObject json() const;
 };
 
+enum class PlaybackSpeed { Half = 50, Normal = 100, Double = 200 };
+double multiplier(PlaybackSpeed speed);
+
 struct Clip {
     QString source;
     qint64 inPts;
     qint64 outPts;
+    PlaybackSpeed speed = PlaybackSpeed::Normal;
     bool operator==(const Clip &) const = default;
 };
 
@@ -77,6 +81,7 @@ struct PlannedClip {
     PacketRange videoPackets;
     PacketRange audioPackets;
     std::optional<PcmRange> pcm;
+    qint64 durationNs = 0;
     [[nodiscard]] QJsonObject json() const;
 };
 
@@ -90,7 +95,8 @@ class IndexedSource {
 public:
     static IndexedSource open(const QString &path, const Cancel &cancel);
     [[nodiscard]] const MediaInfo &info() const;
-    [[nodiscard]] PlannedClip planClip(const Clip &clip) const;
+    [[nodiscard]] PlannedClip planClip(const Clip &clip, qint64 videoClockNs = 0) const;
+    [[nodiscard]] qint64 timelineOffsetUs(const Clip &clip, qint64 point, qint64 clockNs) const;
     [[nodiscard]] double frameAt(const Clip &clip, double sourceSeconds) const;
     void checkSource() const;
     void checkCompatibility(const IndexedSource &other) const;
