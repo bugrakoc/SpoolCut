@@ -15,7 +15,8 @@ struct Segment {
     double sourceStart;
     double sourceEnd;
     std::vector<qint64> safePoints;
-    double speed;
+    PlaybackRatio speed;
+    TimeBase timelineFps;
     double sourceAt(double timelineSeconds) const;
     double timelineOffset(double sourceTime) const;
 };
@@ -36,13 +37,18 @@ public:
     void import(const QStringList &paths);
     void relink(const QString &id, const QString &path, IndexedSource index);
     std::vector<Segment> segments() const;
+    void migrateLegacy();
+    ExportPlan plan(const Project &candidate) const;
+    Project prepareFps(std::optional<TimeBase> rate) const;
+    Project prepareInsert(const QString &id, size_t slot, std::optional<TimeBase> alternative = {}) const;
+    Project preparePaste(size_t slot, std::optional<TimeBase> alternative = {}) const;
+    void apply(Project next);
 
     size_t insertSource(const QString &id, size_t slot);
     void remove(size_t index);
     size_t move(size_t index, size_t slot);
     void trim(size_t index, bool in, double sourceSeconds);
     void split(size_t index, double sourceSeconds);
-    void setSpeed(size_t row, PlaybackSpeed speed);
     bool copy(size_t index);
     bool hasClipboard() const { return clipboard_.has_value(); }
     void paste(size_t slot);
@@ -52,8 +58,8 @@ public:
     void redo();
 
 private:
-    void checkTimelineSource(const QString &id, const IndexedSource &candidate) const;
-    void change(Project next);
+    const IndexedSource &index(const Project &project, const QString &id) const;
+    void insertClip(Project &next, const Clip &clip, size_t slot, std::optional<TimeBase> preferred) const;
     Project project_;
     Project saved_;
     QString path_;

@@ -9,6 +9,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QComboBox>
+#include <QMessageBox>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -573,7 +576,9 @@ private slots:
 
     void retimedEditingAndPreview()
     {
-        using spoolcut::PlaybackSpeed;
+        using spoolcut::TimeBase;
+        const TimeBase sourceFps{25, 1};
+        const TimeBase timelineFps{30, 1};
         QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü speed-XXXXXX");
         QVERIFY(directory.isValid());
         const auto path = makeMedia(directory, "retiming.mp4", "red", false, {});
@@ -583,32 +588,49 @@ private slots:
         spoolcut::Editor editor;
         editor.import({path});
         editor.setIndex(path, spoolcut::IndexedSource::open(path, cancel));
+        QVERIFY(!editor.project().timelineFps);
+        editor.apply(editor.prepareFps(sourceFps));
+        QVERIFY(editor.project().manualFps && editor.project().timelineFps == sourceFps);
+        editor.apply(editor.prepareFps({}));
+        editor.insertSource("source-1", 0);
+        QVERIFY(!editor.project().manualFps && editor.project().timelineFps == sourceFps);
+        editor.remove(0);
+        QVERIFY(!editor.project().timelineFps);
         editor.insertSource("source-1", 0);
         editor.insertSource("source-1", 1);
         editor.trim(0, false, 1.0);
-        editor.setSpeed(0, PlaybackSpeed::Double);
-        editor.setSpeed(1, PlaybackSpeed::Half);
+        const auto native = editor.project();
+        QVERIFY_EXCEPTION_THROWN(editor.prepareFps(TimeBase{120, 1}), spoolcut::Error);
+        QVERIFY(editor.project() == native);
+        editor.apply(editor.prepareFps(timelineFps));
         const auto edited = editor.project();
-        QCOMPARE(editor.segments()[0].endUs, 500000);
-        QCOMPARE(editor.segments()[1].safePoints.at(1), 2500000);
+        QCOMPARE(edited.clips, native.clips);
+        QCOMPARE(editor.segments()[0].endUs, 833333);
+        QCOMPARE(editor.segments()[1].safePoints.at(1), 1666667);
 
         editor.undo();
-        QCOMPARE(editor.project().clips[1].speed, PlaybackSpeed::Normal);
+        QVERIFY(editor.project() == native);
         editor.redo();
         QVERIFY(editor.project() == edited);
         editor.split(1, 1.0);
         QCOMPARE(editor.project().clips.size(), size_t{3});
-        QCOMPARE(editor.project().clips[2].speed, PlaybackSpeed::Half);
         QVERIFY(editor.copy(0));
         editor.paste(editor.project().clips.size());
-        QCOMPARE(editor.project().clips.back().speed, PlaybackSpeed::Double);
+        QCOMPARE(editor.segments().back().speed.fraction(), QString("6/5"));
         editor.undo();
         editor.undo();
         QVERIFY(editor.project() == edited);
+        editor.remove(1);
+        editor.remove(0);
+        QVERIFY(editor.project().timelineFps == timelineFps);
+        editor.undo();
+        editor.undo();
 
         const auto projectPath = directory.filePath("speed.spoolcut.json");
         editor.save(projectPath);
-        QCOMPARE(spoolcut::Project::load(projectPath).clips, edited.clips);
+        const auto restored = spoolcut::Project::load(projectPath);
+        QCOMPARE(restored.clips, edited.clips);
+        QVERIFY(restored.timelineFps == timelineFps && restored.manualFps);
         Window window;
         QSignalSpy failures(&window, &Window::problem);
         QSignalSpy idle(&window, &Window::idle);
@@ -617,12 +639,14 @@ private slots:
         QVERIFY(window.openProject(projectPath));
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
         QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 10000);
-        QCOMPARE(window.timeline()->duration(), 8.5);
-        QVERIFY(window.timeline()->clips().front().label.startsWith("2×"));
+        const auto *fps = window.findChild<QComboBox *>("timelineFps");
+        QVERIFY(fps && fps->currentText() == "30 fps");
+        QCOMPARE(window.timeline()->duration(), 4.166667);
+        QVERIFY(window.timeline()->clips().front().retiming.contains("1.2×"));
 
-        window.scrub(1.5);
+        window.scrub(1.25);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
-        window.scrub(0.25);
+        window.scrub(5.0 / 12.0);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
         QSignalSpy joined(window.preview(), &Preview::ended);
         window.togglePlayback();
@@ -638,8 +662,80 @@ private slots:
         QVERIFY(!window.timeline()->hasTiming());
         window.relinkSource("source-1", moved);
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 3, 15000);
-        QCOMPARE(window.timeline()->duration(), 8.5);
+        QCOMPARE(window.timeline()->duration(), 4.166667);
         QVERIFY(window.saveProject(projectPath));
+        window.close();
+    }
+
+    void alternativeTimelineFps()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = makeMedia(directory, "cfr.mp4", "red", false, {});
+        QVERIFY(!path.isEmpty());
+        const auto variable = directory.filePath("vfr.mp4");
+        QProcess remux;
+        remux.start(QStandardPaths::findExecutable("ffmpeg"),
+                    {"-v", "error", "-i", path, "-c", "copy", "-bsf:v",
+                     "setts=pts=PTS+gte(PTS\\,25600)*512:dts=DTS+gte(DTS\\,25600)*512:duration=DURATION",
+                     variable});
+        QVERIFY(remux.waitForFinished(15000));
+        QCOMPARE(remux.exitCode(), 0);
+
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        editor.import({path});
+        editor.setIndex(path, spoolcut::IndexedSource::open(path, cancel));
+        editor.apply(editor.prepareFps(spoolcut::TimeBase{30, 1}));
+        editor.insertSource("source-1", 0);
+        editor.insertSource("source-1", 1);
+        const auto before = editor.project().clips;
+        const auto saved = directory.filePath("fps-alternative.json");
+        editor.save(saved);
+
+        Window window;
+        QSignalSpy idle(&window, &Window::idle);
+        window.show();
+        QVERIFY(window.openProject(saved));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        window.importFiles({variable});
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        auto *bin = window.findChild<QListWidget *>();
+        auto *fps = window.findChild<QComboBox *>("timelineFps");
+        QVERIFY(bin && fps);
+        QCOMPARE(bin->count(), 2);
+        bin->setCurrentRow(1);
+        QSignalSpy problems(&window, &Window::problem);
+        QString details;
+        const auto add = [&](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, &window, [&, choice] {
+                auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (dialog) {
+                    details = dialog->text() + dialog->detailedText();
+                    dialog->done(choice);
+                }
+            });
+            emit bin->itemDoubleClicked(bin->currentItem());
+        };
+        add(QMessageBox::Cancel);
+        QCOMPARE(window.clipCount(), size_t{2});
+        QCOMPARE(fps->currentText(), QString("30 fps"));
+        QVERIFY(details.contains("25 fps") && details.contains("native speed only"));
+        QVERIFY(details.contains("Clip 1") && details.contains("Clip 2"));
+        add(QMessageBox::Yes);
+        QCOMPARE(problems.size(), 0);
+        QCOMPARE(window.clipCount(), size_t{3});
+        QCOMPARE(fps->currentText(), QString("25 fps"));
+        const auto actions = window.findChildren<QAction *>();
+        const auto undo = std::find_if(actions.begin(), actions.end(), [](const QAction *action) {
+            return action->text() == "Undo";
+        });
+        QVERIFY(undo != actions.end() && (*undo)->isEnabled());
+        (*undo)->trigger();
+        QCOMPARE(window.clipCount(), size_t{2});
+        QCOMPARE(fps->currentText(), QString("30 fps"));
+        QVERIFY(window.saveProject(saved));
+        QCOMPARE(spoolcut::Project::load(saved).clips, before);
         window.close();
     }
 

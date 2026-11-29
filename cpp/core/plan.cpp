@@ -2,6 +2,7 @@
 #include "detail.h"
 
 #include <algorithm>
+#include <set>
 
 using namespace Qt::StringLiterals;
 
@@ -107,12 +108,10 @@ std::pair<PacketRange, PcmRange> planPcm(const Media &media, const Clip &clip)
 
 } // namespace
 
-PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart, qint64 videoClockNs)
+PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
+                     qint64 timelineStart, qint64 videoClockNs, qint64 gridFrames)
 {
-    require(clip.speed == PlaybackSpeed::Half || clip.speed == PlaybackSpeed::Normal ||
-                clip.speed == PlaybackSpeed::Double, u"unsupported playback speed"_s);
-    require(!media.audio || clip.speed == PlaybackSpeed::Normal,
-            u"playback speed changes require a video-only source. Audio is kept at its original speed."_s);
+    const auto speed = playbackRatio(media, timelineFps);
     require(clip.inPts < clip.outPts, u"in_pts must be less than out_pts"_s);
     const auto begin = media.cuts.find(clip.inPts);
     require(begin != media.cuts.end(),
@@ -132,22 +131,35 @@ PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart,
     require(std::all_of(first, last, [](const Packet &packet) { return packet.usable; }),
             u"selected video contains discard flags, corrupt packets, or packet side data"_s);
     if (media.frameGrid) {
-        const auto &grid = *media.frameGrid;
-        require(clip.speed != PlaybackSpeed::Double || grid.doubleSpeedAllowed,
-                u"2× exceeds the verified video decoder throughput limit. Choose 1× or 0.5×."_s);
-        const auto ns = frameTime(grid.rate, end - start, clip.speed, 1'000'000'000);
-        const auto startUs = videoClockUs(videoClockNs);
+        const auto ns = frameTime(timelineFps, Wide{gridFrames} + end - start, 1'000'000'000) -
+                        frameTime(timelineFps, gridFrames, 1'000'000'000);
         const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
-        require(endUs > startUs, u"clip is shorter than one microsecond"_s);
-        return {clip, startUs, endUs - startUs, {start, end}, {0, 0}, {}, ns};
+        require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
+        return {clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, timelineFps};
     }
     const auto finalFrame = std::max_element(first, last, [](const Packet &a, const Packet &b) {
         return a.pts < b.pts;
     });
     const auto tailDelta = Wide{*finalFrame->pts} + finalFrame->duration.value_or(0) - clip.outPts;
     const auto tolerance = media.demuxer == u"matroska"_s ? 1 : 0;
-    require(finalFrame->duration && *finalFrame->duration > 0 && tailDelta >= -tolerance && tailDelta <= tolerance,
-            u"the final frame does not end at out_pts"_s);
+    // For silent VFR the next presentation timestamp defines the end of
+    // an interior frame. With reordering, packet duration may describe
+    // the decode clock, or a demuxer may report the nominal duration.
+    if (media.audio || clip.outPts == media.videoEndPts) {
+        require(finalFrame->duration && *finalFrame->duration > 0 && tailDelta >= -tolerance && tailDelta <= tolerance,
+                u"the final frame does not end at out_pts"_s);
+    }
+    if (!media.audio) {
+        require(first->dts.has_value(),
+                u"native variable or boundary timing needs a decode timestamp at the cut. Use the original MP4/MOV source."_s);
+        const auto ns = videoTimeNs(media.videoBase, Wide{clip.outPts} - clip.inPts);
+        const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
+        require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
+        PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns};
+        require(decodeOffsetUs(media, result, end - start - 1) < result.durationUs,
+                u"native video decode timestamps overlap the next clip"_s);
+        return result;
+    }
     const auto duration = micros(media.videoBase, Wide{clip.outPts} - clip.inPts);
     require(duration > 0, u"clip is shorter than one microsecond"_s);
     if (media.pcmBlockSize != 0) {
@@ -164,41 +176,71 @@ qint64 nearestSample(TimeBase base, Wide ticks, int rate)
     return checkedTicks((scaled + adjustment) / base.denominator, u"audio sample timestamp overflows"_s);
 }
 
-Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets)
+ExportPlan planTimeline(const Project &project, const std::function<const Media &(const QString &)> &sourceFor,
+                        const Cancel &cancel)
 {
-    require(!project.clips.empty(), u"project has no clips"_s);
-    Prepared result{{{}, 0}, {}};
-    result.plan.clips.reserve(project.clips.size());
+    ExportPlan result{{}, 0, project.timelineFps};
+    if (project.clips.empty())
+        return result;
+    result.clips.reserve(project.clips.size());
+    const auto &reference = sourceFor(project.clips.front().source);
+    std::set<QString> checked{project.clips.front().source};
+    for (const auto &clip : project.clips) {
+        if (checked.insert(clip.source).second)
+            checkCompatibility(reference, sourceFor(clip.source));
+    }
+    auto resolved = project;
+    std::map<QString, MediaInfo> info;
+    resolved.migrateTimeline([&](const QString &id) -> const MediaInfo & {
+        const auto item = info.find(id);
+        return item != info.end() ? item->second : info.emplace(id, sourceFor(id).info()).first->second;
+    });
+    const auto rate = validatedTimelineFps(*resolved.timelineFps);
+    result.timelineFps = rate;
     qint64 pcmSamples = 0;
     qint64 videoClockNs = 0;
-    for (const auto &clip : project.clips) {
+    qint64 gridFrames = 0;
+    for (const auto &clip : resolved.clips) {
         checkCancelled(cancel);
-        const auto planned = context(u"clip %1 (%2)"_s.arg(result.plan.clips.size() + 1).arg(clip.source), [&] {
-            auto source = result.sources.find(clip.source);
-            if (source == result.sources.end()) {
-                const auto location = project.sources.find(clip.source);
-                require(location != project.sources.end(), u"unknown source"_s);
-                const auto path = rootedPath(root, location->second);
-                auto media = context(u"inspecting %1"_s.arg(path), [&] { return Media::open(path, cancel, hashPackets); });
-                if (!result.plan.clips.empty()) {
-                    const auto &reference = result.sources.at(result.plan.clips.front().clip.source);
-                    checkCompatibility(reference, media);
-                }
-                source = result.sources.emplace(clip.source, std::move(media)).first;
-            }
-            return planClip(source->second, clip, result.plan.durationUs, videoClockNs);
+        const auto planned = context(u"clip %1 (%2)"_s.arg(result.clips.size() + 1).arg(clip.source), [&] {
+            const auto &source = sourceFor(clip.source);
+            return planClip(source, clip, rate, result.durationUs, videoClockNs, gridFrames);
         });
         if (planned.pcm) {
-            const auto rate = result.sources.at(clip.source).audioRate;
-            require(pcmSamples == nearestSample({1, 1'000'000}, planned.timelineStartUs, rate),
+            const auto sampleRate = sourceFor(clip.source).audioRate;
+            require(pcmSamples == nearestSample({1, 1'000'000}, planned.timelineStartUs, sampleRate),
                     u"PCM join would introduce a sample gap or overlap. Choose a different cut point."_s);
             pcmSamples = checkedTicks(Wide{pcmSamples} + planned.pcm->sampleCount, u"PCM sample count overflows"_s);
         }
+        gridFrames = planned.gridRate
+            ? checkedTicks(Wide{gridFrames} + planned.videoPackets.end - planned.videoPackets.start,
+                           u"video frame count overflows"_s)
+            : 0;
         videoClockNs = checkedTicks(Wide{videoClockNs} + planned.durationNs, u"video playback clock overflows"_s);
-        result.plan.durationUs = checkedTicks(Wide{result.plan.durationUs} + planned.durationUs,
+        result.durationUs = checkedTicks(Wide{result.durationUs} + planned.durationUs,
                                               u"timeline duration overflows"_s);
-        result.plan.clips.push_back(planned);
+        result.clips.push_back(planned);
     }
+    return result;
+}
+
+Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets)
+{
+    Prepared result{};
+    const auto sourceFor = [&](const QString &id) -> const Media & {
+        checkCancelled(cancel);
+        auto source = result.sources.find(id);
+        if (source == result.sources.end()) {
+            const auto location = project.sources.find(id);
+            require(location != project.sources.end(), u"unknown source %1"_s.arg(id));
+            const auto path = rootedPath(root, location->second);
+            auto media = context(u"inspecting %1"_s.arg(path), [&] { return Media::open(path, cancel, hashPackets); });
+            source = result.sources.emplace(id, std::move(media)).first;
+        }
+        return source->second;
+    };
+    require(!project.clips.empty(), u"project has no clips"_s);
+    result.plan = planTimeline(project, sourceFor, cancel);
     return result;
 }
 

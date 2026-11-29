@@ -78,13 +78,20 @@ void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
     require(input.remove(), input.errorString());
 }
 
-QString retime(const FrameGrid &grid, PlaybackSpeed speed, qint64 delay, bool prescale)
+QString videoTimestamps(const Media &media, const PlannedClip &clip, qint64 delay, bool prescale)
 {
-    const auto period = u"(%1*100000000/%2/%3)"_s.arg(grid.rate.denominator)
-        .arg(grid.rate.numerator).arg(static_cast<int>(speed));
-    auto filter = u",setts=pts=round((PTS-STARTPTS)*TB*%1/%2)*%3:dts=N*%3-%4:"
-                   "duration=%3:time_base=1/1000000"_s
-        .arg(grid.rate.numerator).arg(grid.rate.denominator).arg(period).arg(delay);
+    QString filter;
+    if (clip.gridRate) {
+        const auto rate = *clip.gridRate;
+        const auto source = *media.nominalRate;
+        const auto period = u"(%1*1000000/%2)"_s.arg(rate.denominator).arg(rate.numerator);
+        filter = u",setts=pts=round((PTS-STARTPTS)*TB*%1/%2)*%3:dts=N*%3-%4:"
+                  "duration=%3:time_base=1/1000000"_s
+            .arg(source.numerator).arg(source.denominator).arg(period).arg(delay);
+    } else {
+        filter = u",setts=pts=(PTS-STARTPTS)*TB*1000000:dts=(DTS-STARTDTS)*TB*1000000-%1:"
+                  "duration=DURATION*TB*1000000:time_base=1/1000000"_s.arg(delay);
+    }
     if (prescale)
         filter += u":prescale=1"_s;
     return filter;
@@ -111,8 +118,8 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
     args << u"-map"_s << u"0:%1"_s.arg(media.video.index)
          << u"-tag:v"_s << (media.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
     auto videoFilter = selectPackets(clip.videoPackets);
-    if (media.frameGrid)
-        videoFilter += retime(*media.frameGrid, clip.clip.speed, videoDelay, settsPrescale);
+    if (!media.audio)
+        videoFilter += videoTimestamps(media, clip, videoDelay, settsPrescale);
     args << u"-bsf:v"_s << videoFilter;
     if (media.audio) {
         args << u"-map"_s << (clip.pcm ? u"1:a:0"_s : u"0:%1"_s.arg(media.audio->index));
@@ -145,8 +152,8 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
 void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBase base,
                    qint64 sourceStart, qint64 timelineStart, const std::vector<const Packet *> &output,
                    size_t &offset, const QString &label, TimeBase outputBase, qint64 tolerance,
-                   const std::vector<qint64> &samplePts = {}, const TimeBase *frameRate = nullptr,
-                   const Clip *retimed = nullptr)
+                   const std::vector<qint64> &samplePts = {}, const Media *video = nullptr,
+                   const PlannedClip *clip = nullptr)
 {
     const auto selected = std::span(source).subspan(static_cast<size_t>(range.start),
                                                      static_cast<size_t>(range.end - range.start));
@@ -157,8 +164,8 @@ void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBas
         require(actual.pts.has_value(), u"output packet has no PTS"_s);
         const auto pts = samplePts.empty() ? *packet.pts : samplePts[sourceOrdinal];
         ++sourceOrdinal;
-        const auto relative = frameRate
-            ? frameTime(*frameRate, frameNumber(*frameRate, base, Wide{pts} - retimed->inPts), retimed->speed, 1'000'000)
+        const auto relative = video
+            ? presentationOffsetUs(*video, *clip, pts)
             : checkedTicks(Wide{micros(base, pts)} - sourceStart, u"relative output timestamp overflows"_s);
         const auto expected = Wide{relative} + timelineStart;
         const auto actualUs = micros(outputBase, *actual.pts);
@@ -174,10 +181,11 @@ void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBas
 }
 
 QString verifyStreams(const QString &path, const Prepared &prepared, const QString &muxer,
-                      const Cancel &cancel, std::array<TimeBase, 2> &timeBases)
+                      const Cancel &cancel, std::array<TimeBase, 2> &timeBases, qint64 &durationUs)
 {
-    const auto info = probe(path, muxer == u"matroska"_s ? muxer : u"mov"_s, {u"-show_format"_s, u"-show_streams"_s, u"-show_data"_s},
-                            u"format=duration:stream=codec_type,codec_name,extradata,time_base,sample_rate,channels,channel_layout:stream_disposition=default"_s, cancel);
+    const bool matroska = muxer == u"matroska"_s;
+    const auto info = probe(path, matroska ? muxer : u"mov"_s, {u"-show_format"_s, u"-show_streams"_s, u"-show_data"_s},
+                            u"format=duration:stream=codec_type,codec_name,codec_tag_string,extradata,time_base,sample_rate,channels,channel_layout:stream_disposition=default"_s, cancel);
     const auto streams = info.value(u"streams"_s).toArray();
     const auto &reference = prepared.sources.at(prepared.plan.clips.front().clip.source);
     require(streams.size() == (reference.audio ? 2 : 1), u"output has an unexpected stream layout"_s);
@@ -195,6 +203,8 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const QStri
         const bool matches = sameConfiguration(codecName, outputConfig.toString(),
                                                 source.parameters.value(u"extradata"_s).toString());
         require(matches, u"output %1 decoder configuration changed"_s.arg(source.type));
+        if (!matroska && source.type == u"video"_s)
+            verifyIsoVideoTag(codecName, actual.value(u"codec_tag_string"_s).toString(), outputConfig.toString());
         if (source.type == u"audio"_s) {
             for (const auto &field : {u"sample_rate"_s, u"channels"_s})
                 require(actual.value(field) == source.parameters.value(field), u"output audio %1 changed"_s.arg(field));
@@ -212,8 +222,8 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const QStri
     const auto seconds = parts[0].toLongLong(&secondsOk);
     const auto fraction = parts[1].toUInt(&fractionOk);
     require(secondsOk && fractionOk && seconds >= 0, u"invalid output duration"_s);
-    const auto actual = Wide{seconds} * 1'000'000 + fraction;
-    const auto difference = actual - prepared.plan.durationUs;
+    durationUs = checkedTicks(Wide{seconds} * 1'000'000 + fraction, u"output duration overflows"_s);
+    const auto difference = Wide{durationUs} - prepared.plan.durationUs;
     const auto tolerance = reference.audio ? 2000 : muxer == u"matroska"_s ? 1000 : 25;
     if (difference < -tolerance || difference > tolerance)
         return u"output duration is %1 s, expected %2 µs"_s.arg(duration).arg(prepared.plan.durationUs);
@@ -224,7 +234,8 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
                QByteArrayView pcmHash, qint64 videoDelay, const Cancel &cancel)
 {
     std::array<TimeBase, 2> bases{};
-    const auto durationError = verifyStreams(path, prepared, muxer, cancel, bases);
+    qint64 durationUs = 0;
+    const auto durationError = verifyStreams(path, prepared, muxer, cancel, bases, durationUs);
     const bool matroska = muxer == u"matroska"_s;
     const auto packets = readPackets(path, matroska ? muxer : u"mov"_s, cancel, true);
     std::array<std::vector<const Packet *>, 2> streams;
@@ -247,8 +258,8 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
             verifyPackets(source.videoPackets, clip.videoPackets, source.videoBase, start,
                           clip.timelineStartUs, streams[0], videoOffset, u"video"_s, bases[0],
                           matroska ? 1001 : micros(bases[0], 1) + 2, {},
-                          source.frameGrid ? &source.frameGrid->rate : nullptr, &clip.clip);
-            if (source.frameGrid) {
+                          &source, &clip);
+            if (!source.audio) {
                 for (auto ordinal = beginning; ordinal < videoOffset; ++ordinal) {
                     const auto &packet = *streams[0][ordinal];
                     if (!packet.dts) {
@@ -259,7 +270,7 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
                             u"output video decode timestamps are inconsistent"_s);
                     previousDts = packet.dts;
                     if (!matroska) {
-                        const auto relative = frameTime(source.frameGrid->rate, ordinal - beginning, clip.clip.speed, 1'000'000);
+                        const auto relative = decodeOffsetUs(source, clip, static_cast<qsizetype>(ordinal - beginning));
                         const auto delta = Wide{clip.timelineStartUs} + relative - videoDelay - micros(bases[0], *packet.dts);
                         const auto tolerance = micros(bases[0], 1) + 2;
                         require(delta >= -tolerance && delta <= tolerance, u"output video decode clock changed"_s);
@@ -275,6 +286,21 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
         });
     }
     require(videoOffset == streams[0].size(), u"unexpected extra output video packets"_s);
+    if (!reference.audio && durationError.isEmpty()) {
+        const auto &clip = clips.back();
+        const auto &source = prepared.sources.at(clip.clip.source);
+        const auto count = clip.videoPackets.end - clip.videoPackets.start;
+        const auto from = source.videoPackets.begin() + clip.videoPackets.start;
+        const auto last = std::max_element(from, from + count, [](const auto &a, const auto &b) {
+            return a.pts < b.pts;
+        });
+        const auto outputOrdinal = videoOffset - static_cast<size_t>(count) + static_cast<size_t>(last - from);
+        const auto tail = Wide{durationUs} - micros(bases[0], *streams[0][outputOrdinal]->pts);
+        const auto expected = clip.durationUs - presentationOffsetUs(source, clip, *last->pts);
+        const auto tolerance = matroska ? 1001 : micros(bases[0], 1) + 2;
+        require(tail > 0 && tail - expected >= -tolerance && tail - expected <= tolerance,
+                u"the last presented frame has an unexpected duration"_s);
+    }
     if (!clips.front().pcm) {
         require(audioOffset == streams[1].size(), u"unexpected extra output audio packets"_s);
         if (!matroska && reference.audio) {
@@ -327,10 +353,10 @@ QString finalVideoDuration(const Prepared &prepared)
         lastOrdinal += clip->videoPackets.end - clip->videoPackets.start;
 
     const auto &source = prepared.sources.at(lastClip.clip.source);
-    if (source.frameGrid) {
+    if (!source.audio) {
         const auto count = lastClip.videoPackets.end - lastClip.videoPackets.start;
         const auto lastDecode = lastOrdinal - (lastFrame - begin) + count - 1;
-        const auto tail = lastClip.durationUs - frameTime(source.frameGrid->rate, count - 1, lastClip.clip.speed, 1'000'000);
+        const auto tail = lastClip.durationUs - decodeOffsetUs(source, lastClip, count - 1);
         // The ISO muxer also uses the final decode-order packet duration.
         return u"setts=pts=PTS:dts=DTS:duration='if(eq(N,%1),max(0,%3-PTS),if(eq(N,%2),%4,min(DURATION,max(0,%3-PTS))))'"_s
             .arg(checkedTicks(lastOrdinal, u"video packet ordinal overflows"_s))
@@ -416,10 +442,19 @@ void exportProject(const Project &project, const QString &root, const QString &o
         // All clips share one decode lead. This keeps DTS monotonic when
         // adjoining GOPs have different speeds or reorder depths.
         for (const auto &clip : prepared.plan.clips) {
-            const auto &grid = *prepared.sources.at(clip.clip.source).frameGrid;
-            if (grid.reorderFrames > 0) {
-                // A rounded PTS and a rounded DTS can differ by one extra tick.
-                videoDelay = std::max(videoDelay, frameTime(grid.rate, grid.reorderFrames, clip.clip.speed, 1'000'000) + 1);
+            const auto &source = prepared.sources.at(clip.clip.source);
+            if (clip.gridRate) {
+                const auto frames = source.frameGrid->reorderFrames;
+                if (frames > 0)
+                    videoDelay = std::max(videoDelay, frameTime(*clip.gridRate, frames, 1'000'000) + 1);
+                continue;
+            }
+            const auto count = clip.videoPackets.end - clip.videoPackets.start;
+            for (qsizetype i = 0; i < count; ++i) {
+                const auto &packet = source.videoPackets[static_cast<size_t>(i + clip.videoPackets.start)];
+                const auto offset = Wide{decodeOffsetUs(source, clip, i)} - presentationOffsetUs(source, clip, *packet.pts);
+                if (offset > 0)
+                    videoDelay = std::max(videoDelay, checkedTicks(offset + 1, u"video decode lead overflows"_s));
             }
         }
     }

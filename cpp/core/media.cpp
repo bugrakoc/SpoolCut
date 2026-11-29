@@ -14,7 +14,7 @@ using namespace Qt::StringLiterals;
 namespace spoolcut::detail {
 namespace {
 
-const auto streamFields = u"stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,coded_width,coded_height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate,start_pts,duration_ts:stream_disposition=attached_pic:stream_side_data=side_data_type"_s;
+const auto streamFields = u"stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,coded_width,coded_height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate,r_frame_rate,start_pts,duration_ts:stream_disposition=attached_pic:stream_side_data=side_data_type"_s;
 const auto packetFields = u"packet=stream_index,pts,dts,duration,pos,size,data_hash,flags:packet_side_data=side_data_type"_s;
 
 enum class VideoCodec { H264, Hevc };
@@ -41,13 +41,14 @@ Stream parseStream(QJsonObject stream)
     const auto type = stream.take(u"codec_type"_s);
     const auto timeBase = stream.take(u"time_base"_s);
     const auto frameRate = stream.take(u"avg_frame_rate"_s);
+    const auto reportedFrameRate = stream.take(u"r_frame_rate"_s);
     const auto start = integer(stream.take(u"start_pts"_s));
     const auto duration = integer(stream.take(u"duration_ts"_s));
     stream.remove(u"disposition"_s);
     stream.remove(u"tags"_s);
     stream.remove(u"side_data_list"_s);
     require(index && *index >= 0 && type.isString() && timeBase.isString(), u"invalid ffprobe stream"_s);
-    return {*index, type.toString(), timeBase.toString(), frameRate.toString(), start, duration, std::move(stream)};
+    return {*index, type.toString(), timeBase.toString(), frameRate.toString(), reportedFrameRate.toString(), start, duration, std::move(stream)};
 }
 
 void validateTimestamps(const std::vector<Packet> &packets, bool audio, bool allowMissingInitialDts = false)
@@ -148,7 +149,7 @@ std::pair<std::map<qint64, qsizetype>, qint64> indexCuts(
 struct HevcConfiguration {
     QByteArray header;
     std::vector<std::pair<int, QByteArray>> nals;
-    bool operator==(const HevcConfiguration &) const = default;
+    unsigned completeParameterSets = 0;
 };
 
 HevcConfiguration hevcConfiguration(const QByteArray &data)
@@ -163,12 +164,15 @@ HevcConfiguration hevcConfiguration(const QByteArray &data)
         require(data.size() - pos >= 3, u"incomplete HEVC array"_s);
         const int type = byte(pos) & 0x3f;
         const int count = word(pos + 1);
+        if (type >= 32 && type <= 34 && count > 0 && (byte(pos) & 0x80) != 0)
+            result.completeParameterSets |= 1U << (type - 32);
         pos += 3;
         for (int nal = 0; nal < count; ++nal) {
             require(data.size() - pos >= 2, u"missing HEVC NAL length"_s);
             const auto length = word(pos);
             pos += 2;
-            require(data.size() - pos >= length, u"incomplete HEVC NAL"_s);
+            require(length >= 2 && data.size() - pos >= length, u"incomplete HEVC NAL"_s);
+            require(((byte(pos) >> 1) & 0x3f) == type, u"HEVC array has the wrong NAL type"_s);
             result.nals.emplace_back(type, data.mid(pos, length));
             pos += length;
         }
@@ -177,6 +181,27 @@ HevcConfiguration hevcConfiguration(const QByteArray &data)
     // Matroska can reorder hvcC arrays or normalize their completeness flags.
     std::sort(result.nals.begin(), result.nals.end());
     return result;
+}
+
+void checkAvcConfiguration(const QByteArray &data)
+{
+    require(data.size() >= 7 && data[0] == 1, u"incomplete AVC configuration"_s);
+    qsizetype pos = 6;
+    const auto byte = [&](qsizetype offset) { return static_cast<unsigned char>(data[offset]); };
+    const auto sets = [&](int count, int type) {
+        require(count > 0, u"AVC decoder configuration is missing parameter sets"_s);
+        for (int i = 0; i < count; ++i) {
+            require(data.size() - pos >= 2, u"missing AVC NAL length"_s);
+            const auto size = (byte(pos) << 8) | byte(pos + 1);
+            pos += 2;
+            require(size > 0 && data.size() - pos >= size && (byte(pos) & 31) == type,
+                    u"invalid parameter set in AVC configuration"_s);
+            pos += size;
+        }
+    };
+    sets(byte(5) & 31, 7);
+    require(pos < data.size(), u"missing AVC picture parameter sets"_s);
+    sets(byte(pos++), 8);
 }
 
 int hexDigit(char c)
@@ -252,8 +277,21 @@ bool sameConfiguration(const QString &codec, const QString &left, const QString 
     if (left == right)
         return true;
     // Matroska can clear the hvcC array completeness flag and reorder arrays.
-    return codec == u"hevc"_s &&
-           hevcConfiguration(decodeExtradata(left)) == hevcConfiguration(decodeExtradata(right));
+    if (codec != u"hevc"_s)
+        return false;
+    const auto a = hevcConfiguration(decodeExtradata(left));
+    const auto b = hevcConfiguration(decodeExtradata(right));
+    return a.header == b.header && a.nals == b.nals;
+}
+
+void verifyIsoVideoTag(const QString &codec, const QString &tag, const QString &extradata)
+{
+    if (codec == u"hevc"_s) {
+        require(tag == u"hvc1"_s && hevcConfiguration(decodeExtradata(extradata)).completeParameterSets == 7,
+                u"output hvc1 track does not mark VPS, SPS and PPS arrays complete"_s);
+    } else {
+        require(tag == u"avc1"_s, u"output AVC track does not use the verified avc1 representation"_s);
+    }
 }
 
 QString audioCodecLabel(const QString &codec)
@@ -373,9 +411,9 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     const auto videoCodec = video->parameter(u"codec_name"_s);
     const auto tag = video->parameter(u"codec_tag_string"_s);
     const bool isAvc = videoCodec == u"h264"_s;
-    require((isAvc && (matroska || tag == u"avc1"_s)) ||
-                (videoCodec == u"hevc"_s && (matroska || tag == u"hvc1"_s)),
-            u"expected H.264 (avc1) or HEVC (hvc1) video"_s);
+    require((isAvc && (matroska || tag == u"avc1"_s || tag == u"avc3"_s)) ||
+                (videoCodec == u"hevc"_s && (matroska || tag == u"hvc1"_s || tag == u"hev1"_s)),
+            u"expected H.264 (avc1/avc3) or HEVC (hvc1/hev1) video"_s);
     const auto codec = isAvc ? VideoCodec::H264 : VideoCodec::Hevc;
     const auto audioCodec = audio ? audio->parameter(u"codec_name"_s) : QString{};
     const bool pcm = audioCodec == u"pcm_s24le"_s;
@@ -416,21 +454,31 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     require(!config.isEmpty() && config.front() == 1, u"invalid video decoder configuration"_s);
     require(config.size() > lengthOffset, u"missing NAL length size"_s);
     const auto lengthBytes = (config[lengthOffset] & 3) + 1;
+    if (isAvc) {
+        checkAvcConfiguration(config);
+    } else {
+        const auto hevc = hevcConfiguration(config);
+        for (const int type : {32, 33, 34}) {
+            require(std::any_of(hevc.nals.begin(), hevc.nals.end(),
+                                [=](const auto &nal) { return nal.first == type; }),
+                    u"HEVC decoder configuration is missing VPS, SPS or PPS"_s);
+        }
+    }
     std::optional<QTemporaryDir> keyDirectory;
     QFile demuxedKeys;
-    if (matroska) {
-        // The ISO staging track uses avc1/hvc1. Those tags require parameter
-        // sets to live in the decoder configuration, even on non-key packets.
-        const auto types = isAvc ? u"7|8|13|15"_s : u"32-34"_s;
-        const auto streamId = u"0:%1"_s.arg(video->index);
-        const auto parameterSets = runTool(u"ffmpeg"_s,
+    // ISO staging uses avc1/hvc1. Verify every packet, including packets
+    // that do not start a GOP, before declaring this representation safe.
+    const auto types = isAvc ? u"7|8|13|15"_s : u"32-34"_s;
+    const auto streamId = u"0:%1"_s.arg(video->index);
+    const auto parameterSets = runTool(u"ffmpeg"_s,
             {u"-v"_s, u"error"_s, u"-nostdin"_s, u"-xerror"_s, u"-protocol_whitelist"_s, u"file"_s,
              u"-f"_s, demuxer, u"-i"_s, mediaPath(path), u"-map"_s, streamId, u"-c"_s, u"copy"_s,
              u"-bsf:v"_s, u"filter_units=pass_types=%1"_s.arg(types),
              u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, ToolOutput::Standard);
-        require(parameterSets.trimmed() == "SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                u"Matroska video has in-band parameter sets. Export a source with out-of-band AVC/HEVC configuration."_s);
+    require(parameterSets.trimmed() == "SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            u"Video has in-band parameter sets. SpoolCut requires a complete out-of-band AVC/HEVC configuration."_s);
 
+    if (matroska) {
         // Matroska positions point at block headers and may repeat for laced packets.
         keyDirectory.emplace();
         require(keyDirectory->isValid(), u"creating Matroska inspection directory"_s);
@@ -455,9 +503,8 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
                                      : std::vector<qint64>{};
     Media media{path, sourcePath, demuxer, identity, std::move(*video), std::move(audio), videoBase, audioBase,
                 frameDenominator == 0 ? 0 : frameNumerator / frameDenominator, rate, blockSize, std::move(samplePts),
-                std::move(videoPackets), std::move(audioPackets), std::move(cuts), end, {}};
-    if (!media.audio)
-        media.frameGrid = verifyFrameGrid(media, cancel);
+                std::move(videoPackets), std::move(audioPackets), std::move(cuts), end, {}, FrameTiming::Unknown, {}};
+    classifyTiming(media, cancel);
     media.checkSource();
     return media;
 }
@@ -495,7 +542,7 @@ MediaInfo Media::info() const
     return {video.parameter(u"codec_name"_s), audio ? audio->parameter(u"codec_name"_s) : QString{}, videoBase,
             std::move(safe), videoEndPts,
             {video.parameters.value(u"width"_s).toInt(), video.parameters.value(u"height"_s).toInt()},
-            rate, std::move(keyframes)};
+            rate, std::move(keyframes), nominalRate, timing};
 }
 
 } // namespace spoolcut::detail
@@ -525,10 +572,23 @@ IndexedSource IndexedSource::open(const QString &path, const Cancel &cancel)
     return IndexedSource(std::make_shared<Data>(Data{std::move(media), std::move(info), std::move(points)}));
 }
 
-const MediaInfo &IndexedSource::info() const { return data_->info; }
-PlannedClip IndexedSource::planClip(const Clip &clip, qint64 videoClockNs) const
+ExportPlan planIndexedProject(const Project &project,
+                 const std::function<const IndexedSource &(const QString &)> &lookup)
 {
-    return detail::planClip(data_->media, clip, 0, videoClockNs);
+    const Cancel cancel{false};
+    return detail::planTimeline(project, [&](const QString &id) -> const detail::Media & {
+        return lookup(id).data_->media;
+    }, cancel);
+}
+
+const MediaInfo &IndexedSource::info() const { return data_->info; }
+PlannedClip IndexedSource::planClip(const Clip &clip, TimeBase timelineFps, qint64 videoClockNs) const
+{
+    return detail::planClip(data_->media, clip, timelineFps, detail::videoClockUs(videoClockNs), videoClockNs);
+}
+PlaybackRatio IndexedSource::playbackRatio(TimeBase timelineFps) const
+{
+    return detail::playbackRatio(data_->media, timelineFps);
 }
 void IndexedSource::checkSource() const { data_->media.checkSource(); }
 void IndexedSource::checkCompatibility(const IndexedSource &other) const
@@ -538,15 +598,14 @@ void IndexedSource::checkCompatibility(const IndexedSource &other) const
 
 QString MediaInfo::audioLabel() const { return detail::audioCodecLabel(audioCodec); }
 
-qint64 IndexedSource::timelineOffsetUs(const Clip &clip, qint64 point, qint64 clockNs) const
+qint64 IndexedSource::timelineOffsetUs(const PlannedClip &clip, qint64 point, qint64 clockNs) const
 {
     const auto &media = data_->media;
-    const auto ticks = detail::Wide{point} - clip.inPts;
-    if (!media.frameGrid)
+    const auto ticks = detail::Wide{point} - clip.clip.inPts;
+    if (!clip.gridRate)
         return detail::micros(media.videoBase, ticks);
-    const auto rate = media.frameGrid->rate;
-    const auto frames = detail::frameNumber(rate, media.videoBase, ticks);
-    const auto offsetNs = detail::frameTime(rate, frames, clip.speed, 1'000'000'000);
+    const auto frames = detail::frameNumber(*media.nominalRate, media.videoBase, ticks);
+    const auto offsetNs = detail::frameTime(*clip.gridRate, frames, 1'000'000'000);
     return detail::videoClockUs(detail::Wide{clockNs} + offsetNs) - detail::videoClockUs(clockNs);
 }
 

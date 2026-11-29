@@ -13,6 +13,8 @@ struct PreviewClip {
     std::vector<double> safeOffsets;
     QColor color{};
     QString unavailable{};
+    QString retiming{};
+    QString timingDetail{};
 };
 
 QColor sourceColor(size_t row);
@@ -43,13 +45,12 @@ signals:
     void selected(size_t row);
     void moved(size_t row, size_t slot);
     void trimmed(size_t row, bool in, double seconds);
-    void clipContextMenu(size_t row, const QPoint &globalPosition);
     void sourceDropped(const QString &id, size_t slot);
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
-    void contextMenuEvent(QContextMenuEvent *event) override;
+    bool event(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;

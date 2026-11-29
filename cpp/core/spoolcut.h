@@ -28,24 +28,39 @@ struct TimeBase {
     int denominator;
     [[nodiscard]] double seconds(qint64 ticks) const;
     [[nodiscard]] QJsonObject json() const;
+    [[nodiscard]] QString fraction() const;
+    bool operator==(const TimeBase &) const = default;
 };
 
-enum class PlaybackSpeed { Half = 50, Normal = 100, Double = 200 };
-double multiplier(PlaybackSpeed speed);
+struct PlaybackRatio {
+    qint64 numerator = 1;
+    qint64 denominator = 1;
+    [[nodiscard]] double multiplier() const;
+    [[nodiscard]] QString fraction() const;
+    bool operator==(const PlaybackRatio &) const = default;
+};
+
+enum class FrameTiming { Unknown, Constant, Irregular, Variable };
 
 struct Clip {
     QString source;
     qint64 inPts;
     qint64 outPts;
-    PlaybackSpeed speed = PlaybackSpeed::Normal;
     bool operator==(const Clip &) const = default;
 };
+
+struct MediaInfo;
 
 struct Project {
     std::map<QString, QString> sources;
     std::vector<Clip> clips;
+    std::optional<TimeBase> timelineFps;
+    bool manualFps = false;
+    // Present only while reading projects written before timeline FPS existed.
+    std::optional<std::vector<int>> legacySpeedPercent;
     static Project load(const QString &path);
     void save(const QString &path) const;
+    void migrateTimeline(const std::function<const MediaInfo &(const QString &)> &lookup);
     bool operator==(const Project &) const = default;
 };
 
@@ -58,9 +73,14 @@ struct MediaInfo {
     QSize resolution;
     std::optional<TimeBase> averageFrameRate;
     std::vector<qint64> keyframePts;
+    std::optional<TimeBase> nominalFrameRate;
+    FrameTiming timing;
     [[nodiscard]] QJsonObject json() const;
     [[nodiscard]] QString audioLabel() const;
 };
+
+const std::vector<TimeBase> &timelineFpsPresets();
+TimeBase validatedTimelineFps(TimeBase rate);
 
 struct PacketRange {
     qsizetype start;
@@ -82,12 +102,15 @@ struct PlannedClip {
     PacketRange audioPackets;
     std::optional<PcmRange> pcm;
     qint64 durationNs = 0;
+    PlaybackRatio speed{};
+    std::optional<TimeBase> gridRate{};
     [[nodiscard]] QJsonObject json() const;
 };
 
 struct ExportPlan {
     std::vector<PlannedClip> clips;
     qint64 durationUs;
+    std::optional<TimeBase> timelineFps{};
     [[nodiscard]] QJsonObject json() const;
 };
 
@@ -95,17 +118,23 @@ class IndexedSource {
 public:
     static IndexedSource open(const QString &path, const Cancel &cancel);
     [[nodiscard]] const MediaInfo &info() const;
-    [[nodiscard]] PlannedClip planClip(const Clip &clip, qint64 videoClockNs = 0) const;
-    [[nodiscard]] qint64 timelineOffsetUs(const Clip &clip, qint64 point, qint64 clockNs) const;
+    [[nodiscard]] PlannedClip planClip(const Clip &clip, TimeBase timelineFps, qint64 videoClockNs = 0) const;
+    [[nodiscard]] PlaybackRatio playbackRatio(TimeBase timelineFps) const;
+    [[nodiscard]] qint64 timelineOffsetUs(const PlannedClip &clip, qint64 point, qint64 clockNs) const;
     [[nodiscard]] double frameAt(const Clip &clip, double sourceSeconds) const;
     void checkSource() const;
     void checkCompatibility(const IndexedSource &other) const;
 
 private:
+    friend ExportPlan planIndexedProject(const Project &project,
+                 const std::function<const IndexedSource &(const QString &)> &lookup);
     struct Data;
     explicit IndexedSource(std::shared_ptr<const Data> data) : data_(std::move(data)) {}
     std::shared_ptr<const Data> data_;
 };
+
+ExportPlan planIndexedProject(const Project &project,
+                 const std::function<const IndexedSource &(const QString &)> &lookup);
 
 struct ExportFormat {
     QString extension;

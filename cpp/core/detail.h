@@ -69,6 +69,7 @@ struct Stream {
     QString type;
     QString timeBase;
     QString averageFrameRate;
+    QString reportedFrameRate;
     std::optional<qint64> startPts;
     std::optional<qint64> durationTicks;
     QJsonObject parameters;
@@ -93,7 +94,8 @@ std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase bas
 struct FrameGrid {
     TimeBase rate;
     qint64 reorderFrames;
-    bool doubleSpeedAllowed;
+    qint64 largestPacket;
+    QString retimeUnavailable;
 };
 
 struct Media {
@@ -113,6 +115,8 @@ struct Media {
     std::vector<Packet> audioPackets;
     std::map<qint64, qsizetype> cuts;
     qint64 videoEndPts;
+    std::optional<TimeBase> nominalRate;
+    FrameTiming timing;
     std::optional<FrameGrid> frameGrid;
 
     static Media open(const QString &path, const Cancel &cancel, bool hashPackets = false);
@@ -120,12 +124,17 @@ struct Media {
     void checkSource() const;
 };
 
-FrameGrid verifyFrameGrid(const Media &media, const Cancel &cancel);
-qint64 frameTime(TimeBase rate, Wide frames, PlaybackSpeed speed, qint64 ticksPerSecond);
+void classifyTiming(Media &media, const Cancel &cancel);
+PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps);
+qint64 frameTime(TimeBase rate, Wide frames, qint64 ticksPerSecond);
 qint64 frameNumber(TimeBase rate, TimeBase source, Wide ticks);
+qint64 videoTimeNs(TimeBase base, Wide ticks);
+qint64 presentationOffsetUs(const Media &media, const PlannedClip &clip, qint64 pts);
+qint64 decodeOffsetUs(const Media &media, const PlannedClip &clip, qsizetype ordinal);
 qint64 videoClockUs(Wide nanoseconds);
 
 bool sameConfiguration(const QString &codec, const QString &left, const QString &right);
+void verifyIsoVideoTag(const QString &codec, const QString &tag, const QString &extradata);
 QString audioCodecLabel(const QString &codec);
 void checkCompatibility(const Stream &reference, const Stream &other);
 void checkCompatibility(const Media &reference, const Media &other);
@@ -141,7 +150,10 @@ struct Prepared {
     std::map<QString, Media> sources;
 };
 
-PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart, qint64 videoClockNs = 0);
+PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
+                     qint64 timelineStart, qint64 videoClockNs = 0, qint64 gridFrames = 0);
+ExportPlan planTimeline(const Project &project, const std::function<const Media &(const QString &)> &sourceFor,
+                        const Cancel &cancel);
 Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets = false);
 
 } // namespace spoolcut::detail

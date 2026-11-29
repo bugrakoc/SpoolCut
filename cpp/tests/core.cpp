@@ -77,7 +77,8 @@ void exactProject(const QTemporaryDir &scratch)
     const auto path = scratch.filePath(u"kurgu ğ.json"_s);
     const Project project{{{u"A"_s, u"../medya/çok özel.mov"_s}},
                           {{u"A"_s, std::numeric_limits<qint64>::min(), 9007199254740993LL},
-                           {u"A"_s, -9007199254740993LL, std::numeric_limits<qint64>::max()}}};
+                           {u"A"_s, -9007199254740993LL, std::numeric_limits<qint64>::max()}},
+                          TimeBase{30000, 1001}, true, {}};
     project.save(path);
     require(Project::load(path) == project, u"exact integer and relative path round trip"_s);
     require(read(path).contains("9007199254740993"), u"PTS must remain a JSON integer"_s);

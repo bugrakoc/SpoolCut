@@ -72,8 +72,12 @@ def cli_json(cli, *args, cwd=None):
     return json.loads(run(cli, *args, cwd=cwd))
 
 
-def save_project(path, sources, clips):
-    path.write_text(json.dumps({"sources": sources, "clips": clips}, ensure_ascii=False), encoding="utf-8")
+def save_project(path, sources, clips, *, fps=None):
+    data = {"sources": sources, "clips": clips}
+    if fps is not None:
+        fps = Fraction(fps)
+        data["timeline_fps"] = {"mode": "manual", "rate": f"{fps.numerator}/{fps.denominator}"}
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def clip(source, start, end):
@@ -212,7 +216,7 @@ def pcm(root, cli):
         b = root / f"{codec} PCM ü source.mkv"
         encoder = ["-c:v", "libx264", "-x264-params", "keyint=17:min-keyint=17:scenecut=0:bframes=2"]
         if codec == "main10":
-            encoder = ["-c:v", "libx265", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le", "-x265-params",
+            encoder = ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params",
                        "keyint=17:min-keyint=17:scenecut=0:bframes=2:open-gop=0:pools=none:frame-threads=1:log-level=error"]
         run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25:duration=3",
             "-f", "lavfi", "-i", "aevalsrc=sin(1000*t)|sin(1500*t):s=48000:d=3",
@@ -254,18 +258,21 @@ def pcm(root, cli):
     run(cli, "plan", project, failure="(AAC-LC and PCM 24-bit)")
 
 
-def video_fixture(path, codec, rate, *, vfr=False, constrained=False):
+def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False):
+    tag = tag or ("avc1" if codec == "avc" else "hvc1")
     options = "keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes=2"
+    if repeat_headers:
+        options += ":repeat-headers=1"
     if codec == "avc":
         if constrained:
             options += ":nal-hrd=cbr:vbv-maxrate=1000:vbv-bufsize=1000:bitrate=1000"
         encoding = ["-c:v", "libx264", "-level:v", "4.2", "-x264-params", options]
     else:
-        encoding = ["-c:v", "libx265", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le", "-x265-params",
+        encoding = ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params",
                     options + ":pools=none:frame-threads=1:log-level=error:level-idc=4.1"]
     timing = ["-vf", "setpts=N+floor((N+8)/16)", "-fps_mode", "vfr"] if vfr else []
     run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=96x64:rate={rate}",
-        "-frames:v", "48", "-threads", "1", *encoding, *timing, "-an", "-video_track_timescale", "120000", path)
+        "-frames:v", "48", "-threads", "1", *encoding, *timing, "-tag:v", tag, "-an", "-video_track_timescale", "120000", path)
 
 
 def verify_video_seek(path, duration):
@@ -297,20 +304,19 @@ def playback_speed(root, cli):
         project = root / f"{stem}.json"
         offsets = [0, 1, 2, 3]
         files = [a, b, c, a]
-        speeds = [200, 100, 50, 200]
+        effective_rate = min(Fraction(rate) * 2, Fraction(60))
         clips = []
-        for f, gop, speed in zip(files, offsets, speeds, strict=True):
+        for f, gop in zip(files, offsets, strict=True):
             points = media[f.name]["safe_in_pts"] + [media[f.name]["video_end_pts"]]
             assert len(points) == 5
-            clips.append(dict(clip(f.name, *points[gop:gop+2]), speed_percent=speed))
-        save_project(project, sources, clips)
+            clips.append(clip(f.name, *points[gop:gop+2]))
+        save_project(project, sources, clips, fps=effective_rate)
         plan = cli_json(cli, "plan", project)
         clock = Fraction(0)
         expected_pts = []
         hashes = []
         decoded = []
-        for f, gop, speed, entry in zip(files, offsets, speeds, plan["clips"], strict=True):
-            effective_rate = Fraction(rate) * speed / 100
+        for f, gop, entry in zip(files, offsets, plan["clips"], strict=True):
             assert abs(entry["timeline_start_us"] - round(clock * 1_000_000)) <= 1
             data = selected(packets(f, "v:0"), entry["video_packets"])
             ordered = sorted(p["pts"] for p in data)
@@ -332,25 +338,25 @@ def playback_speed(root, cli):
             assert metadata["streams"] == [{"codec_type": "video"}]
             assert abs(Fraction(metadata["format"]["duration"]) - clock) <= tolerance
             verify_video_seek(output, clock)
-            print(f"{output.name}: {len(decoded)} identical decoded frames at 2×, 1×, 0.5× and 2×")
+            print(f"{output.name}: {len(decoded)} identical decoded frames at {effective_rate} fps")
 
         # A 60-to-30 or 30-to-15 remux keeps the same decoder configuration.
         # Join its now-different native rate with a compatible original clip.
-        save_project(project, sources, [dict(clips[0], speed_percent=50)])
+        save_project(project, sources, [clips[0]], fps=Fraction(rate) / 2)
         slow = root / f"{stem} slow source.mp4"
         run(cli, "export", project, slow)
         slow_info = cli_json(cli, "inspect", slow)
         save_project(project, {**sources, slow.name: slow.name}, [
-            dict(clips[0], speed_percent=50),
+            clips[0],
             clip(slow.name, slow_info["safe_in_pts"][0], slow_info["video_end_pts"]),
-        ])
+        ], fps=Fraction(rate) / 2)
         joined = root / f"{stem} mixed native rates.mp4"
         run(cli, "export", project, joined)
         first = frames(a)[:12]
         assert frames(joined) == first + first
 
         # 2,001 half-rate cuts exercise fractional cumulative timing.
-        save_project(project, sources, [dict(clips[0], speed_percent=50)] * 2001)
+        save_project(project, sources, [clips[0]] * 2001, fps=Fraction(rate) / 2)
         total = cli_json(cli, "plan", project)["duration_us"]
         assert abs(total - round(2001 * 24 * 1_000_000 / Fraction(rate))) <= 2
 
@@ -361,9 +367,9 @@ def playback_speed(root, cli):
     info = cli_json(cli, "inspect", with_audio)
     audio_clip = clip(with_audio.name, *info["safe_in_pts"][:2])
     sources[with_audio.name] = with_audio.name
-    save_project(project, sources, [dict(audio_clip, speed_percent=200)])
+    save_project(project, sources, [audio_clip], fps=50)
     run(cli, "plan", project, failure="video-only source")
-    save_project(project, sources, [clips[0], audio_clip])
+    save_project(project, sources, [clips[0], audio_clip], fps=30)
     run(cli, "plan", project, failure="separate timelines")
     save_project(project, sources, [dict(clips[0], speed_percent=75)])
     run(cli, "plan", project, failure="speed_percent must be")
@@ -376,12 +382,122 @@ def playback_speed(root, cli):
     assert not list(root.glob(".spoolcut-*"))
 
     for name, options, reason in (
-        ("variable.mp4", {"vfr": True}, "constant frame rate"),
+        ("variable.mp4", {"vfr": True}, "native speed only"),
         ("hrd.mp4", {"constrained": True}, "codec timing or HRD"),
     ):
         source = root / name
         video_fixture(source, "avc", "30", **options)
-        run(cli, "inspect", source, failure=reason)
+        metadata = cli_json(cli, "inspect", source)
+        entry = clip(source.name, *metadata["safe_in_pts"][:2])
+        save_project(project, {source.name: source.name}, [entry], fps=25)
+        run(cli, "plan", project, failure=reason)
+
+    # The old schema migrates only when its effective rates already agree.
+    source = root / "legacy.mp4"
+    video_fixture(source, "avc", "25")
+    metadata = cli_json(cli, "inspect", source)
+    entry = clip("v", *metadata["safe_in_pts"][:2])
+    half = dict(entry, speed_percent=50)
+    save_project(project, {"v": source.name}, [half, half])
+    before = project.read_bytes()
+    migrated = cli_json(cli, "plan", project)
+    assert migrated["timeline_fps"] == {"numerator": 25, "denominator": 2}
+    assert migrated["clips"][0]["playback_ratio"] == "1/2"
+    assert project.read_bytes() == before
+    save_project(project, {"v": source.name}, [entry, half])
+    run(cli, "plan", project, failure="without changing playback speed")
+
+
+def rational_rates(root, cli):
+    pairs = ((25, 30), (24, 25), (50, 30), (60, 30), (30, 60),
+             ("30000/1001", 30), (30, "30000/1001"),
+             ("60000/1001", 60), (60, "60000/1001"), (25, "24000/1001"),
+             (25, "50000/1001"), (25, "25000/1999"))
+    files = {}
+    project = root / "rational.json"
+    for native, target in pairs:
+        if native not in files:
+            source = root / ("source-" + str(native).replace("/", "_") + ".mp4")
+            video_fixture(source, "avc", str(native))
+            files[native] = source, cli_json(cli, "inspect", source)
+        source, meta = files[native]
+        rate = Fraction(native)
+        nominal = meta["nominal_frame_rate"]
+        assert rate == Fraction(nominal["numerator"], nominal["denominator"]), meta
+        entry = clip("v", *meta["safe_in_pts"][:2])
+        save_project(project, {"v": source.name}, [entry, entry], fps=target)
+        plan = cli_json(cli, "plan", project)
+        ratio = Fraction(target) / rate
+        assert plan["clips"][0]["playback_ratio"] == f"{ratio.numerator}/{ratio.denominator}"
+        output = root / ("ratio-" + str(native).replace("/", "_") + "-" + str(target).replace("/", "_") + ".mp4")
+        run(cli, "export", project, output)
+        assert frames(output) == frames(source)[:12] * 2
+        expected = [Fraction(i) / Fraction(target) for i in range(24)]
+        actual = sorted(Fraction(p["pts_time"]) for p in packets(output, "v:0"))
+        assert all(abs(a - b) <= Fraction(2, 1_000_000) for a, b in zip(actual, expected, strict=True))
+    source, meta = files[25]
+    for rate in ("24999/2000", "50001/1000"):
+        save_project(project, {"v": source.name}, [clip("v", *meta["safe_in_pts"][:2])], fps=rate)
+        run(cli, "plan", project, failure="0.5× to 2×")
+    a, ia = files[25]
+    same_codec = root / "25 conformed to 30.mp4"
+    save_project(project, {"a": a.name}, [clip("a", *ia["safe_in_pts"][:2])], fps=30)
+    run(cli, "export", project, same_codec)
+    ib = cli_json(cli, "inspect", same_codec)
+    save_project(project, {"a": a.name, "b": same_codec.name},
+                 [clip("a", *ia["safe_in_pts"][:2]), clip("b", ib["safe_in_pts"][0], ib["video_end_pts"])])
+    run(cli, "plan", project, failure="without changing playback speed")
+
+
+def native_video_timing(root, cli):
+    project = root / "native.json"
+    for codec, tag in (("avc", "avc3"), ("main10", "hev1")):
+        source = root / f"{tag}.mp4"
+        video_fixture(source, codec, "25", tag=tag)
+        meta = cli_json(cli, "inspect", source)
+        assert meta["frame_timing"] == "cfr", meta
+        entry = clip("v", *meta["safe_in_pts"][:2])
+        save_project(project, {"v": source.name}, [entry], fps=25)
+        output = root / f"{tag}.mov"
+        run(cli, "export", project, output)
+        assert frames(output) == frames(source)[:12]
+        bad = root / f"{tag}-in-band.mp4"
+        video_fixture(bad, codec, "25", tag=tag, repeat_headers=True)
+        run(cli, "inspect", bad, failure="in-band parameter sets")
+
+    cfr = root / "cfr.mp4"
+    vfr = root / "vfr.mp4"
+    video_fixture(cfr, "avc", "30")
+    video_fixture(vfr, "avc", "30", vfr=True)
+    ic, iv = [cli_json(cli, "inspect", path) for path in (cfr, vfr)]
+    assert iv["frame_timing"] == "vfr" and ic["nominal_frame_rate"] == iv["nominal_frame_rate"], iv
+    clips = [clip("c", *ic["safe_in_pts"][:2]), clip("v", *iv["safe_in_pts"][1:3])]
+    save_project(project, {"c": cfr.name, "v": vfr.name}, clips, fps=30)
+    plan = cli_json(cli, "plan", project)
+    for ext in ("mp4", "mov", "mkv"):
+        output = root / f"native.{ext}"
+        run(cli, "export", project, output)
+        assert frames(output) == frames(cfr)[:12] + frames(vfr)[12:24]
+        data = {key: packets(path, "v:0") for key, path in (("c", cfr), ("v", vfr))}
+        expected = []
+        for entry in plan["clips"]:
+            source = selected(data[entry["source"]], entry["video_packets"])
+            first = Fraction(source[0]["pts_time"])
+            start = Fraction(entry["timeline_start_us"], 1_000_000)
+            expected.extend((p["data_hash"], start + Fraction(p["pts_time"]) - first) for p in source)
+        actual = packets(output, "v:0")
+        for packet, (digest, pts) in zip(actual, expected, strict=True):
+            assert packet["data_hash"] == digest
+            assert abs(Fraction(packet["pts_time"]) - pts) <= Fraction(1, 1000 if ext == "mkv" else 50_000)
+
+    # Alternating incompatible periods have no dominant, supported nominal clock.
+    ambiguous = root / "ambiguous.mp4"
+    run("ffmpeg", "-v", "error", "-i", cfr, "-c", "copy", "-bsf:v",
+        r"setts=pts=PTS+mod(PTS/4000\,2)*1000:dts=DTS:duration=DURATION", ambiguous)
+    ma = cli_json(cli, "inspect", ambiguous)
+    assert "nominal_frame_rate" not in ma, ma
+    save_project(project, {"v": ambiguous.name}, [clip("v", *ma["safe_in_pts"][:2])], fps=30)
+    run(cli, "plan", project, failure="nominal FPS is ambiguous")
 
 
 def short_tail(root, cli):
@@ -557,7 +673,7 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
     args = parser.parse_args()
@@ -574,6 +690,10 @@ def main():
             pcm(root, cli)
         elif args.case == "speed":
             playback_speed(root, cli)
+        elif args.case == "rational":
+            rational_rates(root, cli)
+        elif args.case == "native-video":
+            native_video_timing(root, cli)
         elif args.case == "rejected":
             rejected(root, cli)
         else:

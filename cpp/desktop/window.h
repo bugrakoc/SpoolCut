@@ -11,6 +11,7 @@ class Timeline;
 class QLabel;
 class QListWidget;
 class QProgressBar;
+class QComboBox;
 
 class Window final : public QMainWindow {
     Q_OBJECT
@@ -54,7 +55,11 @@ private:
     bool pickSave(bool saveAs);
     void pickRelink();
     void pickExport();
-    void pickSpeed(size_t row, const QPoint &position);
+    void pickFps(int item);
+    void refreshFps();
+    bool confirmFps(const spoolcut::Project &next, const QString &reason = {}, std::optional<size_t> inserted = {});
+    bool addClip(size_t slot, const std::function<spoolcut::Project(std::optional<spoolcut::TimeBase>)> &prepare,
+                 std::optional<spoolcut::TimeBase> incoming = {});
     void refresh();
     void controls();
     void updateClock();
@@ -91,6 +96,7 @@ private:
     QProgressBar *progress_;
     QLabel *clock_;
     QLabel *clipInfo_;
+    QComboBox *fps_;
     QAction *play_;
     QAction *append_;
     QAction *relink_;

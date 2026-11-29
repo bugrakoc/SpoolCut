@@ -2,7 +2,8 @@
 #include "timeline.h"
 
 #include <QApplication>
-#include <QContextMenuEvent>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QFontDatabase>
@@ -195,7 +196,7 @@ void Timeline::paintEvent(QPaintEvent *)
         p.save();
         p.setClipRect(span.adjusted(2, 1, -2, -1), Qt::IntersectClip);
         const auto visible = span.intersected(QRectF(rect()));
-        const auto label = visible.adjusted(10, 4, -8, available ? -13 : -23);
+        const auto label = visible.adjusted(10, 4, -8, available && clip.retiming.isEmpty() ? -13 : -23);
         p.setPen(Qt::white);
         auto titleFont = p.font();
         titleFont.setWeight(QFont::DemiBold);
@@ -209,6 +210,13 @@ void Timeline::paintEvent(QPaintEvent *)
             const auto note = visible.adjusted(10, 23, -8, -3);
             p.drawText(note, Qt::AlignVCenter,
                        p.fontMetrics().elidedText(clip.unavailable, Qt::ElideRight,
+                                                  std::max(0, static_cast<int>(note.width()))));
+        }
+        if (available && !clip.retiming.isEmpty()) {
+            p.setFont(font());
+            const auto note = visible.adjusted(10, 22, -8, -10);
+            p.drawText(note, Qt::AlignVCenter,
+                       p.fontMetrics().elidedText(clip.retiming, Qt::ElideRight,
                                                   std::max(0, static_cast<int>(note.width()))));
         }
         const auto first = std::lower_bound(clip.safeOffsets.begin(), clip.safeOffsets.end(), offset_ - start);
@@ -286,15 +294,19 @@ std::optional<Timeline::Gesture> Timeline::hit(double x) const
     return Gesture{Drag::Move, row, x};
 }
 
-void Timeline::contextMenuEvent(QContextMenuEvent *event)
+bool Timeline::event(QEvent *event)
 {
-    const auto point = hit(event->pos().x());
-    const auto row = event->reason() == QContextMenuEvent::Keyboard
-        ? selected_ : event->pos().y() >= trackY && point ? std::optional(point->row) : std::nullopt;
-    if (row) {
-        emit clipContextMenu(*row, event->globalPos());
-        event->accept();
+    if (event->type() == QEvent::ToolTip) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        if (const auto point = hit(help->pos().x()); help->pos().y() >= trackY && point) {
+            const auto &detail = clips_[point->row].timingDetail;
+            if (!detail.isEmpty()) {
+                QToolTip::showText(help->globalPos(), detail, this);
+                return true;
+            }
+        }
     }
+    return QWidget::event(event);
 }
 
 void Timeline::mousePressEvent(QMouseEvent *event)
