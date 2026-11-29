@@ -15,6 +15,9 @@ struct Segment {
     double sourceStart;
     double sourceEnd;
     std::vector<qint64> safePoints;
+    double speed;
+    double sourceAt(double timelineSeconds) const;
+    double timelineOffset(double sourceTime) const;
 };
 
 using SourceResult = std::variant<IndexedSource, QString>;
@@ -39,6 +42,7 @@ public:
     size_t move(size_t index, size_t slot);
     void trim(size_t index, bool in, double sourceSeconds);
     void split(size_t index, double sourceSeconds);
+    void setSpeed(size_t row, PlaybackSpeed speed);
     bool copy(size_t index);
     bool hasClipboard() const { return clipboard_.has_value(); }
     void paste(size_t slot);

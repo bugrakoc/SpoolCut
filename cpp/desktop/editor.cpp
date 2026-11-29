@@ -45,6 +45,16 @@ void sortByDistance(std::vector<qint64> &points, TimeBase base, double target)
 
 } // namespace
 
+double Segment::sourceAt(double timelineSeconds) const
+{
+    return sourceStart + (timelineSeconds - static_cast<double>(startUs) / 1e6) * speed;
+}
+
+double Segment::timelineOffset(double sourceTime) const
+{
+    return (sourceTime - sourceStart) / speed;
+}
+
 void Editor::open(const QString &path)
 {
     auto project = Project::load(path);
@@ -140,27 +150,27 @@ std::vector<Segment> Editor::segments() const
     std::vector<Segment> result;
     result.reserve(project_.clips.size());
     qint64 start = 0;
+    qint64 clockNs = 0;
     for (const auto &clip : project_.clips) {
         const auto &source = index(clip.source);
-        const auto planned = source.planClip(clip);
-        if (planned.durationUs > std::numeric_limits<qint64>::max() - start)
+        const auto planned = source.planClip(clip, clockNs);
+        if (planned.durationUs > std::numeric_limits<qint64>::max() - start ||
+            planned.durationNs > std::numeric_limits<qint64>::max() - clockNs)
             throw Error(u"Timeline is too long"_s);
         const auto end = start + planned.durationUs;
         const auto &info = source.info();
         const auto base = info.videoBase;
         Segment segment{project_.sources.at(clip.source), start, end,
-                        base.seconds(clip.inPts), base.seconds(clip.outPts), {}};
+                        base.seconds(clip.inPts), base.seconds(clip.outPts), {}, multiplier(clip.speed)};
         const auto first = std::lower_bound(info.safeInPts.begin(), info.safeInPts.end(), clip.inPts);
         const auto last = std::lower_bound(first, info.safeInPts.end(), clip.outPts);
         segment.safePoints.reserve(static_cast<size_t>(last - first));
         for (auto point = first; point != last; ++point) {
-            // The display offset is rounded independently of the stored integer PTS.
-            // Bound before conversion and leave the exclusive end out of the ruler.
-            const auto offset = std::round((static_cast<long double>(*point) - clip.inPts)
-                                           * base.numerator * 1'000'000 / base.denominator);
-            if (offset >= 0 && offset < static_cast<long double>(planned.durationUs))
-                segment.safePoints.push_back(start + static_cast<qint64>(offset));
+            const auto offset = source.timelineOffsetUs(clip, *point, clockNs);
+            if (offset >= 0 && offset < planned.durationUs)
+                segment.safePoints.push_back(start + offset);
         }
+        clockNs += planned.durationNs;
         result.push_back(std::move(segment));
         start = end;
     }
@@ -252,6 +262,15 @@ void Editor::split(size_t row, double sourceSeconds)
         }
     }
     throw Error(u"This clip has no safe split point inside its range"_s);
+}
+
+void Editor::setSpeed(size_t row, PlaybackSpeed speed)
+{
+    auto next = project_;
+    auto &clip = next.clips.at(row);
+    clip.speed = speed;
+    (void)index(clip.source).planClip(clip);
+    change(std::move(next));
 }
 
 bool Editor::copy(size_t row)

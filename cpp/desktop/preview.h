@@ -13,7 +13,7 @@ class Preview final : public QWidget {
 public:
     explicit Preview(QWidget *parent = nullptr);
     ~Preview() override;
-    void open(const QString &path, double seconds, bool playing, std::optional<double> end = {});
+    void open(const QString &path, double seconds, bool playing, std::optional<double> end = {}, double speed = 1.0);
     void seek(double seconds);
     void setPlaying(bool playing);
     void stop(bool missingMedia = false);
@@ -49,6 +49,7 @@ private:
     QString fallbackReason_;
     double position_ = 0;
     std::optional<double> end_;
+    double speed_ = 1.0;
     bool playing_ = false;
     bool software_ = false;
 };

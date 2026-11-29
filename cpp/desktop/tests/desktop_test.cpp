@@ -59,7 +59,11 @@ QString makeMedia(const QTemporaryDir &directory, const QString &name, const QSt
                      "-pix_fmt", hevc ? "yuv420p10le" : "yuv420p"};
     if (hevc)
         args << "-tag:v" << "hvc1" << "-x265-params" << "pools=1:frame-threads=1:log-level=error:open-gop=0";
-    args << "-c:a" << audioCodec << QDir::toNativeSeparators(path);
+    if (audioCodec.isEmpty())
+        args << "-an" << "-level:v" << "4.2";
+    else
+        args << "-c:a" << audioCodec;
+    args << QDir::toNativeSeparators(path);
     process.start(ffmpeg, args);
     if (!process.waitForFinished(20000) || process.exitStatus() != QProcess::NormalExit
         || process.exitCode() != 0) {
@@ -565,6 +569,78 @@ private slots:
         QVERIFY(bin && bin->count() == 2);
         QVERIFY(bin->item(0)->text().contains("H264 / AAC-LC"));
         QVERIFY(bin->item(1)->text().contains("H264 / PCM 24-bit"));
+    }
+
+    void retimedEditingAndPreview()
+    {
+        using spoolcut::PlaybackSpeed;
+        QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü speed-XXXXXX");
+        QVERIFY(directory.isValid());
+        const auto path = makeMedia(directory, "retiming.mp4", "red", false, {});
+        QVERIFY(!path.isEmpty());
+
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        editor.import({path});
+        editor.setIndex(path, spoolcut::IndexedSource::open(path, cancel));
+        editor.insertSource("source-1", 0);
+        editor.insertSource("source-1", 1);
+        editor.trim(0, false, 1.0);
+        editor.setSpeed(0, PlaybackSpeed::Double);
+        editor.setSpeed(1, PlaybackSpeed::Half);
+        const auto edited = editor.project();
+        QCOMPARE(editor.segments()[0].endUs, 500000);
+        QCOMPARE(editor.segments()[1].safePoints.at(1), 2500000);
+
+        editor.undo();
+        QCOMPARE(editor.project().clips[1].speed, PlaybackSpeed::Normal);
+        editor.redo();
+        QVERIFY(editor.project() == edited);
+        editor.split(1, 1.0);
+        QCOMPARE(editor.project().clips.size(), size_t{3});
+        QCOMPARE(editor.project().clips[2].speed, PlaybackSpeed::Half);
+        QVERIFY(editor.copy(0));
+        editor.paste(editor.project().clips.size());
+        QCOMPARE(editor.project().clips.back().speed, PlaybackSpeed::Double);
+        editor.undo();
+        editor.undo();
+        QVERIFY(editor.project() == edited);
+
+        const auto projectPath = directory.filePath("speed.spoolcut.json");
+        editor.save(projectPath);
+        QCOMPARE(spoolcut::Project::load(projectPath).clips, edited.clips);
+        Window window;
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy idle(&window, &Window::idle);
+        QSignalSpy frames(window.preview(), &Preview::frameDrawn);
+        window.show();
+        QVERIFY(window.openProject(projectPath));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 10000);
+        QCOMPARE(window.timeline()->duration(), 8.5);
+        QVERIFY(window.timeline()->clips().front().label.startsWith("2×"));
+
+        window.scrub(1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
+        window.scrub(0.25);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
+        QSignalSpy joined(window.preview(), &Preview::ended);
+        window.togglePlayback();
+        QTRY_COMPARE_WITH_TIMEOUT(joined.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() > 0.12 && window.preview()->position() < 0.6, 4000);
+        window.togglePlayback();
+        QCOMPARE(failures.size(), 0);
+
+        const auto moved = directory.filePath("moved speed.mp4");
+        QVERIFY(QFile::rename(path, moved));
+        QVERIFY(window.openProject(projectPath));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        QVERIFY(!window.timeline()->hasTiming());
+        window.relinkSource("source-1", moved);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 3, 15000);
+        QCOMPARE(window.timeline()->duration(), 8.5);
+        QVERIFY(window.saveProject(projectPath));
+        window.close();
     }
 
     void previewLifecycle() {

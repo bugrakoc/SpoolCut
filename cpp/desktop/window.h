@@ -54,6 +54,7 @@ private:
     bool pickSave(bool saveAs);
     void pickRelink();
     void pickExport();
+    void pickSpeed(size_t row, const QPoint &position);
     void refresh();
     void controls();
     void updateClock();

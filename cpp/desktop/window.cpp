@@ -352,6 +352,7 @@ Window::Window()
     connect(timeline_, &Timeline::selected, this, &Window::select);
     connect(timeline_, &Timeline::moved, this, &Window::move);
     connect(timeline_, &Timeline::trimmed, this, &Window::trim);
+    connect(timeline_, &Timeline::clipContextMenu, this, &Window::pickSpeed);
     connect(timeline_, &Timeline::sourceDropped, this, &Window::insert);
     connect(preview_, &Preview::rendererChanged, statusBar(), [this](const QString &renderer) {
         statusBar()->showMessage(renderer);
@@ -368,7 +369,7 @@ Window::Window()
         if (!playing_ || !current_ || !std::isfinite(sourceTime))
             return;
         const auto &segment = segments_[*current_];
-        positionUs_ = segment.startUs + timelineTime(sourceTime - segment.sourceStart, segment.endUs - segment.startUs);
+        positionUs_ = segment.startUs + timelineTime(segment.timelineOffset(sourceTime), segment.endUs - segment.startUs);
         timeline_->setPosition(seconds(positionUs_), true);
         updateClock();
     });
@@ -587,6 +588,37 @@ void Window::cancelJob()
     }
 }
 
+void Window::pickSpeed(size_t row, const QPoint &position)
+{
+    if (cancel_ || row >= clipCount())
+        return;
+    const auto &clip = editor_.project().clips[row];
+    QMenu menu(this);
+    auto *speeds = menu.addMenu(tr("Playback speed"));
+    speeds->setToolTipsVisible(true);
+    for (const auto speed : {spoolcut::PlaybackSpeed::Half, spoolcut::PlaybackSpeed::Normal,
+                             spoolcut::PlaybackSpeed::Double}) {
+        auto *action = speeds->addAction(tr("%1×").arg(spoolcut::multiplier(speed)));
+        action->setCheckable(true);
+        action->setChecked(clip.speed == speed);
+        try {
+            auto candidate = clip;
+            candidate.speed = speed;
+            (void)editor_.index(clip.source).planClip(candidate);
+        } catch (const std::exception &error) {
+            action->setEnabled(false);
+            action->setToolTip(errorText(error));
+        }
+        connect(action, &QAction::triggered, this, [this, row, speed] {
+            edit([&] {
+                editor_.setSpeed(row, speed);
+                selected_ = row;
+            });
+        });
+    }
+    menu.exec(position);
+}
+
 void Window::pickExport()
 {
     if (cancel_ || segments_.empty())
@@ -784,7 +816,9 @@ void Window::refresh()
         const auto source = project.sources.find(clip.source);
         const auto name = source == project.sources.end() ? clip.source : QFileInfo(source->second).fileName();
         const auto color = clipColors.contains(clip.source) ? clipColors.at(clip.source) : QColor{};
-        PreviewClip view{name, 0, {}, color};
+        const auto label = clip.speed == spoolcut::PlaybackSpeed::Normal
+            ? name : tr("%1× · %2").arg(spoolcut::multiplier(clip.speed)).arg(name);
+        PreviewClip view{label, 0, {}, color};
         if (timed) {
             const auto &segment = segments_[i];
             view.duration = seconds(segment.endUs - segment.startUs);
@@ -965,7 +999,7 @@ void Window::split()
             return;
         }
         edit([&] {
-            editor_.split(*row, segment.sourceStart + seconds(positionUs_ - segment.startUs));
+            editor_.split(*row, segment.sourceAt(seconds(positionUs_)));
             selected_ = *row + 1;
         });
         if (selected_)
@@ -986,7 +1020,7 @@ void Window::trim(size_t row, bool in, double time)
         return;
     edit([&] {
         const auto &segment = segments_[row];
-        editor_.trim(row, in, segment.sourceStart + time - seconds(segment.startUs));
+        editor_.trim(row, in, segment.sourceAt(time));
         selected_ = row;
     });
 }
@@ -1042,14 +1076,14 @@ void Window::seek(qint64 time, bool playing, bool verifySource)
     const auto &clip = editor_.project().clips[row];
     try {
         const auto &index = editor_.index(clip.source);
-        const auto frame = index.frameAt(clip, segment.sourceStart + seconds(positionUs_ - segment.startUs) + 0.0000005);
+        const auto frame = index.frameAt(clip, segment.sourceAt(seconds(positionUs_)) + 0.0000005);
         if (current_ == row && frame >= 0) {
             preview_->seek(frame);
         } else {
             if (verifySource)
                 index.checkSource();
             current_ = row;
-            preview_->open(segment.path, frame, playing, segment.sourceEnd);
+            preview_->open(segment.path, frame, playing, segment.sourceEnd, segment.speed);
         }
         setPlaying(playing);
     } catch (const std::exception &error) {

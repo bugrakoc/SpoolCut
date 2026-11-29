@@ -2,6 +2,7 @@
 #include "timeline.h"
 
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QFontDatabase>
@@ -283,6 +284,17 @@ std::optional<Timeline::Gesture> Timeline::hit(double x) const
     if (hasTiming() && end - x <= edge)
         return Gesture{Drag::TrimOut, row, x};
     return Gesture{Drag::Move, row, x};
+}
+
+void Timeline::contextMenuEvent(QContextMenuEvent *event)
+{
+    const auto point = hit(event->pos().x());
+    const auto row = event->reason() == QContextMenuEvent::Keyboard
+        ? selected_ : event->pos().y() >= trackY && point ? std::optional(point->row) : std::nullopt;
+    if (row) {
+        emit clipContextMenu(*row, event->globalPos());
+        event->accept();
+    }
 }
 
 void Timeline::mousePressEvent(QMouseEvent *event)
