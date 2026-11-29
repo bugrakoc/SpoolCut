@@ -11,7 +11,7 @@ pinned reference separately.
 
 | Platform | Build environment | Binary | Corresponding source |
 | --- | --- | --- | --- |
-| Fedora 44 x86-64 | Debian Trixie x86-64 with the matching Debian source repositories enabled | `SpoolCut-0.4.0-Fedora-x86_64.AppImage` | `SpoolCut-0.4.0-Linux-sources.tar.zst` |
+| Linux x86-64 (AppImage tested on Fedora 44) | Debian Trixie x86-64 with the matching Debian source repositories enabled | `SpoolCut-0.4.0-Fedora-x86_64.AppImage` | `SpoolCut-0.4.0-Linux-sources.tar.zst` |
 | Windows 11 x86-64 | MSYS2 UCRT64 using matching installed and repository package versions | `SpoolCut-0.4.0-Windows-x86_64.zip` | `SpoolCut-0.4.0-Windows-sources.tar.zst` |
 
 Run CMake with `-DBUILD_TESTING=OFF` to build the production executables.
@@ -33,7 +33,10 @@ python packaging/windows/package.py "$(cygpath -m "$MINGW_PREFIX")" build/spoolc
 The job for each platform runs the relocated desktop and CLI against AVC
 and HEVC Main 10 footage with AAC. It also checks the bundle version,
 source revision and checksums. For an AppImage the host supplies the
-kernel, glibc and graphics libraries, including Wayland on KDE. On Windows
+kernel, glibc and graphics libraries, including Wayland on KDE. The Linux
+AppImage is not restricted to Fedora, but other distributions remain
+unverified as packaged targets. The 0.4.0 asset retains its published
+Fedora-named filename. On Windows
 the OS supplies its system libraries and the ZIP carries the UCRT64 DLL
 dependencies. Extract the complete ZIP before moving or running it.
 
