@@ -16,7 +16,9 @@ This candidate prepares SpoolCut for public testing on Linux and Windows.
   defaults to software preview and offers OpenGL as an opt-in.
 
 SpoolCut copies compatible compressed H.264 or HEVC and AAC-LC streams
-from MP4 or MOV to Matroska. Cuts are aligned to safe keyframes. Extra
-tracks are omitted, and other formats and mixed recording modes may be
-rejected. Physical Windows OpenGL, mixed-DPI displays and additional
-Linux distributions need more testing. See [compatibility](COMPATIBILITY.md).
+from MP4 or MOV to Matroska. Cuts are aligned to safe keyframes. Import
+requires AAC-LC audio. A MOV with 24-bit PCM audio is rejected even in an
+empty project. Extra tracks are omitted, and other formats and mixed
+recording modes may be rejected. Physical Windows OpenGL, mixed-DPI
+displays and additional Linux distributions need more testing. See
+[compatibility](COMPATIBILITY.md).

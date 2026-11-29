@@ -71,10 +71,12 @@ cropped into two compatible test clips.
 ### Supported footage
 
 - MP4 or MOV with one H.264 (`avc1`) or HEVC (`hvc1`) video track and one
-  AAC-LC audio track. Clips in a sequence must share stream properties and
-  decoder configuration. Extra tracks such as subtitles and timecode are
-  omitted. Other video tags, additional audio tracks and stream side data
-  such as a display rotation matrix are unsupported.
+  AAC-LC audio track. Version 0.4.0 rejects files with PCM audio, including
+  24-bit PCM in MOV, even in an empty project. Clips in a sequence must
+  share stream properties and decoder configuration. Extra tracks such
+  as subtitles and timecode are omitted. Other video tags, additional
+  audio tracks and stream side data such as a display rotation matrix
+  are unsupported.
 - Video cuts use closed IDRs that partition presentation order. The out
   point is exclusive. Source end is usable when the final displayed frame
   and audio range pass validation. Discarded, corrupt or otherwise unsafe
