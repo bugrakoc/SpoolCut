@@ -177,48 +177,6 @@ HevcConfiguration hevcConfiguration(const QByteArray &data)
     return result;
 }
 
-// Matroska timestamps may round an entire continuous sample clock to milliseconds.
-std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
-                                int rate, int blockSize, bool coarse)
-{
-    const Wide denominator = base.denominator;
-    const Wide step = Wide{base.numerator} * rate;
-    const Wide error = coarse ? step / 2 : 0;
-    const auto floor = [](Wide value, Wide divisor) {
-        const auto quotient = value / divisor;
-        return value % divisor < 0 ? quotient - 1 : quotient;
-    };
-    const Wide first = Wide{*packets.front().pts} * step;
-    Wide lower = -floor(error - first, denominator);
-    Wide upper = floor(first + error, denominator);
-    Wide count = 0;
-    std::vector<qint64> result;
-    result.reserve(packets.size() + 1);
-    for (const auto &packet : packets) {
-        const auto observed = Wide{*packet.pts} * step;
-        lower = std::max(lower, -floor(error - observed, denominator) - count);
-        upper = std::min(upper, floor(observed + error, denominator) - count);
-        require(lower <= upper, u"audio timestamps do not match a continuous sample clock"_s);
-        qint64 samples = 1024;
-        if (blockSize != 0) {
-            bool validSize = false;
-            const auto size = packet.size.toLongLong(&validSize);
-            require(validSize && size > 0 && size % blockSize == 0, u"PCM packet contains an incomplete sample"_s);
-            samples = size / blockSize;
-            if (!coarse)
-                require(packet.duration && Wide{*packet.duration} * step == Wide{samples} * denominator,
-                        u"PCM packet duration differs from its sample count"_s);
-        }
-        result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
-        count += samples;
-    }
-    const auto origin = std::clamp(floor(first + denominator / 2, denominator), lower, upper);
-    result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
-    for (auto &sample : result)
-        sample = checkedTicks(origin + sample, u"audio sample timestamp overflows"_s);
-    return result;
-}
-
 int hexDigit(char c)
 {
     if (c >= '0' && c <= '9')
@@ -231,6 +189,61 @@ int hexDigit(char c)
 }
 
 } // namespace
+
+// Matroska timestamps may round an entire continuous sample clock to milliseconds.
+std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
+                                int rate, int blockSize, bool matroska)
+{
+    const Wide denominator = base.denominator;
+    const Wide step = Wide{base.numerator} * rate;
+    const Wide error = matroska ? step / 2 : 0;
+    const auto floor = [](Wide value, Wide divisor) {
+        const auto quotient = value / divisor;
+        return value % divisor < 0 ? quotient - 1 : quotient;
+    };
+    const Wide first = Wide{*packets.front().pts} * step;
+    Wide lower = -floor(error - first, denominator);
+    Wide upper = floor(first + error, denominator);
+    Wide count = 0;
+    Wide blockObserved = first;
+    Wide blockSamples = 0;
+    QString blockPosition;
+    std::vector<qint64> result;
+    result.reserve(packets.size() + 1);
+    for (const auto &packet : packets) {
+        const auto observed = Wide{*packet.pts} * step;
+        if (matroska && !packet.position.isEmpty() && packet.position == blockPosition) {
+            // FFmpeg derives the timestamps inside a lace from rounded block
+            // duration. Check those inferred values against their own anchor.
+            const auto delta = observed - blockObserved - (count - blockSamples) * denominator;
+            require(delta >= -2 * step && delta <= 2 * step, u"Matroska lace duration does not match its audio samples"_s);
+        } else {
+            lower = std::max(lower, -floor(error - observed, denominator) - count);
+            upper = std::min(upper, floor(observed + error, denominator) - count);
+            require(lower <= upper, u"audio timestamps do not match a continuous sample clock"_s);
+            blockObserved = observed;
+            blockSamples = count;
+            blockPosition = packet.position;
+        }
+        qint64 samples = 1024;
+        if (blockSize != 0) {
+            bool validSize = false;
+            const auto size = packet.size.toLongLong(&validSize);
+            require(validSize && size > 0 && size % blockSize == 0, u"PCM packet contains an incomplete sample"_s);
+            samples = size / blockSize;
+            if (!matroska)
+                require(packet.duration && Wide{*packet.duration} * step == Wide{samples} * denominator,
+                        u"PCM packet duration differs from its sample count"_s);
+        }
+        result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
+        count += samples;
+    }
+    const auto origin = std::clamp(floor(first + denominator / 2, denominator), lower, upper);
+    result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
+    for (auto &sample : result)
+        sample = checkedTicks(origin + sample, u"audio sample timestamp overflows"_s);
+    return result;
+}
 
 bool sameConfiguration(const QString &codec, const QString &left, const QString &right)
 {

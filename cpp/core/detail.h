@@ -84,6 +84,9 @@ struct Packet {
     bool usable;
 };
 
+std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
+                                int rate, int blockSize, bool matroska);
+
 struct Media {
     QString path;
     QString sourcePath;

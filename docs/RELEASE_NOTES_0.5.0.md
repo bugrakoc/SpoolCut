@@ -17,8 +17,10 @@
   PCM in MP4 is disabled. Surround PCM, audio requiring sample-rate conversion,
   and cuts with unsupported priming, padding or packet side data are rejected.
 - MKV sources must carry AVC/HEVC parameter sets in the decoder configuration;
-  in-band parameter sets and ambiguous audio timing are rejected. The
-  timeline still requires closed IDRs and matching decoder configurations.
+  in-band parameter sets and ambiguous audio timing are rejected.
+  Laced AAC and PCM can be imported when the Matroska block timestamps
+  fit a continuous sample clock. The timeline still requires closed IDRs
+  and matching decoder configurations.
 - Matroska packet timestamps round to milliseconds. AAC exports retain
   whole AAC frames, which can leave brief gaps around joins. PCM joins
   require a continuous sample clock.

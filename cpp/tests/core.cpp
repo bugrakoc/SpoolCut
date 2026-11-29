@@ -54,6 +54,24 @@ void rejects(Function function, const QString &error)
     throw Error(u"expected failure %1"_s.arg(error));
 }
 
+void matroskaSampleClock()
+{
+    // An eight-packet lace starting at 0 ms is followed by another at
+    // 171 ms. FFmpeg subdivides the first lace into rounded timestamps.
+    const std::array<qint64, 9> ticks{0, 21, 42, 63, 85, 106, 127, 148, 171};
+    std::vector<Packet> packets;
+    for (size_t i = 0; i < ticks.size(); ++i)
+        packets.push_back({0, ticks[i], ticks[i], 21, i < 8 ? u"500"_s : u"1200"_s, {}, {}, true, true});
+    const auto samples = sampleClock(packets, {1, 1000}, 48000, 0, true);
+    for (size_t i = 0; i < samples.size(); ++i)
+        require(samples[i] == static_cast<qint64>(i) * 1024, u"laced AAC must use the sample clock"_s);
+    packets.back().pts = 176;
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"continuous sample clock"_s);
+    packets.back().pts = 171;
+    packets[7].pts = 155;
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"lace duration"_s);
+}
+
 void exactProject(const QTemporaryDir &scratch)
 {
     const auto path = scratch.filePath(u"kurgu ğ.json"_s);
@@ -249,6 +267,7 @@ int main(int argc, char **argv)
             const QTemporaryDir scratch;
             require(scratch.isValid(), scratch.errorString());
             exactProject(scratch);
+            matroskaSampleClock();
             fileIdentity(scratch);
             processBoundary(scratch);
             require(compare({1, 90000}, 3003, {1, 30000}, 1001) == 0, u"compare exact fractional PTS"_s);

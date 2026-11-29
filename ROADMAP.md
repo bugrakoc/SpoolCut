@@ -83,13 +83,13 @@ for observed results. No automatic telemetry.
   package scripts, smoke tests, release publication tooling, documentation
   and source/checksum verification together. Preserve immutable 0.4.0
   Fedora-named downloads and their checksums.
-- [ ] Test the same relocated AppImage on Fedora, Debian, Ubuntu and Arch
+- [x] Test the same relocated AppImage on Fedora, Debian, Ubuntu and Arch
   Linux in CI, with explicit distro versions, minimal host dependencies,
   software preview and available X11/Wayland smoke coverage. Cover
   bundled media tools, launch, import, joining and verified export.
   Distinguish automated container tests from physical desktop results.
   Invite Linux Mint and other community configurations as well.
-- [ ] Measure the required glibc symbol baseline across all bundled
+- [x] Measure the required glibc symbol baseline across all bundled
   executables and libraries, plus host graphics ABI dependencies. Assess
   an older build environment or compatible sysroot if necessary to broaden
   distro coverage while retaining Qt >= 6.8, libmpv and codec support.
