@@ -92,6 +92,18 @@ const IndexedSource &Editor::index(const QString &id) const
     throw Error(u"%1 is being inspected"_s.arg(QFileInfo(path->second).fileName()));
 }
 
+void Editor::checkTimelineSource(const QString &id, const IndexedSource &candidate) const
+{
+    for (const auto &clip : project_.clips) {
+        if (clip.source == id)
+            continue;
+        if (const auto *result = indexResult(project_.sources.at(clip.source))) {
+            if (const auto *existing = std::get_if<IndexedSource>(result))
+                existing->checkCompatibility(candidate);
+        }
+    }
+}
+
 void Editor::change(Project next)
 {
     if (next == project_)
@@ -115,6 +127,8 @@ void Editor::relink(const QString &id, const QString &path, IndexedSource source
         if (clip.source == id && !validRange(source, clip))
             throw Error(u"The replacement cannot play the existing cuts."_s);
     }
+    if (std::any_of(project_.clips.begin(), project_.clips.end(), [&](const Clip &clip) { return clip.source == id; }))
+        checkTimelineSource(id, source);
     setIndex(path, std::move(source));
     auto next = project_;
     next.sources.at(id) = path;
@@ -156,6 +170,7 @@ std::vector<Segment> Editor::segments() const
 size_t Editor::insertSource(const QString &id, size_t slot)
 {
     const auto &source = index(id);
+    checkTimelineSource(id, source);
     const auto &info = source.info();
     if (info.safeInPts.empty())
         throw Error(u"No safe cut was found"_s);
@@ -258,6 +273,9 @@ void Editor::paste(size_t slot)
     const auto source = next.sources.find(clip.source);
     if (source == next.sources.end() || source->second != path)
         clip.source = sourceId(next, path);
+    const auto *result = indexResult(path);
+    if (const auto *candidate = result ? std::get_if<IndexedSource>(result) : nullptr)
+        checkTimelineSource(clip.source, *candidate);
     slot = std::min(slot, next.clips.size());
     next.clips.insert(next.clips.begin() + static_cast<qsizetype>(slot), clip);
     change(std::move(next));

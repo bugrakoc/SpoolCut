@@ -8,6 +8,7 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -22,6 +23,8 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QProgressBar>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
@@ -39,7 +42,7 @@ using spoolcut::Error;
 using spoolcut::IndexedSource;
 
 namespace {
-constexpr auto mediaFilter = "MP4 and MOV (*.mp4 *.mov *.MP4 *.MOV)";
+constexpr auto mediaFilter = "Supported video (*.mkv *.mp4 *.mov *.MKV *.MP4 *.MOV)";
 constexpr auto projectFilter = "SpoolCut projects (*.json)";
 
 class MediaBin final : public QListWidget {
@@ -202,13 +205,7 @@ Window::Window()
         importFiles(QFileDialog::getOpenFileNames(this, tr("Import media"), {}, tr(mediaFilter)));
     });
     relink_ = file->addAction(tr("&Relink source…"), this, &Window::pickRelink);
-    export_ = file->addAction(tr("&Export Matroska…"), QKeySequence("Ctrl+E"), this, [this] {
-        const auto path = QFileDialog::getSaveFileName(this, tr("Export timeline"), u"SpoolCut.mkv"_s,
-                                                       tr("Matroska video (*.mkv)"), nullptr,
-                                                       QFileDialog::DontConfirmOverwrite);
-        if (!path.isEmpty())
-            startExport(path.endsWith(u".mkv"_s, Qt::CaseInsensitive) ? path : path + u".mkv"_s);
-    });
+    export_ = file->addAction(tr("&Export…"), QKeySequence("Ctrl+E"), this, &Window::pickExport);
     cancelAction_ = file->addAction(tr("Cancel operation"), this, &Window::cancelJob);
     file->addAction(tr("E&xit"), QKeySequence::Quit, this, &Window::close);
     projectActions_ = {fresh, open, save, saveAs, import};
@@ -278,7 +275,7 @@ Window::Window()
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
     toolbar->addAction(cancelAction_);
-    auto *exportButton = actionButton(export_, toolbar, tr("Export MKV…"));
+    auto *exportButton = actionButton(export_, toolbar, tr("Export…"));
     exportButton->setStyleSheet(QStringLiteral(
         "QToolButton { color: palette(highlighted-text); background: palette(highlight); "
         "border-radius: 5px; padding: 4px 12px; margin: 2px 6px; } "
@@ -590,6 +587,65 @@ void Window::cancelJob()
     }
 }
 
+void Window::pickExport()
+{
+    if (cancel_ || segments_.empty())
+        return;
+    try {
+        const auto &clips = editor_.project().clips;
+        const auto &reference = editor_.index(clips.front().source);
+        for (const auto &clip : clips)
+            reference.checkCompatibility(editor_.index(clip.source));
+
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Export format"));
+        auto *layout = new QVBoxLayout(&dialog);
+        std::vector<std::pair<QRadioButton *, spoolcut::ExportFormat>> choices;
+        const spoolcut::Cancel cancel{false};
+        bool available = false;
+        for (auto format : spoolcut::exportFormats(reference.info(), cancel)) {
+            auto *radio = new QRadioButton(format.name, &dialog);
+            layout->addWidget(radio);
+            if (!format.unavailableReason.isEmpty()) {
+                radio->setEnabled(false);
+                auto *reason = new QLabel(format.unavailableReason, &dialog);
+                reason->setWordWrap(true);
+                layout->addWidget(reason);
+            } else if (!available) {
+                radio->setChecked(true);
+                available = true;
+            }
+            choices.emplace_back(radio, std::move(format));
+        }
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(available);
+        layout->addWidget(buttons);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+
+        for (const auto &[radio, format] : choices) {
+            if (!radio->isChecked())
+                continue;
+            QFileDialog picker(this, tr("Export timeline"), {}, format.name);
+            picker.setAcceptMode(QFileDialog::AcceptSave);
+            picker.setOption(QFileDialog::DontConfirmOverwrite);
+            picker.setDefaultSuffix(format.extension);
+            picker.selectFile(u"SpoolCut.%1"_s.arg(format.extension));
+            if (picker.exec() == QDialog::Accepted && !picker.selectedFiles().isEmpty()) {
+                const auto path = picker.selectedFiles().front();
+                if (QFileInfo(path).suffix().compare(format.extension, Qt::CaseInsensitive) != 0)
+                    throw Error(tr("Use the .%1 extension for the selected export format.").arg(format.extension));
+                startExport(path);
+            }
+            break;
+        }
+    } catch (const std::exception &error) {
+        report(errorText(error));
+    }
+}
+
 void Window::startExport(const QString &path)
 {
     if (cancel_ || segments_.empty())
@@ -676,7 +732,8 @@ void Window::refresh()
                 const auto size = info.resolution.isValid()
                                       ? tr("%1 × %2").arg(info.resolution.width()).arg(info.resolution.height())
                                       : tr("Unknown resolution");
-                detail = tr("%1 · %2 · %3").arg(size, info.videoCodec.toUpper(), rate);
+                detail = tr("%1 · %2 / %3 · %4").arg(size, info.videoCodec.toUpper(), info.audioLabel(), rate);
+                tooltip += u"\n"_s + detail;
             } else {
                 detail = QFileInfo::exists(path) ? tr("Unavailable") : tr("Missing file");
                 tooltip += u"\n"_s + std::get<QString>(*result);

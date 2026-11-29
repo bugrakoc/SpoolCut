@@ -55,6 +55,7 @@ struct MediaInfo {
     std::optional<TimeBase> averageFrameRate;
     std::vector<qint64> keyframePts;
     [[nodiscard]] QJsonObject json() const;
+    [[nodiscard]] QString audioLabel() const;
 };
 
 struct PacketRange {
@@ -63,12 +64,19 @@ struct PacketRange {
     [[nodiscard]] QJsonObject json() const;
 };
 
+struct PcmRange {
+    qint64 firstSample;
+    qint64 sampleCount;
+    qint64 skipSamplesInFirstPacket;
+};
+
 struct PlannedClip {
     Clip clip;
     qint64 timelineStartUs;
     qint64 durationUs;
     PacketRange videoPackets;
     PacketRange audioPackets;
+    std::optional<PcmRange> pcm;
     [[nodiscard]] QJsonObject json() const;
 };
 
@@ -85,12 +93,21 @@ public:
     [[nodiscard]] PlannedClip planClip(const Clip &clip) const;
     [[nodiscard]] double frameAt(const Clip &clip, double sourceSeconds) const;
     void checkSource() const;
+    void checkCompatibility(const IndexedSource &other) const;
 
 private:
     struct Data;
     explicit IndexedSource(std::shared_ptr<const Data> data) : data_(std::move(data)) {}
     std::shared_ptr<const Data> data_;
 };
+
+struct ExportFormat {
+    QString extension;
+    QString name;
+    QString unavailableReason;
+};
+
+std::vector<ExportFormat> exportFormats(const MediaInfo &media, const Cancel &cancel);
 
 enum class ExportStage { Planning, Copying, Joining, Verifying };
 struct ExportProgress {

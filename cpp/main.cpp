@@ -34,7 +34,7 @@ constexpr auto usage = "SpoolCut stream-copy editor\n"
                        "  spoolcut --version\n"
                        "  spoolcut inspect SOURCE\n"
                        "  spoolcut plan PROJECT.json\n"
-                       "  spoolcut export PROJECT.json OUTPUT.mkv";
+                       "  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov}";
 
 void printJson(const QJsonObject &object)
 {

@@ -259,6 +259,11 @@ QJsonObject PlannedClip::json() const
     result.insert(QStringLiteral("duration_us"), durationUs);
     result.insert(QStringLiteral("video_packets"), videoPackets.json());
     result.insert(QStringLiteral("audio_packets"), audioPackets.json());
+    if (pcm) {
+        result.insert(QStringLiteral("pcm_samples"), QJsonObject{
+            {QStringLiteral("start"), pcm->firstSample},
+            {QStringLiteral("count"), pcm->sampleCount}});
+    }
     return result;
 }
 

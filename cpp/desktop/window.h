@@ -53,6 +53,7 @@ private:
     bool confirmDiscard();
     bool pickSave(bool saveAs);
     void pickRelink();
+    void pickExport();
     void refresh();
     void controls();
     void updateClock();

@@ -174,6 +174,85 @@ def sequence(case, root, cli, core_tests):
         assert summary[2]["streams"][0]["profile"] == "Main 10"
 
 
+def mixed_containers(root, cli):
+    for codec in ("avc", "main10", "vfr"):
+        a = root / f"{codec} ü source.mp4"
+        b = root / f"{codec} ü source.mkv"
+        c = root / f"{codec} ü source.mov"
+        fixture(a, codec, 0, 30000)
+        run("ffmpeg", "-v", "error", "-i", a, "-c", "copy", b)
+        fixture(c, codec, 1, 90000)
+        inputs = (a, b, c)
+        media = {file.name: cli_json(cli, "inspect", file) for file in inputs}
+        project = root / f"{codec} mixed.json"
+        save_project(project, {file.name: file.name for file in inputs}, [
+            clip(a.name, *media[a.name]["safe_in_pts"][:2]),
+            clip(b.name, *media[b.name]["safe_in_pts"][1:3]),
+            clip(c.name, *media[c.name]["safe_in_pts"][2:4]),
+        ])
+        plan = cli_json(cli, "plan", project)
+        source_packets = {file.name: [packets(file, stream) for stream in ("v:0", "a:0")] for file in inputs}
+        expected = frames(a)[:16] + frames(b)[16:32] + frames(c)[32:48]
+        for extension in ("mkv", "mp4", "mov"):
+            output = root / f"{codec} mixed export.{extension}"
+            run(cli, "export", project, output)
+            verify_output(output, plan, source_packets, expected, aligned=False)
+
+
+def pcm_samples(path):
+    # Decode the packaged output as signed 24-bit PCM for a byte-exact check.
+    return run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
+               "-c:a", "pcm_s24le", "-f", "s24le", "-")
+
+
+def pcm(root, cli):
+    for codec in ("avc", "main10"):
+        a = root / f"{codec} PCM ü source.mov"
+        b = root / f"{codec} PCM ü source.mkv"
+        encoder = ["-c:v", "libx264", "-x264-params", "keyint=17:min-keyint=17:scenecut=0:bframes=2"]
+        if codec == "main10":
+            encoder = ["-c:v", "libx265", "-tag:v", "hvc1", "-pix_fmt", "yuv420p10le", "-x265-params",
+                       "keyint=17:min-keyint=17:scenecut=0:bframes=2:open-gop=0:pools=none:frame-threads=1:log-level=error"]
+        run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25:duration=3",
+            "-f", "lavfi", "-i", "aevalsrc=sin(1000*t)|sin(1500*t):s=48000:d=3",
+            *encoder, "-threads:v", "1", "-c:a", "pcm_s24le", "-video_track_timescale", "12800", a)
+        run("ffmpeg", "-v", "error", "-i", a, "-c", "copy", b)
+        ia, ib = [cli_json(cli, "inspect", path) for path in (a, b)]
+        assert ia["audio_codec"] == ib["audio_codec"] == "pcm_s24le"
+        project = root / f"{codec} PCM test.json"
+        save_project(project, {"a": a.name, "b": b.name}, [
+            clip("a", *ia["safe_in_pts"][1:3]), clip("b", *ib["safe_in_pts"][:2]),
+        ])
+        plan = cli_json(cli, "plan", project)
+        assert [entry["pcm_samples"] for entry in plan["clips"]] == [
+            {"start": 32640, "count": 32640}, {"start": 0, "count": 32640}
+        ]
+        audio = pcm_samples(a)
+        expected_audio = audio[32640 * 6:65280 * 6] + audio[:32640 * 6]
+        decoded = frames(a)
+        expected_video = decoded[17:34] + decoded[:17]
+        for extension in ("mkv", "mov"):
+            output = root / f"{codec} PCM joined.{extension}"
+            run(cli, "export", project, output)
+            assert frames(output) == expected_video
+            assert pcm_samples(output) == expected_audio
+            metadata = probe(output, "-show_entries", "format=duration:stream=codec_name,start_time")
+            assert abs(Decimal(metadata["format"]["duration"]) - Decimal("1.36")) <= Decimal("0.002")
+            assert [stream["start_time"] for stream in metadata["streams"]] == ["0.000000", "0.000000"]
+        output = root / f"{codec} PCM rejected.mp4"
+        run(cli, "export", project, output, failure="24-bit PCM is supported in Matroska and QuickTime")
+        assert not output.exists()
+        assert not list(root.glob(".spoolcut-*"))
+
+    aac = root / "AAC.mov"
+    fixture(aac, "avc", 0, 12800)
+    ia = cli_json(cli, "inspect", aac)
+    save_project(project, {"a": aac.name, "b": b.name}, [
+        clip("a", *ia["safe_in_pts"][:2]), clip("b", *ib["safe_in_pts"][:2]),
+    ])
+    run(cli, "plan", project, failure="(AAC-LC and PCM 24-bit)")
+
+
 def short_tail(root, cli):
     # A 25 fps stream ends with a 30 ms sample instead of a 40 ms sample.
     # The fragmented MOV probe can infer 40 ms for it again during joining.
@@ -245,7 +324,7 @@ def rejected(root, cli):
         run(cli, "export", project, output, failure=message)
         assert not output.exists()
     save_project(project, sources, [b_valid])
-    run(cli, "export", project, output.with_suffix(".mp4"), failure=".mkv extension")
+    run(cli, "export", project, output.with_suffix(".avi"), failure=".mkv, .mp4 or .mov extension")
     output.write_bytes(b"existing")
     run(cli, "export", project, output, failure="output already exists")
     assert output.read_bytes() == b"existing"
@@ -329,7 +408,7 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
     args = parser.parse_args()
@@ -340,6 +419,10 @@ def main():
             return interrupt(root, cli)
         if args.case == "short-tail":
             short_tail(root, cli)
+        elif args.case == "mixed":
+            mixed_containers(root, cli)
+        elif args.case == "pcm":
+            pcm(root, cli)
         elif args.case == "rejected":
             rejected(root, cli)
         else:

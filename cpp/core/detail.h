@@ -37,6 +37,7 @@ TimeBase parseTimeBase(const QString &text);
 std::strong_ordering compare(TimeBase base, Wide ticks, TimeBase other, Wide otherTicks);
 qint64 checkedTicks(Wide value, const QString &message);
 qint64 micros(TimeBase base, Wide ticks);
+qint64 nearestSample(TimeBase base, Wide ticks, int rate);
 QString ffmpegTime(qint64 value);
 void checkCancelled(const Cancel &cancel);
 
@@ -78,6 +79,7 @@ struct Packet {
     std::optional<qint64> duration;
     QString position;
     QString size;
+    QString dataHash;
     bool key;
     bool usable;
 };
@@ -85,26 +87,35 @@ struct Packet {
 struct Media {
     QString path;
     QString sourcePath;
+    QString demuxer;
     SourceIdentity identity;
     Stream video;
     Stream audio;
     TimeBase videoBase;
     TimeBase audioBase;
     qint64 audioFrameTicks;
+    int audioRate;
+    int pcmBlockSize;
+    std::vector<qint64> audioSamplePts;
     std::vector<Packet> videoPackets;
     std::vector<Packet> audioPackets;
     std::map<qint64, qsizetype> cuts;
     qint64 videoEndPts;
 
-    static Media open(const QString &path, const Cancel &cancel);
+    static Media open(const QString &path, const Cancel &cancel, bool hashPackets = false);
     [[nodiscard]] MediaInfo info() const;
     void checkSource() const;
 };
 
+bool sameConfiguration(const QString &codec, const QString &left, const QString &right);
+QString audioCodecLabel(const QString &codec);
+void checkCompatibility(const Stream &reference, const Stream &other);
+
 QByteArray decodeExtradata(const QString &dump);
 QJsonObject probe(const QString &path, const QString &format, const QStringList &options,
                   const QString &fields, const Cancel &cancel);
-std::vector<Packet> readPackets(const QString &path, const QString &format, const Cancel &cancel);
+std::vector<Packet> readPackets(const QString &path, const QString &format, const Cancel &cancel,
+                                bool hashPackets = false);
 
 struct Prepared {
     ExportPlan plan;
@@ -112,6 +123,6 @@ struct Prepared {
 };
 
 PlannedClip planClip(const Media &media, const Clip &clip, qint64 timelineStart);
-Prepared prepare(const Project &project, const QString &root, const Cancel &cancel);
+Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets = false);
 
 } // namespace spoolcut::detail

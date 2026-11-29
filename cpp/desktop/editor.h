@@ -48,6 +48,7 @@ public:
     void redo();
 
 private:
+    void checkTimelineSource(const QString &id, const IndexedSource &candidate) const;
     void change(Project next);
     Project project_;
     Project saved_;

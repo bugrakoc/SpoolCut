@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "detail.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -16,7 +18,6 @@ namespace {
 
 using namespace detail;
 
-constexpr TimeBase mkvTimeBase{1, 1000};
 constexpr auto stagingVideoTimescale = 1'000'000;
 
 const QStringList ffmpegOptions{u"-nostdin"_s, u"-hide_banner"_s, u"-loglevel"_s, u"warning"_s,
@@ -33,90 +34,134 @@ QString selectPackets(const PacketRange &range)
     return u"noise=drop=lt(n\\,%1)+gte(n\\,%2)"_s.arg(range.start).arg(range.end);
 }
 
-void writeClip(const Media &media, const PlannedClip &clip, const QString &output, const Cancel &cancel)
+void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
+              QCryptographicHash &expected, const Cancel &cancel)
+{
+    const auto extracted = path + u".packets"_s;
+    auto args = ffmpegOptions;
+    args << u"-guess_layout_max"_s << u"0"_s
+         << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << media.demuxer
+         << u"-i"_s << mediaPath(media.path) << u"-map"_s << u"0:%1"_s.arg(media.audio.index)
+         << u"-bsf:a"_s << selectPackets(clip.audioPackets);
+    copyOutput(args, u"s24le"_s, extracted);
+    runTool(u"ffmpeg"_s, args, cancel);
+
+    QFile input(extracted);
+    QFile output(path);
+    const bool inputOpened = input.open(QIODevice::ReadOnly);
+    require(inputOpened, input.errorString());
+    const bool outputOpened = output.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    require(outputOpened, output.errorString());
+    const auto bytesPerSample = media.pcmBlockSize;
+    const auto &slice = *clip.pcm;
+    qint64 skip = slice.skipSamplesInFirstPacket * bytesPerSample;
+    auto remaining = checkedTicks(Wide{slice.sampleCount} * bytesPerSample, u"PCM slice is too long"_s);
+    for (auto i = clip.audioPackets.start; i < clip.audioPackets.end; ++i) {
+        checkCancelled(cancel);
+        const auto &packet = media.audioPackets[static_cast<size_t>(i)];
+        const auto size = packet.size.toLongLong();
+        const auto payload = input.read(size);
+        require(payload.size() == size &&
+                    packet.dataHash == u"SHA256:"_s + QString::fromLatin1(
+                        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex()),
+                u"extracted PCM packet payload changed"_s);
+        const auto count = std::min(size - skip, remaining);
+        require(output.write(payload.constData() + skip, count) == count, output.errorString());
+        expected.addData(QByteArrayView(payload.constData() + skip, count));
+        remaining -= count;
+        skip = 0;
+    }
+    require(remaining == 0 && input.atEnd(), u"extracted PCM sample count changed"_s);
+    const bool flushed = output.flush();
+    require(flushed, output.errorString());
+    input.close();
+    require(input.remove(), input.errorString());
+}
+
+void writeClip(const Media &media, const PlannedClip &clip, const QString &output,
+               QCryptographicHash &pcmHash, const Cancel &cancel)
 {
     const auto offset = micros(media.videoBase, -Wide{clip.clip.inPts});
     auto args = ffmpegOptions;
     // Select by demuxed packet ordinal. Timestamp seeking can choose other packets.
     args << u"-copyts"_s << u"-itsoffset"_s << ffmpegTime(offset)
-         << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << u"mov"_s << u"-i"_s << mediaPath(media.path)
-         << u"-map"_s << u"0:%1"_s.arg(media.video.index) << u"-map"_s << u"0:%1"_s.arg(media.audio.index)
-         << u"-bsf:v"_s << selectPackets(clip.videoPackets) << u"-bsf:a"_s << selectPackets(clip.audioPackets);
+         << u"-guess_layout_max"_s << u"0"_s << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << media.demuxer << u"-i"_s << mediaPath(media.path);
+    const auto pcmPath = output + u".pcm"_s;
+    if (clip.pcm) {
+        writePcm(media, clip, pcmPath, pcmHash, cancel);
+        // The raw demuxer reports its byte-derived duration at warning level.
+        // Timestamp, sample count and payload are checked independently.
+        args << u"-loglevel"_s << u"error"_s << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << u"s24le"_s
+             << u"-ar"_s << QString::number(media.audioRate)
+             << u"-ch_layout"_s << media.audio.parameter(u"channel_layout"_s)
+             << u"-i"_s << mediaPath(pcmPath);
+    }
+    args << u"-map"_s << u"0:%1"_s.arg(media.video.index)
+         << u"-map"_s << (clip.pcm ? u"1:a:0"_s : u"0:%1"_s.arg(media.audio.index))
+         << u"-tag:v"_s << (media.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s)
+         << u"-bsf:v"_s << selectPackets(clip.videoPackets);
+    if (!clip.pcm) {
+        auto audioFilter = selectPackets(clip.audioPackets);
+        if (!media.audioSamplePts.empty()) {
+            const auto start = media.audioSamplePts[static_cast<size_t>(clip.audioPackets.start)];
+            const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
+            const auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{start} - origin, u"AAC offset overflows"_s));
+            audioFilter += u",setts=pts=%1:dts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
+        }
+        args << u"-bsf:a"_s << audioFilter;
+    }
 
     // Fragmentation preserves AAC timing without source priming or inferred
     // padding. A shared video timescale allows concat across source time bases.
     args << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s << u"-use_editlist"_s << u"1"_s
          << u"-movie_timescale"_s << u"1000000"_s << u"-video_track_timescale"_s << QString::number(stagingVideoTimescale);
-    copyOutput(args, u"mp4"_s, output);
+    copyOutput(args, clip.pcm ? u"mov"_s : u"mp4"_s, output);
     runTool(u"ffmpeg"_s, args, cancel);
-}
-
-struct HevcConfiguration {
-    int nalLengthSize;
-    std::vector<std::pair<int, QByteArray>> nals;
-    bool operator==(const HevcConfiguration &) const = default;
-};
-
-HevcConfiguration hevcConfiguration(const QByteArray &data)
-{
-    require(data.size() >= 23, u"incomplete HEVC header"_s);
-    require(data[0] == 1, u"invalid HEVC configuration version"_s);
-    const auto byte = [&](qsizetype pos) { return static_cast<unsigned char>(data[pos]); };
-    const auto word = [&](qsizetype pos) { return (byte(pos) << 8) | byte(pos + 1); };
-    HevcConfiguration result{(byte(21) & 3) + 1, {}};
-    qsizetype pos = 23;
-    for (int array = 0; array < byte(22); ++array) {
-        require(data.size() - pos >= 3, u"incomplete HEVC array"_s);
-        const int type = byte(pos) & 0x3f;
-        const int count = word(pos + 1);
-        pos += 3;
-        for (int nal = 0; nal < count; ++nal) {
-            require(data.size() - pos >= 2, u"missing HEVC NAL length"_s);
-            const auto length = word(pos);
-            pos += 2;
-            require(data.size() - pos >= length, u"incomplete HEVC NAL"_s);
-            result.nals.emplace_back(type, data.mid(pos, length));
-            pos += length;
-        }
+    if (clip.pcm) {
+        QFile pcm(pcmPath);
+        require(pcm.remove(), pcm.errorString());
     }
-    require(pos == data.size(), u"unexpected data after HEVC arrays"_s);
-    // Matroska can reorder hvcC arrays or normalize their completeness flags.
-    std::sort(result.nals.begin(), result.nals.end());
-    return result;
 }
 
 void verifyPackets(const std::vector<Packet> &source, PacketRange range, TimeBase base,
                    qint64 sourceStart, qint64 timelineStart, const std::vector<const Packet *> &output,
-                   size_t &offset, const QString &label)
+                   size_t &offset, const QString &label, TimeBase outputBase, qint64 tolerance,
+                   const std::vector<qint64> &samplePts = {})
 {
     const auto selected = std::span(source).subspan(static_cast<size_t>(range.start),
                                                      static_cast<size_t>(range.end - range.start));
+    auto sourceOrdinal = static_cast<size_t>(range.start);
     for (const auto &packet : selected) {
         require(offset < output.size(), u"missing %1 packet"_s.arg(label));
         const auto &actual = *output[offset++];
         require(actual.pts.has_value(), u"output packet has no PTS"_s);
-        const auto expected = Wide{micros(base, *packet.pts)} - sourceStart + timelineStart;
-        const auto actualUs = micros(mkvTimeBase, *actual.pts);
+        const auto pts = samplePts.empty() ? *packet.pts : samplePts[sourceOrdinal];
+        ++sourceOrdinal;
+        const auto expected = Wide{micros(base, pts)} - sourceStart + timelineStart;
+        const auto actualUs = micros(outputBase, *actual.pts);
         const auto delta = expected - actualUs;
-        // The final muxer rounds to millisecond ticks.
-        if (delta < -1001 || delta > 1001)
+        if (delta < -tolerance || delta > tolerance)
             throw Error(u"%1 timestamp changed (expected %2 µs, got %3 µs)"_s.arg(label)
                 .arg(checkedTicks(expected, u"expected output timestamp overflows"_s)).arg(actualUs));
         require(actual.usable && actual.size == packet.size && actual.key == packet.key,
                 u"%1 packet framing changed"_s.arg(label));
+        require(!packet.dataHash.isEmpty() && actual.dataHash == packet.dataHash,
+                u"%1 packet payload changed"_s.arg(label));
     }
 }
 
-QString verifyStreams(const QString &path, const Prepared &prepared, const Cancel &cancel)
+QString verifyStreams(const QString &path, const Prepared &prepared, const QString &muxer,
+                      const Cancel &cancel, std::array<TimeBase, 2> &timeBases)
 {
-    const auto info = probe(path, u"matroska"_s, {u"-show_format"_s, u"-show_streams"_s, u"-show_data"_s},
-                            u"format=duration:stream=codec_type,codec_name,extradata:stream_disposition=default"_s, cancel);
+    const auto info = probe(path, muxer == u"matroska"_s ? muxer : u"mov"_s, {u"-show_format"_s, u"-show_streams"_s, u"-show_data"_s},
+                            u"format=duration:stream=codec_type,codec_name,extradata,time_base,sample_rate,channels,channel_layout:stream_disposition=default"_s, cancel);
     const auto streams = info.value(u"streams"_s).toArray();
     require(streams.size() == 2, u"expected one video and one audio stream"_s);
     const auto &reference = prepared.sources.at(prepared.plan.clips.front().clip.source);
     const std::array<const Stream *, 2> expected{&reference.video, &reference.audio};
     for (size_t i = 0; i < expected.size(); ++i) {
         const auto actual = streams[static_cast<qsizetype>(i)].toObject();
+        timeBases[i] = parseTimeBase(actual.value(u"time_base"_s).toString());
         const auto &source = *expected[i];
         const auto codecName = actual.value(u"codec_name"_s).toString();
         require(actual.value(u"codec_type"_s).toString() == source.type && codecName == source.parameter(u"codec_name"_s),
@@ -124,12 +169,16 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const Cance
         require(actual.value(u"disposition"_s).toObject().value(u"default"_s).toInt() == 1,
                 u"output %1 track is not default"_s.arg(source.type));
         const auto outputConfig = actual.value(u"extradata"_s);
-        require(outputConfig.isString(), u"output %1 decoder configuration is missing"_s.arg(source.type));
-        const auto sourceConfig = source.parameter(u"extradata"_s);
-        const bool matches = codecName == u"hevc"_s
-            ? hevcConfiguration(decodeExtradata(outputConfig.toString())) == hevcConfiguration(decodeExtradata(sourceConfig))
-            : outputConfig.toString() == sourceConfig;
+        const bool matches = sameConfiguration(codecName, outputConfig.toString(),
+                                                source.parameters.value(u"extradata"_s).toString());
         require(matches, u"output %1 decoder configuration changed"_s.arg(source.type));
+        if (source.type == u"audio"_s) {
+            for (const auto &field : {u"sample_rate"_s, u"channels"_s})
+                require(actual.value(field) == source.parameters.value(field), u"output audio %1 changed"_s.arg(field));
+            const auto layout = actual.value(u"channel_layout"_s).toString();
+            require((codecName == u"pcm_s24le"_s && muxer == u"matroska"_s && layout.isEmpty()) ||
+                        layout == source.parameter(u"channel_layout"_s), u"output audio channel layout changed"_s);
+        }
     }
 
     const auto duration = info.value(u"format"_s).toObject().value(u"duration"_s).toString();
@@ -147,9 +196,13 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const Cance
     return {};
 }
 
-QString verify(const QString &path, const Prepared &prepared, const Cancel &cancel)
+QString verify(const QString &path, const Prepared &prepared, const QString &muxer,
+               QByteArrayView pcmHash, const Cancel &cancel)
 {
-    const auto packets = readPackets(path, u"matroska"_s, cancel);
+    std::array<TimeBase, 2> bases{};
+    const auto durationError = verifyStreams(path, prepared, muxer, cancel, bases);
+    const bool matroska = muxer == u"matroska"_s;
+    const auto packets = readPackets(path, matroska ? muxer : u"mov"_s, cancel, true);
     std::array<std::vector<const Packet *>, 2> streams;
     for (const auto &packet : packets) {
         require(packet.streamIndex < 2, u"unexpected output stream"_s);
@@ -165,14 +218,47 @@ QString verify(const QString &path, const Prepared &prepared, const Cancel &canc
         const auto start = micros(source.videoBase, clip.clip.inPts);
         context(u"clip %1"_s.arg(i + 1), [&] {
             verifyPackets(source.videoPackets, clip.videoPackets, source.videoBase, start,
-                          clip.timelineStartUs, streams[0], videoOffset, u"video"_s);
-            verifyPackets(source.audioPackets, clip.audioPackets, source.audioBase, start,
-                          clip.timelineStartUs, streams[1], audioOffset, u"audio"_s);
+                          clip.timelineStartUs, streams[0], videoOffset, u"video"_s, bases[0],
+                          matroska ? 1001 : micros(bases[0], 1) + 2);
+            if (!clip.pcm) {
+                const auto audioBase = source.audioSamplePts.empty() ? source.audioBase : TimeBase{1, source.audioRate};
+                verifyPackets(source.audioPackets, clip.audioPackets, audioBase, start,
+                              clip.timelineStartUs, streams[1], audioOffset, u"audio"_s, bases[1],
+                              matroska ? 1001 : micros(bases[1], 2), source.audioSamplePts);
+            }
         });
     }
-    require(videoOffset == streams[0].size() && audioOffset == streams[1].size(),
-            u"unexpected extra output packets"_s);
-    return verifyStreams(path, prepared, cancel);
+    require(videoOffset == streams[0].size(), u"unexpected extra output video packets"_s);
+    if (!clips.front().pcm) {
+        require(audioOffset == streams[1].size(), u"unexpected extra output audio packets"_s);
+        return durationError;
+    }
+    const auto &reference = prepared.sources.at(clips.front().clip.source);
+    const auto blockSize = reference.pcmBlockSize;
+    const TimeBase sampleBase{1, reference.audioRate};
+    Wide sampleCount = 0;
+    for (const auto *packet : streams[1]) {
+        checkCancelled(cancel);
+        const auto bytes = packet->size.toLongLong();
+        require(packet->usable && bytes > 0 && bytes % blockSize == 0 && packet->pts && packet->pts == packet->dts,
+                u"invalid output PCM packet"_s);
+        const auto delta = Wide{micros(sampleBase, sampleCount)} - micros(bases[1], *packet->pts);
+        const auto tolerance = matroska ? 1001 : micros(bases[1], 1);
+        require(delta >= -tolerance && delta <= tolerance, u"output PCM timestamps changed"_s);
+        sampleCount += bytes / blockSize;
+    }
+    Wide expectedCount = 0;
+    for (const auto &clip : clips)
+        expectedCount += clip.pcm->sampleCount;
+    require(sampleCount == expectedCount, u"output PCM sample count changed"_s);
+
+    const auto hash = runTool(u"ffmpeg"_s,
+        {u"-nostdin"_s, u"-v"_s, u"error"_s, u"-xerror"_s, u"-protocol_whitelist"_s, u"file"_s,
+         u"-f"_s, matroska ? muxer : u"mov"_s, u"-i"_s, mediaPath(path), u"-map"_s, u"0:a:0"_s,
+         u"-c"_s, u"copy"_s, u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, true);
+    require(hash.trimmed() == "SHA256=" + QByteArray(pcmHash.data(), pcmHash.size()).toHex(),
+            u"output PCM sample bytes changed"_s);
+    return durationError;
 }
 
 QString finalVideoDuration(const Prepared &prepared)
@@ -216,6 +302,21 @@ void appendClip(QFile &manifest, const QString &name, const QString &path, qint6
 
 } // namespace
 
+std::vector<ExportFormat> exportFormats(const MediaInfo &media, const Cancel &cancel)
+{
+    const auto muxers = QString::fromUtf8(runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-muxers"_s}, cancel, true));
+    const auto missingMuxer = [&](const QString &name) {
+        const QRegularExpression entry(u"^\\s*E\\s+%1(?:\\s|,)"_s.arg(name),
+                                       QRegularExpression::MultilineOption);
+        return entry.match(muxers).hasMatch() ? QString{} : u"The FFmpeg build does not provide the %1 muxer."_s.arg(name);
+    };
+    const auto mp4Reason = media.audioCodec == u"pcm_s24le"_s
+        ? u"24-bit PCM is supported in Matroska and QuickTime. Select MKV or MOV."_s : missingMuxer(u"mp4"_s);
+    return {{u"mkv"_s, u"Matroska (.mkv)"_s, missingMuxer(u"matroska"_s)},
+            {u"mp4"_s, u"MPEG-4 (.mp4)"_s, mp4Reason},
+            {u"mov"_s, u"QuickTime (.mov)"_s, missingMuxer(u"mov"_s)}};
+}
+
 void exportProject(const Project &project, const QString &root, const QString &output,
                    const Cancel &cancel, const std::function<void(ExportProgress)> &progress)
 {
@@ -224,11 +325,19 @@ void exportProject(const Project &project, const QString &root, const QString &o
             progress(update);
     };
     const QFileInfo outputInfo(output);
-    require(!output.contains(QChar::Null) && outputInfo.suffix().compare(u"mkv"_s, Qt::CaseInsensitive) == 0,
-            u"output must have a .mkv extension"_s);
+    const auto extension = outputInfo.suffix().toLower();
+    require(!output.contains(QChar::Null) &&
+                (extension == u"mkv"_s || extension == u"mp4"_s || extension == u"mov"_s),
+            u"output must have a .mkv, .mp4 or .mov extension"_s);
+    const auto muxer = extension == u"mkv"_s ? u"matroska"_s : extension;
     require(!outputInfo.exists() && !outputInfo.isSymbolicLink(), u"output already exists: %1"_s.arg(output));
     notify({ExportStage::Planning});
-    const auto prepared = prepare(project, root, cancel);
+    const auto prepared = prepare(project, root, cancel, true);
+    const auto &reference = prepared.sources.at(prepared.plan.clips.front().clip.source);
+    for (const auto &format : exportFormats(reference.info(), cancel)) {
+        if (format.extension == extension)
+            require(format.unavailableReason.isEmpty(), format.unavailableReason);
+    }
     const auto parent = canonicalPath(projectDirectory(output));
     const auto destination = QDir(parent).filePath(outputInfo.fileName());
     const QTemporaryDir workspace(QDir(parent).filePath(u".spoolcut-XXXXXX"_s));
@@ -242,16 +351,17 @@ void exportProject(const Project &project, const QString &root, const QString &o
     require(opened, manifest.errorString());
     constexpr QByteArrayView header("ffconcat version 1.0\n");
     require(manifest.write(header.data(), header.size()) == header.size(), u"writing concat manifest"_s);
+    QCryptographicHash pcmHash(QCryptographicHash::Sha256);
     for (size_t i = 0; i < prepared.plan.clips.size(); ++i) {
         notify({ExportStage::Copying, i, prepared.plan.clips.size()});
         checkCancelled(cancel);
         const auto &clip = prepared.plan.clips[i];
         const auto &source = prepared.sources.at(clip.clip.source);
-        const auto name = u"%1.mp4"_s.arg(i);
+        const auto name = u"%1.%2"_s.arg(i).arg(clip.pcm ? u"mov"_s : u"mp4"_s);
         const auto path = QDir(directory).filePath(name);
         source.checkSource();
         context(u"copying clip %1 (%2)"_s.arg(i + 1).arg(clip.clip.source), [&] {
-            writeClip(source, clip, path, cancel);
+            writeClip(source, clip, path, pcmHash, cancel);
         });
         appendClip(manifest, name, path, clip.durationUs);
     }
@@ -259,7 +369,7 @@ void exportProject(const Project &project, const QString &root, const QString &o
     require(flushed, manifest.errorString());
     manifest.close();
 
-    const auto staged = QDir(directory).filePath(u"output.mkv"_s);
+    const auto staged = QDir(directory).filePath(u"output.%1"_s.arg(extension));
     auto args = ffmpegOptions;
     args << u"-protocol_whitelist"_s << u"file"_s << u"-f"_s << u"concat"_s << u"-safe"_s;
 #ifdef Q_OS_WIN
@@ -271,12 +381,18 @@ void exportProject(const Project &project, const QString &root, const QString &o
 #endif
     args << u"-map"_s << u"0:v:0"_s << u"-map"_s << u"0:a:0"_s
          << u"-disposition:v:0"_s << u"default"_s << u"-disposition:a:0"_s << u"default"_s;
+    if (extension != u"mkv"_s) {
+        args << u"-movie_timescale"_s << u"1000000"_s
+             << u"-video_track_timescale"_s << QString::number(extension == u"mov"_s ? 60'000 : stagingVideoTimescale)
+             << u"-use_editlist"_s << u"1"_s
+             << u"-tag:v"_s << (reference.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
+    }
     const auto joinAndVerify = [&](QStringList options) {
-        copyOutput(options, u"matroska"_s, staged);
+        copyOutput(options, muxer, staged);
         notify({ExportStage::Joining});
         context(u"joining copied clips"_s, [&] { runTool(u"ffmpeg"_s, options, cancel, false, workingDirectory); });
         notify({ExportStage::Verifying});
-        return context(u"verifying joined output"_s, [&] { return verify(staged, prepared, cancel); });
+        return context(u"verifying joined output"_s, [&] { return verify(staged, prepared, muxer, pcmHash.resultView(), cancel); });
     };
 
     if (const auto durationError = joinAndVerify(args); !durationError.isEmpty()) {

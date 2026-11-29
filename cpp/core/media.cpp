@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <set>
@@ -14,7 +15,7 @@ namespace spoolcut::detail {
 namespace {
 
 const auto streamFields = u"stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=side_data_type"_s;
-const auto packetFields = u"packet=stream_index,pts,dts,duration,pos,size,flags:packet_side_data=side_data_type"_s;
+const auto packetFields = u"packet=stream_index,pts,dts,duration,pos,size,data_hash,flags:packet_side_data=side_data_type"_s;
 
 enum class VideoCodec { H264, Hevc };
 
@@ -41,37 +42,35 @@ Stream parseStream(QJsonObject stream)
     const auto timeBase = stream.take(u"time_base"_s);
     const auto frameRate = stream.take(u"avg_frame_rate"_s);
     stream.remove(u"disposition"_s);
+    stream.remove(u"tags"_s);
     stream.remove(u"side_data_list"_s);
     require(index && *index >= 0 && type.isString() && timeBase.isString(), u"invalid ffprobe stream"_s);
     return {*index, type.toString(), timeBase.toString(), frameRate.toString(), std::move(stream)};
 }
 
-void validateTimestamps(const std::vector<Packet> &packets, bool audio)
+void validateTimestamps(const std::vector<Packet> &packets, bool audio, bool allowMissingInitialDts = false)
 {
     require(!packets.empty(), u"stream has no packets"_s);
     std::optional<qint64> previousDts;
     std::set<qint64> presentationTimes;
     for (const auto &packet : packets) {
         require(packet.pts.has_value(), u"source packet has no PTS"_s);
-        require(packet.dts.has_value(), u"source packet has no DTS"_s);
-        require(!previousDts || *packet.dts > *previousDts, u"source DTS is not strictly increasing"_s);
-        require(*packet.dts <= *packet.pts, u"source DTS is later than PTS"_s);
+        if (packet.dts) {
+            require(!previousDts || *packet.dts > *previousDts, u"source DTS is not strictly increasing"_s);
+            require(*packet.dts <= *packet.pts, u"source DTS is later than PTS"_s);
+            previousDts = packet.dts;
+        } else {
+            require(allowMissingInitialDts && !previousDts, u"source packet has no DTS"_s);
+        }
         if (audio)
             require(packet.pts == packet.dts, u"audio PTS differs from DTS"_s);
         else
             require(presentationTimes.insert(*packet.pts).second, u"video packets share a PTS"_s);
-        previousDts = packet.dts;
     }
 }
 
-bool isIdr(QFile &file, const Packet &packet, VideoCodec codec, int lengthBytes)
+bool isIdr(QFile &file, qint64 position, qint64 remaining, VideoCodec codec, int lengthBytes)
 {
-    bool validPosition = false;
-    bool validSize = false;
-    auto position = packet.position.toLongLong(&validPosition);
-    auto remaining = packet.size.toLongLong(&validSize);
-    require(validPosition && position >= 0, u"key packet has no valid file position"_s);
-    require(validSize && remaining >= 0, u"key packet has no valid size"_s);
     const auto header = codec == VideoCodec::H264 ? 1 : 2;
     while (remaining > 0) {
         require(remaining >= lengthBytes + header, u"truncated video NAL header"_s);
@@ -102,7 +101,8 @@ bool isIdr(QFile &file, const Packet &packet, VideoCodec codec, int lengthBytes)
 }
 
 std::pair<std::map<qint64, qsizetype>, qint64> indexCuts(
-    const std::vector<Packet> &packets, QFile &file, VideoCodec codec, int lengthBytes, const Cancel &cancel)
+    const std::vector<Packet> &packets, QFile &file, VideoCodec codec, int lengthBytes,
+    bool demuxedKeys, const Cancel &cancel)
 {
     std::vector<qint64> suffixMin(packets.size() + 1, std::numeric_limits<qint64>::max());
     for (auto index = packets.size(); index > 0; --index)
@@ -111,24 +111,112 @@ std::pair<std::map<qint64, qsizetype>, qint64> indexCuts(
     std::map<qint64, qsizetype> cuts;
     const Packet *lastFrame = &packets.front();
     std::optional<qint64> prefixMax;
+    qint64 keyOffset = 0;
     for (size_t index = 0; index < packets.size(); ++index) {
         const auto &packet = packets[index];
         const auto pts = *packet.pts;
         // A closed IDR must partition both decode and presentation order.
-        if (packet.key && packet.usable && (!prefixMax || *prefixMax < pts) && suffixMin[index] == pts) {
+        if (packet.key) {
             checkCancelled(cancel);
-            if (isIdr(file, packet, codec, lengthBytes))
+            bool validSize = false;
+            const auto size = packet.size.toLongLong(&validSize);
+            require(validSize && size > 0, u"key packet has no valid size"_s);
+            bool validPosition = false;
+            const auto position = demuxedKeys ? keyOffset : packet.position.toLongLong(&validPosition);
+            require((demuxedKeys || validPosition) && position >= 0 && size <= file.size() - position,
+                    u"key packet has no valid payload position"_s);
+            if (packet.usable && (!prefixMax || *prefixMax < pts) && suffixMin[index] == pts &&
+                isIdr(file, position, size, codec, lengthBytes))
                 cuts.emplace(pts, static_cast<qsizetype>(index));
+            if (demuxedKeys)
+                keyOffset += size;
         }
         if (!prefixMax || pts > *prefixMax) {
             prefixMax = pts;
             lastFrame = &packet;
         }
     }
+    require(!demuxedKeys || keyOffset == file.size(), u"demuxed key packet sizes do not match"_s);
     require(!cuts.empty(), u"source has no closed IDR cut points"_s);
     require(lastFrame->duration && *lastFrame->duration > 0, u"final video frame has no duration"_s);
     const auto end = checkedTicks(Wide{*lastFrame->pts} + *lastFrame->duration, u"video end overflows"_s);
     return {std::move(cuts), end};
+}
+
+struct HevcConfiguration {
+    QByteArray header;
+    std::vector<std::pair<int, QByteArray>> nals;
+    bool operator==(const HevcConfiguration &) const = default;
+};
+
+HevcConfiguration hevcConfiguration(const QByteArray &data)
+{
+    require(data.size() >= 23, u"incomplete HEVC header"_s);
+    require(data[0] == 1, u"invalid HEVC configuration version"_s);
+    const auto byte = [&](qsizetype pos) { return static_cast<unsigned char>(data[pos]); };
+    const auto word = [&](qsizetype pos) { return (byte(pos) << 8) | byte(pos + 1); };
+    HevcConfiguration result{data.first(22), {}};
+    qsizetype pos = 23;
+    for (int array = 0; array < byte(22); ++array) {
+        require(data.size() - pos >= 3, u"incomplete HEVC array"_s);
+        const int type = byte(pos) & 0x3f;
+        const int count = word(pos + 1);
+        pos += 3;
+        for (int nal = 0; nal < count; ++nal) {
+            require(data.size() - pos >= 2, u"missing HEVC NAL length"_s);
+            const auto length = word(pos);
+            pos += 2;
+            require(data.size() - pos >= length, u"incomplete HEVC NAL"_s);
+            result.nals.emplace_back(type, data.mid(pos, length));
+            pos += length;
+        }
+    }
+    require(pos == data.size(), u"unexpected data after HEVC arrays"_s);
+    // Matroska can reorder hvcC arrays or normalize their completeness flags.
+    std::sort(result.nals.begin(), result.nals.end());
+    return result;
+}
+
+// Matroska timestamps may round an entire continuous sample clock to milliseconds.
+std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
+                                int rate, int blockSize, bool coarse)
+{
+    const Wide denominator = base.denominator;
+    const Wide step = Wide{base.numerator} * rate;
+    const Wide error = coarse ? step / 2 : 0;
+    const auto floor = [](Wide value, Wide divisor) {
+        const auto quotient = value / divisor;
+        return value % divisor < 0 ? quotient - 1 : quotient;
+    };
+    const Wide first = Wide{*packets.front().pts} * step;
+    Wide lower = -floor(error - first, denominator);
+    Wide upper = floor(first + error, denominator);
+    Wide count = 0;
+    std::vector<qint64> result;
+    result.reserve(packets.size() + 1);
+    for (const auto &packet : packets) {
+        const auto observed = Wide{*packet.pts} * step;
+        lower = std::max(lower, -floor(error - observed, denominator) - count);
+        upper = std::min(upper, floor(observed + error, denominator) - count);
+        require(lower <= upper, u"audio timestamps do not match a continuous sample clock"_s);
+        qint64 samples = 1024;
+        if (blockSize != 0) {
+            bool validSize = false;
+            const auto size = packet.size.toLongLong(&validSize);
+            require(validSize && size > 0 && size % blockSize == 0, u"PCM packet contains an incomplete sample"_s);
+            samples = size / blockSize;
+            if (!coarse)
+                require(packet.duration && Wide{*packet.duration} * step == Wide{samples} * denominator,
+                        u"PCM packet duration differs from its sample count"_s);
+        }
+        result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
+        count += samples;
+    }
+    const auto origin = std::clamp(floor(first + denominator / 2, denominator), lower, upper);
+    result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
+    for (auto &sample : result)
+        sample = checkedTicks(origin + sample, u"audio sample timestamp overflows"_s);
+    return result;
 }
 
 int hexDigit(char c)
@@ -144,6 +232,24 @@ int hexDigit(char c)
 
 } // namespace
 
+bool sameConfiguration(const QString &codec, const QString &left, const QString &right)
+{
+    if (left == right)
+        return true;
+    // Matroska can clear the hvcC array completeness flag and reorder arrays.
+    return codec == u"hevc"_s &&
+           hevcConfiguration(decodeExtradata(left)) == hevcConfiguration(decodeExtradata(right));
+}
+
+QString audioCodecLabel(const QString &codec)
+{
+    if (codec == u"aac"_s)
+        return u"AAC-LC"_s;
+    if (codec == u"pcm_s24le"_s)
+        return u"PCM 24-bit"_s;
+    return codec;
+}
+
 QString Stream::parameter(const QString &name) const
 {
     const auto value = parameters.value(name);
@@ -154,7 +260,9 @@ QString Stream::parameter(const QString &name) const
 QJsonObject probe(const QString &path, const QString &format, const QStringList &options,
                   const QString &fields, const Cancel &cancel)
 {
-    QStringList args{u"-v"_s, u"error"_s, u"-protocol_whitelist"_s, u"file"_s, u"-f"_s, format};
+    QStringList args{u"-v"_s, u"error"_s, u"-protocol_whitelist"_s, u"file"_s};
+    if (!format.isEmpty())
+        args << u"-f"_s << format;
     args += options;
     args << u"-show_entries"_s << fields << u"-of"_s << u"json"_s << u"-i"_s << mediaPath(path);
     const auto bytes = runTool(u"ffprobe"_s, args, cancel, true);
@@ -164,9 +272,12 @@ QJsonObject probe(const QString &path, const QString &format, const QStringList 
     return json.object();
 }
 
-std::vector<Packet> readPackets(const QString &path, const QString &format, const Cancel &cancel)
+std::vector<Packet> readPackets(const QString &path, const QString &format, const Cancel &cancel, bool hashPackets)
 {
-    const auto probed = array(probe(path, format, {u"-show_packets"_s}, packetFields, cancel), u"packets"_s, true);
+    QStringList options{u"-show_packets"_s};
+    if (hashPackets)
+        options << u"-show_data_hash"_s << u"sha256"_s;
+    const auto probed = array(probe(path, format, options, packetFields, cancel), u"packets"_s, true);
     std::vector<Packet> packets;
     packets.reserve(static_cast<size_t>(probed.size()));
     for (const auto &value : probed) {
@@ -178,7 +289,7 @@ std::vector<Packet> readPackets(const QString &path, const QString &format, cons
         packets.push_back({*index,
                            integer(packet.value(u"pts"_s)), integer(packet.value(u"dts"_s)),
                            integer(packet.value(u"duration"_s)), packet.value(u"pos"_s).toString(),
-                           packet.value(u"size"_s).toString(), flagText.contains(QLatin1Char('K')),
+                           packet.value(u"size"_s).toString(), packet.value(u"data_hash"_s).toString(), flagText.contains(QLatin1Char('K')),
                            !flagText.contains(QLatin1Char('C')) && !flagText.contains(QLatin1Char('D')) &&
                                array(packet, u"side_data_list"_s, true).isEmpty()});
     }
@@ -208,7 +319,7 @@ QByteArray decodeExtradata(const QString &dump)
     return data;
 }
 
-Media Media::open(const QString &input, const Cancel &cancel)
+Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
 {
     checkCancelled(cancel);
     const auto path = canonicalPath(input);
@@ -219,8 +330,13 @@ Media Media::open(const QString &input, const Cancel &cancel)
     require(opened, file.errorString());
     const auto identity = SourceIdentity::read(file);
 
-    const auto streams = array(probe(path, u"mov"_s, {u"-show_data"_s, u"-show_streams"_s},
-                                     streamFields, cancel), u"streams"_s);
+    const auto metadata = probe(path, {}, {u"-show_data"_s, u"-show_streams"_s, u"-show_format"_s},
+                                streamFields + u":format=format_name"_s, cancel);
+    const auto detected = metadata.value(u"format"_s).toObject().value(u"format_name"_s).toString();
+    const bool matroska = detected == u"matroska,webm"_s;
+    require(matroska || detected == u"mov,mp4,m4a,3gp,3g2,mj2"_s, u"expected an MKV, MP4 or MOV input"_s);
+    const auto demuxer = matroska ? u"matroska"_s : u"mov"_s;
+    const auto streams = array(metadata, u"streams"_s);
     std::optional<Stream> video;
     std::optional<Stream> audio;
     for (const auto &value : streams) {
@@ -240,29 +356,42 @@ Media Media::open(const QString &input, const Cancel &cancel)
 
     const auto videoCodec = video->parameter(u"codec_name"_s);
     const auto tag = video->parameter(u"codec_tag_string"_s);
-    const bool isAvc = videoCodec == u"h264"_s && tag == u"avc1"_s;
-    require(isAvc || (videoCodec == u"hevc"_s && tag == u"hvc1"_s), u"expected H.264 (avc1) or HEVC (hvc1) video"_s);
+    const bool isAvc = videoCodec == u"h264"_s;
+    require((isAvc && (matroska || tag == u"avc1"_s)) ||
+                (videoCodec == u"hevc"_s && (matroska || tag == u"hvc1"_s)),
+            u"expected H.264 (avc1) or HEVC (hvc1) video"_s);
     const auto codec = isAvc ? VideoCodec::H264 : VideoCodec::Hevc;
-    require(audio->parameter(u"codec_name"_s) == u"aac"_s && audio->parameter(u"profile"_s) == u"LC"_s,
-            u"expected AAC-LC audio"_s);
+    const auto audioCodec = audio->parameter(u"codec_name"_s);
+    const bool pcm = audioCodec == u"pcm_s24le"_s;
+    require(pcm || (audioCodec == u"aac"_s && audio->parameter(u"profile"_s) == u"LC"_s),
+            u"expected AAC-LC audio or 24-bit little-endian PCM, found %1"_s.arg(audioCodec));
+    const auto channels = audio->parameters.value(u"channels"_s).toInt();
+    if (pcm) {
+        require(channels == 1 || channels == 2, u"24-bit PCM must be mono or stereo"_s);
+        const auto layout = audio->parameters.value(u"channel_layout"_s).toString();
+        const auto canonical = channels == 1 ? u"mono"_s : u"stereo"_s;
+        require(layout.isEmpty() || layout == canonical, u"unsupported PCM channel layout"_s);
+        audio->parameters.insert(u"channel_layout"_s, canonical);
+    }
     const auto videoBase = parseTimeBase(video->timeBase);
     const auto audioBase = parseTimeBase(audio->timeBase);
     bool validRate = false;
     const auto rate = audio->parameter(u"sample_rate"_s).toInt(&validRate);
     const auto frameNumerator = qint64{1024} * audioBase.denominator;
     const auto frameDenominator = qint64{rate} * audioBase.numerator;
-    require(validRate && frameDenominator > 0 && frameNumerator % frameDenominator == 0,
+    require(validRate && rate > 0, u"audio has an invalid sample rate"_s);
+    require(pcm || matroska || frameNumerator % frameDenominator == 0,
             u"audio time base does not represent a whole AAC frame"_s);
 
     std::vector<Packet> videoPackets;
     std::vector<Packet> audioPackets;
-    for (auto &packet : readPackets(path, u"mov"_s, cancel)) {
+    for (auto &packet : readPackets(path, demuxer, cancel, hashPackets)) {
         if (packet.streamIndex == video->index)
             videoPackets.push_back(std::move(packet));
         else if (packet.streamIndex == audio->index)
             audioPackets.push_back(std::move(packet));
     }
-    validateTimestamps(videoPackets, false);
+    validateTimestamps(videoPackets, false, matroska);
     validateTimestamps(audioPackets, true);
 
     const auto config = decodeExtradata(video->parameter(u"extradata"_s));
@@ -270,10 +399,41 @@ Media Media::open(const QString &input, const Cancel &cancel)
     require(!config.isEmpty() && config.front() == 1, u"invalid video decoder configuration"_s);
     require(config.size() > lengthOffset, u"missing NAL length size"_s);
     const auto lengthBytes = (config[lengthOffset] & 3) + 1;
-    auto [cuts, end] = indexCuts(videoPackets, file, codec, lengthBytes, cancel);
-    Media media{path, sourcePath, identity, std::move(*video), std::move(*audio), videoBase, audioBase,
-                frameNumerator / frameDenominator, std::move(videoPackets), std::move(audioPackets),
-                std::move(cuts), end};
+    std::optional<QTemporaryDir> keyDirectory;
+    QFile demuxedKeys;
+    if (matroska) {
+        // The ISO staging track uses avc1/hvc1. Those tags require parameter
+        // sets to live in the decoder configuration, even on non-key packets.
+        const auto types = isAvc ? u"7|8|13|15"_s : u"32-34"_s;
+        const auto streamId = u"0:%1"_s.arg(video->index);
+        const auto parameterSets = runTool(u"ffmpeg"_s,
+            {u"-v"_s, u"error"_s, u"-nostdin"_s, u"-xerror"_s, u"-protocol_whitelist"_s, u"file"_s,
+             u"-f"_s, demuxer, u"-i"_s, mediaPath(path), u"-map"_s, streamId, u"-c"_s, u"copy"_s,
+             u"-bsf:v"_s, u"filter_units=pass_types=%1"_s.arg(types),
+             u"-f"_s, u"hash"_s, u"-hash"_s, u"sha256"_s, u"-"_s}, cancel, true);
+        require(parameterSets.trimmed() == "SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                u"Matroska video has in-band parameter sets. Export a source with out-of-band AVC/HEVC configuration."_s);
+
+        // Matroska positions point at block headers and may repeat for laced packets.
+        keyDirectory.emplace();
+        require(keyDirectory->isValid(), u"creating Matroska inspection directory"_s);
+        const auto keyPath = keyDirectory->filePath(u"key-packets.bin"_s);
+        runTool(u"ffmpeg"_s, {u"-v"_s, u"error"_s, u"-nostdin"_s, u"-xerror"_s, u"-n"_s,
+                             u"-protocol_whitelist"_s, u"file"_s, u"-f"_s, demuxer, u"-i"_s,
+                             mediaPath(path), u"-map"_s, streamId,
+                             u"-c"_s, u"copy"_s, u"-bsf:v"_s, u"noise=drop=not(key)"_s,
+                             u"-f"_s, u"data"_s, mediaPath(keyPath)}, cancel);
+        demuxedKeys.setFileName(keyPath);
+        const bool openedKeys = demuxedKeys.open(QIODevice::ReadOnly);
+        require(openedKeys, demuxedKeys.errorString());
+    }
+    auto [cuts, end] = indexCuts(videoPackets, matroska ? demuxedKeys : file, codec, lengthBytes, matroska, cancel);
+    const int blockSize = pcm ? 3 * channels : 0;
+    auto samplePts = pcm || matroska ? sampleClock(audioPackets, audioBase, rate, blockSize, matroska)
+                                     : std::vector<qint64>{};
+    Media media{path, sourcePath, demuxer, identity, std::move(*video), std::move(*audio), videoBase, audioBase,
+                frameNumerator / frameDenominator, rate, blockSize, std::move(samplePts),
+                std::move(videoPackets), std::move(audioPackets), std::move(cuts), end};
     media.checkSource();
     return media;
 }
@@ -344,6 +504,13 @@ IndexedSource IndexedSource::open(const QString &path, const Cancel &cancel)
 const MediaInfo &IndexedSource::info() const { return data_->info; }
 PlannedClip IndexedSource::planClip(const Clip &clip) const { return detail::planClip(data_->media, clip, 0); }
 void IndexedSource::checkSource() const { data_->media.checkSource(); }
+void IndexedSource::checkCompatibility(const IndexedSource &other) const
+{
+    detail::checkCompatibility(data_->media.audio, other.data_->media.audio);
+    detail::checkCompatibility(data_->media.video, other.data_->media.video);
+}
+
+QString MediaInfo::audioLabel() const { return detail::audioCodecLabel(audioCodec); }
 
 double IndexedSource::frameAt(const Clip &clip, double sourceSeconds) const
 {
