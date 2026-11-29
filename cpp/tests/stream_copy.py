@@ -268,6 +268,19 @@ def video_fixture(path, codec, rate, *, vfr=False, constrained=False):
         "-frames:v", "48", "-threads", "1", *encoding, *timing, "-an", "-video_track_timescale", "120000", path)
 
 
+def verify_video_seek(path, duration):
+    seek = ["-ss", f"{float(duration * Fraction(5, 9)):.6f}"]
+    input_file = ["-i", path]
+    data = []
+    for order in (seek + input_file, input_file + seek):
+        output = run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+                     *order, "-map", "0:v:0", "-frames:v", "4", "-fps_mode", "passthrough",
+                     "-threads", "1", "-f", "framemd5", "-")
+        data.append([line.rsplit(b",", 1)[-1].strip()
+                     for line in output.splitlines() if not line.startswith(b"#")])
+    assert len(data[0]) == 4 and data[0] == data[1], (path, seek, data)
+
+
 def playback_speed(root, cli):
     for codec, rate in (("avc", "30"), ("main10", "30000/1001"), ("avc", "60000/1001")):
         stem = f"{codec}-{rate.replace('/', '_')}"
@@ -318,6 +331,7 @@ def playback_speed(root, cli):
             metadata = probe(output, "-show_entries", "stream=codec_type:format=duration")
             assert metadata["streams"] == [{"codec_type": "video"}]
             assert abs(Fraction(metadata["format"]["duration"]) - clock) <= tolerance
+            verify_video_seek(output, clock)
             print(f"{output.name}: {len(decoded)} identical decoded frames at 2×, 1×, 0.5× and 2×")
 
         # A 60-to-30 or 30-to-15 remux keeps the same decoder configuration.

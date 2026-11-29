@@ -42,6 +42,25 @@ timelines use the 0.5.0 compatibility rules.
   timing, long fractional timelines, incompatible inputs and the editor.
   VLC and hardware playback are part of maintainer validation.
 
+## Validation
+
+The local Linux suite passed all 13 regular tests and 12 selected
+ASan/UBSan tests. The speed suite ran against FFmpeg 7.1 and 9.1.
+A trace confirmed stream copy in all 152 FFmpeg media operations during
+that suite. Additional single-clip checks decoded 45 MKV, MP4 and MOV
+exports at the three presets.
+
+Headless mpv and timestamp seeks in FFmpeg exercised mixed-speed AVC
+and HEVC files in all three containers. The first frames after
+each tested FFmpeg seek matched the same positions in a sequential
+decode. FFplay's default seek printed HEVC missing-reference messages
+on the original source and some retimed exports. Timestamp seeking
+with FFplay's `-bytes 0` succeeded on the retimed fixtures. Physical
+desktop and player checks remain in the maintainer checklist.
+
+See the [0.6.0 workflow runs](https://github.com/bugrakoc/SpoolCut/actions?query=branch%3Afeature%2F0.6.0-lossless-speed)
+for the Linux and Windows candidate build and package results.
+
 See the [maintainer checklist](MAINTAINER_TESTING.md) and
 [roadmap](../ROADMAP.md) for candidate validation and the preserved 0.5.0
 checkpoint. Timing references include the

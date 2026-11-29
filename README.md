@@ -80,11 +80,13 @@ cropped into two compatible test clips.
 
 | Timeline streams | MKV export | MP4 export | MOV export |
 | --- | --- | --- | --- |
+| Compatible video-only H.264 or HEVC in 0.6.0 | Yes | Yes | Yes |
 | H.264 or HEVC with AAC-LC | Yes | Yes | Yes |
 | H.264 or HEVC with 24-bit little-endian PCM | Yes | Disabled | Yes |
 
-- Import one H.264 (`avc1`) or HEVC (`hvc1`) video track and one AAC-LC
-  or mono/stereo 24-bit little-endian PCM audio track. In MKV, AVC/HEVC
+- Import one H.264 (`avc1`) or HEVC (`hvc1`) video track. Audio-backed
+  sources also have one AAC-LC or mono/stereo 24-bit little-endian PCM track.
+  Video-only sources have the playback speed requirements below. In MKV, AVC/HEVC
   parameter sets must be in the decoder configuration. Extra tracks such as
   subtitles and timecode are omitted. Additional audio tracks and stream
   side data such as display rotation are unsupported.
@@ -127,8 +129,7 @@ spoolcut export timeline.spoolcut.json output.mkv
 A project stores source paths and ordered clip boundaries in each source's
 video time base. Video-only clips can specify an integer `speed_percent`
 of `50`, `100` or `200`. A missing speed field means 1×. Relative paths
-resolve from the project directory. Use
-the integer values from `inspect` as cut boundaries. The PTS values below
+resolve from the project directory. Use the integer values from `inspect` as cut boundaries. The PTS values below
 are examples.
 
 ```json
