@@ -17,7 +17,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 
 Get an AppImage for Fedora 44 x86-64 or a portable ZIP for Windows 11
 x86-64 from [GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-Use the 0.4.x candidate for public testing when its packages are available.
+Use the 0.4.x release for public testing.
 The packages include Qt, libmpv, FFmpeg and FFprobe. Other Linux
 distributions are welcome to test the AppImage or build from source.
 
@@ -30,10 +30,10 @@ distributions are welcome to test the AppImage or build from source.
 
 Linux defaults to OpenGL with a software fallback. To force software,
 run your downloaded AppImage with `SPOOLCUT_QT_PREVIEW=software`. For
-example, with the 0.4.0 candidate:
+example, with SpoolCut 0.4.0:
 
 ```sh
-SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.4.0-rc.1-Fedora-x86_64.AppImage
+SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.4.0-Fedora-x86_64.AppImage
 ```
 
 Windows defaults to software preview. The [Windows guide](docs/WINDOWS.md#portable-package)

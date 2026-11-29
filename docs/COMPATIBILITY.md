@@ -7,8 +7,10 @@ the [five-minute guide](TESTING.md) to report a new configuration.
 
 ### Maintainer-tested
 
-No maintainer report for 0.4.x is recorded yet. The automated checks below
-use generated or sample footage and are listed separately from hardware reports.
+| SpoolCut | OS and session | GPU and renderer | Package | Test scope and result |
+| --- | --- | --- | --- | --- |
+| 0.4.0-rc.1 | Fedora KDE Plasma / Wayland | Details unavailable for this run | AppImage | Maintainer checks passed. [Report](https://github.com/bugrakoc/SpoolCut/pull/5) |
+| 0.4.0-rc.1 | Windows 11 | Details unavailable for this run | Portable ZIP | Maintainer checks passed. [Report](https://github.com/bugrakoc/SpoolCut/pull/5) |
 
 ### Automated verification
 
