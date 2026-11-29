@@ -2,7 +2,7 @@ name: Desktop and packages
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/0.5.0-media-compatibility]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -163,36 +163,16 @@ jobs:
             cmake --build build-qt-package
             python3 packaging/linux/package-linux.py build-qt-package/spoolcut-desktop dist-linux
           '
-      - name: Run relocated AppImage with Fedora 44 Wayland
-        run: |
-          docker run --rm -v "$PWD:/src:ro" -w /src --env EXPECTED_REVISION="$(git rev-parse HEAD)" fedora:44 bash -euxc '
-            dnf install -y weston mesa-dri-drivers libglvnd-egl libglvnd-glx libglvnd-opengl \
-              mesa-libgbm libdrm vulkan-loader libwayland-client libwayland-cursor libwayland-egl \
-              dejavu-sans-fonts xkeyboard-config desktop-file-utils
-            export XDG_RUNTIME_DIR="$(mktemp -d)"
-            export QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=spoolcut-fedora LIBGL_ALWAYS_SOFTWARE=1
-            weston --backend=headless --renderer=gl --shell=kiosk-shell.so \
-              --socket="$WAYLAND_DISPLAY" --width=1280 --height=900 --idle-time=0 --no-config \
-              >/tmp/weston.log 2>&1 &
-            compositor=$!
-            trap "kill $compositor 2>/dev/null || true; cat /tmp/weston.log" EXIT
-            for attempt in {1..70}; do
-              if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
-              kill -0 "$compositor"
-              sleep 0.1
-            done
-            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-            bash packaging/linux/smoke-appimage.sh dist-linux/SpoolCut-"$(cat VERSION)"-Fedora-x86_64.AppImage
-          '
       - name: Check AppImage and source checksums
         working-directory: dist-linux
         run: sha256sum -c *.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: SpoolCut-Fedora-x86_64
+          name: SpoolCut-Linux-x86_64
           path: |
             dist-linux/*.AppImage
             dist-linux/*.AppImage.sha256
+            dist-linux/*-Linux-ABI.txt
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -204,3 +184,38 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+
+  appimage-smoke:
+    runs-on: ubuntu-24.04
+    needs: appimage
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:44
+            name: Fedora 44 Wayland
+          - image: debian:13
+            name: Debian 13 X11
+          - image: ubuntu:24.04
+            name: Ubuntu 24.04 X11
+          - image: archlinux:base
+            name: Arch Linux X11
+    name: AppImage smoke (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpoolCut-Linux-x86_64
+          path: dist-linux
+      - name: Verify the shared AppImage on the host distribution
+        env:
+          SPOOLCUT_SMOKE_IMAGE: ${{ matrix.image }}
+        run: |
+          (cd dist-linux && sha256sum -c *.sha256)
+          chmod +x dist-linux/*.AppImage
+          docker run --rm -v "$PWD:/src:ro" -w /src --env EXPECTED_REVISION="$(git rev-parse HEAD)" \
+            "$SPOOLCUT_SMOKE_IMAGE" bash packaging/linux/smoke-distribution.sh

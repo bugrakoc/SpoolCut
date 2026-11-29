@@ -1,4 +1,4 @@
-"""Bundle the Qt desktop, CLI and codec-enabled media tools for Fedora x86-64."""
+"""Bundle the Qt desktop, CLI and codec-enabled media tools for Linux x86-64."""
 
 import hashlib
 from pathlib import Path
@@ -152,7 +152,7 @@ def main():
 
     fs = dist / "app.squashfs"
     run("mksquashfs", app, fs, "-comp", "zstd", "-noappend", "-processors", "2", "-root-owned")
-    image = dist / f"SpoolCut-{VERSION}-Fedora-x86_64.AppImage"
+    image = dist / f"SpoolCut-{VERSION}-Linux-x86_64.AppImage"
     with image.open("wb") as stream:
         for part in (runtime, fs):
             with part.open("rb") as reader:
@@ -160,6 +160,10 @@ def main():
     image.chmod(0o755)
     source_archive = dist / (sources.name + ".tar.zst")
     run("tar", "--zstd", "-cf", source_archive, "-C", dist, sources.name)
+    audit = Path("packaging/linux/audit-elf.py")
+    report = dist / f"SpoolCut-{VERSION}-Linux-ABI.txt"
+    with report.open("w", encoding="utf-8") as stream:
+        run(sys.executable, audit, image, app, stdout=stream)
     for path in (image, source_archive):
         (dist / (path.name + ".sha256")).write_text(f"{digest(path)}  {path.name}\n", encoding="utf-8")
 
