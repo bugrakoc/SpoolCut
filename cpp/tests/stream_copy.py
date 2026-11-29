@@ -263,7 +263,7 @@ def short_tail(root, cli):
         "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25:duration=2",
         "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=2",
         "-c:v", "libx264", "-threads:v", "1",
-        "-x264-params", "bframes=0:keyint=16:min-keyint=16:scenecut=0",
+        "-x264-params", "bframes=0:keyint=13:min-keyint=13:scenecut=0",
         "-c:a", "aac", "-video_track_timescale", "10000", original,
     )
     run(
@@ -285,6 +285,22 @@ def short_tail(root, cli):
         tail = probe(output, "-select_streams", "v:0", "-show_packets",
                      "-show_entries", "packet=pts_time,duration_time")["packets"][-1]
         assert tail == {"pts_time": "1.960000", "duration_time": "0.030000"}, tail
+
+    # The second IDR falls between AAC frames. When the output audio
+    # starts late, the final AAC frame must still play in full.
+    save_project(project, {"a": shortened.name}, [
+        clip("a", info["safe_in_pts"][1], info["video_end_pts"]),
+    ])
+    plan = cli_json(cli, "plan", project)
+    assert plan["duration_us"] == 1470000
+    for extension in ("mp4", "mov"):
+        output = root / f"short tail with delayed audio.{extension}"
+        run(cli, "export", project, output)
+        source_packets = {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]}
+        verify_output(output, plan, source_packets, frames(shortened)[13:], aligned=False)
+        tail = probe(output, "-select_streams", "a:0", "-show_packets",
+                     "-show_entries", "packet=pts_time,duration_time:packet_side_data=side_data_type")["packets"][-1]
+        assert tail["duration_time"] == "0.021333" and not tail.get("side_data_list"), tail
 
 
 def rejected(root, cli):

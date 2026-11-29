@@ -233,6 +233,12 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
     require(videoOffset == streams[0].size(), u"unexpected extra output video packets"_s);
     if (!clips.front().pcm) {
         require(audioOffset == streams[1].size(), u"unexpected extra output audio packets"_s);
+        if (!matroska) {
+            const auto rate = prepared.sources.at(clips.front().clip.source).audioRate;
+            const auto &lastAudio = *streams[1].back();
+            require(lastAudio.duration && compare(bases[1], *lastAudio.duration, {1, rate}, 1024) == 0,
+                    u"output trims the final AAC frame"_s);
+        }
         return durationError;
     }
     const auto &reference = prepared.sources.at(clips.front().clip.source);
@@ -397,6 +403,18 @@ void exportProject(const Project &project, const QString &root, const QString &o
              << u"-video_track_timescale"_s << QString::number(extension == u"mov"_s ? 60'000 : stagingVideoTimescale)
              << u"-use_editlist"_s << u"1"_s
              << u"-tag:v"_s << (reference.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
+        const auto &first = prepared.plan.clips.front();
+        if (!first.pcm) {
+            const auto ordinal = static_cast<size_t>(first.audioPackets.start);
+            const bool normalized = !reference.audioSamplePts.empty();
+            const auto audioBase = normalized ? TimeBase{1, reference.audioRate} : reference.audioBase;
+            const auto audioStart = normalized ? reference.audioSamplePts[ordinal] : *reference.audioPackets[ordinal].pts;
+            if (compare(audioBase, audioStart, reference.videoBase, first.clip.inPts) > 0) {
+                // A flat ISO edit list with a leading AAC offset can trim the
+                // final AAC frame. Fragments preserve both the offset and frame.
+                args << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s;
+            }
+        }
     }
     const auto joinAndVerify = [&](QStringList options) {
         copyOutput(options, muxer, staged);

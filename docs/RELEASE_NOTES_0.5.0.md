@@ -22,7 +22,8 @@
   fit a continuous sample clock. The timeline still requires closed IDRs
   and matching decoder configurations.
 - Matroska packet timestamps round to milliseconds. AAC exports retain
-  whole AAC frames, which can leave brief gaps around joins. PCM joins
+  whole AAC frames, which can leave brief gaps around joins. MP4 and MOV
+  may use fragments to preserve a leading AAC offset. PCM joins
   require a continuous sample clock.
 
 For package checksums and corresponding source, use the matching files
