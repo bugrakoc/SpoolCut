@@ -146,11 +146,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 Set `-DSPOOLCUT_BUILD_DESKTOP=OFF` for a CLI-only build with Qt Core.
-Run the desktop tests under a graphical session, Xvfb, or Weston. Use
-`-DSPOOLCUT_RUST_REFERENCE=/path/to/reference/spoolcut` to compare output
-with the pinned [Rust/GTK reference](https://github.com/bugrakoc/SpoolCut/tree/39cb4eecef8914f187871aac2187f8f023d14e0d).
-See the [migration evidence](docs/CPP_QT_STATUS.md) for automated and
-maintainer results.
+Run the desktop tests under a graphical session, Xvfb, or Weston.
+The core regression suite checks stream-copy packet identity, decoded
+frames, timing, cancellation and rejection of unsafe input. See the
+[compatibility matrix](docs/COMPATIBILITY.md) and [roadmap](ROADMAP.md).
 
 ## Reports and privacy
 

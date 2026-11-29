@@ -26,7 +26,7 @@ drive can be stored as absolute paths. Export stages beside the
 destination and publishes with a same-volume rename that preserves an
 existing output. The maintainer exported to the VM's VirtIO shared folder
 on Z:. Removable drives and exFAT remain deferred. For the latest test
-evidence, see [migration status](CPP_QT_STATUS.md).
+evidence, see [compatibility matrix](COMPATIBILITY.md).
 
 ## Native build
 
