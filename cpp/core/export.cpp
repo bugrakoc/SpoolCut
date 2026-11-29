@@ -79,7 +79,7 @@ void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
 }
 
 void writeClip(const Media &media, const PlannedClip &clip, const QString &output,
-               QCryptographicHash &pcmHash, const Cancel &cancel)
+               QCryptographicHash &pcmHash, bool settsPrescale, const Cancel &cancel)
 {
     const auto offset = micros(media.videoBase, -Wide{clip.clip.inPts});
     auto args = ffmpegOptions;
@@ -106,7 +106,9 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
             const auto start = media.audioSamplePts[static_cast<size_t>(clip.audioPackets.start)];
             const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
             const auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{start} - origin, u"AAC offset overflows"_s));
-            audioFilter += u",setts=pts=%1:dts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
+            audioFilter += u",setts=ts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
+            if (settsPrescale)
+                audioFilter += u":prescale=1"_s;
         }
         args << u"-bsf:a"_s << audioFilter;
     }
@@ -338,6 +340,15 @@ void exportProject(const Project &project, const QString &root, const QString &o
         if (format.extension == extension)
             require(format.unavailableReason.isEmpty(), format.unavailableReason);
     }
+    bool settsPrescale = false;
+    if (reference.pcmBlockSize == 0 && std::any_of(prepared.sources.begin(), prepared.sources.end(), [](const auto &entry) {
+            return !entry.second.audioSamplePts.empty();
+        })) {
+        // Newer setts evaluates expressions in input ticks by default.
+        // This expression uses sample ticks, which were the older default.
+        const auto help = runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-h"_s, u"bsf=setts"_s}, cancel, true);
+        settsPrescale = help.contains("-prescale ");
+    }
     const auto parent = canonicalPath(projectDirectory(output));
     const auto destination = QDir(parent).filePath(outputInfo.fileName());
     const QTemporaryDir workspace(QDir(parent).filePath(u".spoolcut-XXXXXX"_s));
@@ -361,7 +372,7 @@ void exportProject(const Project &project, const QString &root, const QString &o
         const auto path = QDir(directory).filePath(name);
         source.checkSource();
         context(u"copying clip %1 (%2)"_s.arg(i + 1).arg(clip.clip.source), [&] {
-            writeClip(source, clip, path, pcmHash, cancel);
+            writeClip(source, clip, path, pcmHash, settsPrescale, cancel);
         });
         appendClip(manifest, name, path, clip.durationUs);
     }

@@ -45,7 +45,8 @@ protected:
     }
 };
 
-QString makeMedia(const QTemporaryDir &directory, const QString &name, const QString &color, bool hevc = false)
+QString makeMedia(const QTemporaryDir &directory, const QString &name, const QString &color, bool hevc = false,
+                  const QString &audioCodec = QStringLiteral("aac"))
 {
     const QString path = directory.filePath(name);
     QProcess process;
@@ -58,7 +59,7 @@ QString makeMedia(const QTemporaryDir &directory, const QString &name, const QSt
                      "-pix_fmt", hevc ? "yuv420p10le" : "yuv420p"};
     if (hevc)
         args << "-tag:v" << "hvc1" << "-x265-params" << "pools=1:frame-threads=1:log-level=error:open-gop=0";
-    args << "-c:a" << "aac" << QDir::toNativeSeparators(path);
+    args << "-c:a" << audioCodec << QDir::toNativeSeparators(path);
     process.start(ffmpeg, args);
     if (!process.waitForFinished(20000) || process.exitStatus() != QProcess::NormalExit
         || process.exitCode() != 0) {
@@ -539,17 +540,44 @@ private slots:
     }
 #endif
 
+    void incompatibleAudioStaysInMediaBin()
+    {
+        QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü audio-XXXXXX");
+        QVERIFY(directory.isValid());
+        const auto aac = makeMedia(directory, "01 AAC.mp4", "red");
+        const auto pcm = makeMedia(directory, "02 PCM.mov", "blue", false, QStringLiteral("pcm_s24le"));
+        QVERIFY(!aac.isEmpty() && !pcm.isEmpty());
+
+        Window window;
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy idle(&window, &Window::idle);
+        window.show();
+        window.importFiles({aac}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QCOMPARE(window.clipCount(), size_t{1});
+        window.importFiles({pcm}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        QCOMPARE(window.sourceCount(), size_t{2});
+        QCOMPARE(window.clipCount(), size_t{1});
+        QCOMPARE(failures.size(), 1);
+        QVERIFY(failures.front().front().toString().contains("AAC-LC and PCM 24-bit"));
+        const auto *bin = window.findChild<QListWidget *>();
+        QVERIFY(bin && bin->count() == 2);
+        QVERIFY(bin->item(0)->text().contains("H264 / AAC-LC"));
+        QVERIFY(bin->item(1)->text().contains("H264 / PCM 24-bit"));
+    }
+
     void previewLifecycle() {
         QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü clips-XXXXXX");
         QVERIFY(directory.isValid());
         const QString avc = makeMedia(directory, "01 kırmızı H264.mp4", "red", false);
-        const QString hevc = makeMedia(directory, "02 mavi HEVC.mp4", "blue", true);
-        QVERIFY(!avc.isEmpty());
-        QVERIFY(!hevc.isEmpty());
+        const QString red = makeMedia(directory, "02 kırmızı HEVC.mp4", "red", true);
+        const QString blue = makeMedia(directory, "03 mavi HEVC.mp4", "blue", true);
+        QVERIFY(!avc.isEmpty() && !red.isEmpty() && !blue.isEmpty());
 
         {
             Window closingDuringImport;
-            closingDuringImport.importFiles({avc, hevc});
+            closingDuringImport.importFiles({avc, red, blue});
         }
 
         for (int repeat = 0; repeat < 2; ++repeat) {
@@ -558,7 +586,7 @@ private slots:
             QSignalSpy frames(window.preview(), &Preview::frameDrawn);
             QSignalSpy audio(window.preview(), &Preview::audioChanged);
             window.show();
-            window.importFiles({avc, hevc}, true);
+            window.importFiles({red, blue}, true);
             QTRY_COMPARE_WITH_TIMEOUT(window.clipCount(), 2, 10000);
             QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty() && !audio.isEmpty(), 12000);
             const QString renderer = window.preview()->renderer();
@@ -647,9 +675,9 @@ private slots:
             QCOMPARE(failures.size(), 0);
             window.clear();
             QCOMPARE(window.clipCount(), 0);
-            window.importFiles({hevc}, true);
+            window.importFiles({avc}, true);
             QTRY_COMPARE_WITH_TIMEOUT(window.clipCount(), 1, 10000);
-            QVERIFY(QTest::qWaitFor(blueShown, 10000));
+            QVERIFY(QTest::qWaitFor(redShown, 10000));
             window.clear();
             window.close();
         }

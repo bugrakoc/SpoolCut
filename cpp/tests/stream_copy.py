@@ -277,12 +277,14 @@ def short_tail(root, cli):
     save_project(project, {"a": shortened.name}, [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
     plan = cli_json(cli, "plan", project)
     assert plan["duration_us"] == 1990000
-    output = root / "short tail.mkv"
-    run(cli, "export", project, output)
-    verify_output(output, plan, {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]},
-                  frames(shortened), aligned=False)
-    tail = probe(output, "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts,duration")
-    assert tail["packets"][-1] == {"pts": 1960, "duration": 30}, tail["packets"][-1]
+    for extension in ("mkv", "mp4", "mov"):
+        output = root / f"exported short tail.{extension}"
+        run(cli, "export", project, output)
+        verify_output(output, plan, {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]},
+                      frames(shortened), aligned=False)
+        tail = probe(output, "-select_streams", "v:0", "-show_packets",
+                     "-show_entries", "packet=pts_time,duration_time")["packets"][-1]
+        assert tail == {"pts_time": "1.960000", "duration_time": "0.030000"}, tail
 
 
 def rejected(root, cli):
