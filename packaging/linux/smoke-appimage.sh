@@ -70,6 +70,28 @@ PYJSON
         esac
     done
 done
+# Use the HEVC fixture with its video track copied into a separate,
+# deliberately video-only source. Exercise the bundled speed path.
+silent="$workspace/video-only.mov"
+speed_project="$workspace/speed.spoolcut.json"
+speed_output="$workspace/half-speed.mp4"
+media -i "$source" -map 0:v:0 -c copy -tag:v hvc1 "$silent"
+cli inspect "$silent" > silent.json
+python3 - "$speed_project" <<'PYJSON'
+import json
+from pathlib import Path
+import sys
+
+info = json.loads(Path("silent.json").read_text())
+assert not info["audio_codec"]
+clip = dict(source="silent", in_pts=info["safe_in_pts"][0],
+            out_pts=info["video_end_pts"], speed_percent=50)
+Path(sys.argv[1]).write_text(json.dumps(dict(sources={"silent": "video-only.mov"}, clips=[clip])))
+PYJSON
+cli export "$speed_project" "$speed_output"
+media -xerror -i "$speed_output" -f null -
+env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffprobe" -v error \
+    -show_entries format=duration -of default=nw=1:nk=1 "$speed_output" | grep -Fx 4.000000
 launcher="$XDG_DATA_HOME/applications/io.github.bugrakoc.SpoolCut.desktop"
 desktop-file-validate "$launcher"
 grep -Fx 'Name=SpoolCut' "$launcher"

@@ -2,7 +2,7 @@ name: Core and export
 
 on:
   push:
-    branches: [main, feature/0.5.0-media-compatibility]
+    branches: [main, feature/0.5.0-media-compatibility, feature/0.6.0-lossless-speed]
   pull_request:
     branches: [main]
   workflow_dispatch:

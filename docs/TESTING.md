@@ -46,6 +46,9 @@ covers the restrictions in more detail.
 - Compare default and forced preview modes using the [README instructions](../README.md#download-and-run).
   Note the actual renderer in **Help → System Information** after playing
   a clip. Try X11 and Wayland, or different desktop environments, where available.
+- In 0.6.0, use a [compatible video-only source](LOSSLESS_SPEED.md) and
+  try 0.5×, 1× and 2× in the same timeline. Play across joins and check the
+  exported duration. Report the input rate, preset and output container.
 - Try high-DPI scaling or dragging the window between monitors with
   different scaling. Check the file picker, timeline, dialogs and preview.
 - Compare planned and actual export duration, A/V sync, and playback at

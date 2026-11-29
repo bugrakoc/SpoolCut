@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.5.0-rc.1
+# Maintainer regression checklist for 0.6.0-rc.1
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -61,3 +61,23 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   staging files remain. Attempt export to a pre-existing destination and
   confirm the existing file is preserved. On the Windows VM, repeat export
   to the previously tested VirtIO share if available.
+
+
+## Video-only playback speed
+
+- [ ] Open compatible video-only H.264 and HEVC footage. Include 29.97
+  or 59.94 fps footage and B-frames where available. Use the same source
+  for 0.5×, 1× and 2× clips on one timeline.
+- [ ] Check lengths, speed labels, keyframes, scrubbing, trimming and
+  splitting. Watch playback through each speed transition. Exercise
+  reorder, copy/paste, undo and redo, then save and reopen the project.
+  Move a retimed source and relink it. Confirm the clip speed is restored.
+- [ ] Export MKV, MP4 and MOV. Check duration and seek across a join in
+  VLC or your normal player. Try a compatible mixed native frame rate
+  timeline if such footage is available.
+- [ ] Try changing the speed of a clip with audio and joining a
+  video-only clip with an audio-backed clip. Check the explanations.
+  See the [supported combinations](LOSSLESS_SPEED.md).
+
+The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
+is available on the preserved checkpoint.

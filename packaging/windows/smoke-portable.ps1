@@ -59,6 +59,21 @@ try {
             $process.Dispose()
         }
     }
+    $silent = Join-Path $root 'video-only.mov'
+    $speedProject = Join-Path $root 'speed.spoolcut.json'
+    $speedOutput = Join-Path $root 'half-speed.mp4'
+    & $ffmpeg -nostdin -v error -i $avc -map 0:v:0 -c copy $silent
+    $info = ((& $cli inspect $silent) -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($info.audio_codec) { throw "Expected a video-only speed fixture" }
+    @{
+        sources = @{ silent = Split-Path -Leaf $silent }
+        clips = @(@{ source = 'silent'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts; speed_percent = 50 })
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $speedProject -Encoding utf8NoBOM
+    & $cli export $speedProject $speedOutput
+    & $ffmpeg -nostdin -v error -xerror -i $speedOutput -f null -
+    $ffprobe = Join-Path $bin 'ffprobe.exe'
+    $seconds = & $ffprobe -v error -show_entries format=duration -of 'default=nw=1:nk=1' $speedOutput
+    if ($seconds -ne '4.000000') { throw "Expected four seconds from half-speed export, got $seconds" }
 } finally {
     $env:PATH = $oldPath
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

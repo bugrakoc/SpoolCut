@@ -97,6 +97,25 @@ for observed results. No automatic telemetry.
   document minimum supported host baseline and failures in the compatibility
   matrix. Do not claim universal compatibility.
 
+## 0.6.0 — Conditional lossless playback speed
+
+[PR #8](https://github.com/bugrakoc/SpoolCut/pull/8) preserves the independently
+releasable 0.5.0-rc.1 checkpoint at `73f64960bc1d80ae17492e7fd7b424d101ee1675`.
+Its [core](https://github.com/bugrakoc/SpoolCut/actions/runs/46272581546) and
+[package workflows](https://github.com/bugrakoc/SpoolCut/actions/runs/46272581553)
+passed. It retains a separate maintainer checklist and packages.
+
+- [x] Evaluate timestamp-only playback speed changes with H.264 and HEVC.
+  Verify compressed packets, decoded frames, reordered GOPs, fractional
+  timing and normal-speed joins. Record restrictions in [Lossless speed](docs/LOSSLESS_SPEED.md).
+- [x] Add per-clip 0.5× and 2× speeds for compatible video-only, progressive
+  CFR timelines. Preserve previous project timing at 1× and apply the same
+  frame clock to the editor and export.
+- [ ] Pass the Linux and Windows builds, regression suites and candidate
+  package checks. Use one [maintainer checklist](docs/MAINTAINER_TESTING.md)
+  for 0.6.0 after automated validation. Retain the 0.5.0 checkpoint if the
+  0.6.0 candidate fails its engineering or manual checks.
+
 ## Before 1.0 — broader validation and stability
 
 - [ ] Expand community hardware, graphics driver and real-footage coverage;

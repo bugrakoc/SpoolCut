@@ -58,7 +58,7 @@ The captures show the Qt application running the 0.4.0 candidate with
 [MDN's flower sample](https://github.com/mdn/interactive-examples/blob/9991b045e1561681d3ffc66215b92f68531ec97b/live-examples/media/cc0-videos/flower.mp4),
 cropped into two compatible test clips.
 
-1. Import MKV, MP4 or MOV files in 0.5.0. Drag a bin item to the timeline or double-click
+1. Import MKV, MP4 or MOV files. Drag a bin item to the timeline or double-click
    it to append it. Drag clip bodies to reorder them and drag their edges to
    trim. SpoolCut keeps the timeline gapless.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
@@ -76,7 +76,7 @@ cropped into two compatible test clips.
    planning, copying, joining and verification. **Cancel operation** stops
    the active export or media inspection. In 0.4.x, use **Export Matroska**.
 
-### Supported footage in 0.5.0
+### Supported footage
 
 | Timeline streams | MKV export | MP4 export | MOV export |
 | --- | --- | --- | --- |
@@ -105,6 +105,13 @@ cropped into two compatible test clips.
   Linux requires hard-link support in the destination folder. Windows uses
   a same-volume rename with replacement disabled.
 
+### Playback speed
+
+In 0.6.0, right-click a compatible video-only clip to select **Playback
+speed**. Presets are 0.5×, 1× and 2×. Speed is saved per timeline clip.
+Clips with AAC-LC or PCM use 1×. See [Lossless speed](docs/LOSSLESS_SPEED.md)
+for the codec, timing and export limits.
+
 ## Command line
 
 Use `spoolcut` from a CMake build, launch the AppImage with `--cli` on
@@ -118,7 +125,9 @@ spoolcut export timeline.spoolcut.json output.mkv
 ```
 
 A project stores source paths and ordered clip boundaries in each source's
-video time base. Relative paths resolve from the project directory. Use
+video time base. Video-only clips can specify an integer `speed_percent`
+of `50`, `100` or `200`. A missing speed field means 1×. Relative paths
+resolve from the project directory. Use
 the integer values from `inspect` as cut boundaries. The PTS values below
 are examples.
 
