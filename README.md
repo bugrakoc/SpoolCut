@@ -8,6 +8,9 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
+The application is written entirely in native C++20 with Qt Widgets,
+with a focus on speed, responsive editing and low overhead.
+
 > **Help test SpoolCut 0.4.x.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
