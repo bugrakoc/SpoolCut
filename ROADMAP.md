@@ -97,7 +97,7 @@ for observed results. No automatic telemetry.
   document minimum supported host baseline and failures in the compatibility
   matrix. Do not claim universal compatibility.
 
-## 0.6.0 — Conditional lossless playback speed
+## 0.6.0 — Fixed timeline FPS and lossless retiming
 
 [PR #8](https://github.com/bugrakoc/SpoolCut/pull/8) preserves the independently
 releasable 0.5.0-rc.1 checkpoint at `73f64960bc1d80ae17492e7fd7b424d101ee1675`.
@@ -105,16 +105,29 @@ Its [core](https://github.com/bugrakoc/SpoolCut/actions/runs/46272581546) and
 [package workflows](https://github.com/bugrakoc/SpoolCut/actions/runs/46272581553)
 passed. It retains a separate maintainer checklist and packages.
 
-- [x] Evaluate timestamp-only playback speed changes with H.264 and HEVC.
-  Verify compressed packets, decoded frames, reordered GOPs, fractional
-  timing and normal-speed joins. Record restrictions in [Lossless speed](docs/LOSSLESS_SPEED.md).
-- [x] Add per-clip 0.5× and 2× speeds for compatible video-only, progressive
-  CFR timelines. Preserve previous project timing at 1× and apply the same
-  frame clock to the editor and export.
-- [ ] Pass the Linux and Windows builds, regression suites and candidate
-  package checks. Use one [maintainer checklist](docs/MAINTAINER_TESTING.md)
-  for 0.6.0 after automated validation. Retain the 0.5.0 checkpoint if the
-  0.6.0 candidate fails its engineering or manual checks.
+- [x] Set a single nominal timeline FPS with automatic and manual modes.
+  Validate all clips before changing the rate. Preserve cuts and include
+  changes in undo and redo.
+- [x] Support rational, lossless retiming for compatible video-only CFR
+  footage at 0.5×–2×, within the verified decoder limits.
+- [x] Preserve matching nominal-rate VFR input and output at native speed,
+  including compatible video-only sources.
+- [x] Recognize HEVC `hev1` and AVC `avc3` with verified out-of-band
+  decoder configuration, including compatible HEVC Main 10 footage.
+- [ ] Complete Linux and Windows hosted validation and the combined
+  [maintainer checks](docs/MAINTAINER_TESTING.md). The 0.5.0 checkpoint
+  remains separately testable and releasable.
+
+## 0.7.0 — Variable frame rate retiming
+
+- [ ] Investigate proportional VFR retiming without video re-encoding.
+  Preserve original timing intervals proportionally and expand compatibility
+  where testing proves that packet timing and decoder behavior remain safe.
+
+## 0.8.0 — Audio retiming
+
+- [ ] Investigate explicit audio-only re-encoding for speed changes, with
+  optional pitch preservation. Keep video stream-copy-only.
 
 ## Before 1.0 — broader validation and stability
 
@@ -126,7 +139,7 @@ passed. It retains a separate maintainer checklist and packages.
 - [ ] Keep filesystem, executable lookup, process cancellation, path
   handling and renderer boundaries portable for future macOS support.
 
-## 1.0 — stable release and Flatpak distribution
+## 1.0.0 — stable release and Flatpak distribution
 
 - [ ] Continue Linux AppImage distribution and add a Linux Flatpak
   alongside it, with stable application ID io.github.bugrakoc.SpoolCut.

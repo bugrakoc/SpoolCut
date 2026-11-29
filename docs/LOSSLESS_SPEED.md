@@ -1,68 +1,73 @@
-# Lossless playback speed
+# Timeline frame rate and lossless retiming
 
-## Supported combinations
+Every populated timeline has a fixed nominal frame rate. Automatic mode
+assigns the first successfully added clip's nominal rate and clears it when
+the last clip is removed. Manual selection stays assigned on an empty
+timeline. Importing a file into the media bin leaves the timeline FPS
+alone. Use the toolbar to select a rate. A populated timeline shows the
+proposed speeds and durations before applying a change. FPS changes and
+confirmed additions that require a new FPS are single undoable edits.
 
-Right-click a timeline clip and choose **Playback speed**. The initial
-presets are 0.5×, 1× and 2×. A project can contain several instances of
-the same source at different speeds. Clips with audio keep 1× playback.
-Start a separate timeline for video-only clips.
+The project stores exact rates such as `30000/1001`, separately from
+`30/1`. A compatible video-only CFR clip plays at timeline FPS divided by
+source FPS. For example, 25 fps on a 30 fps timeline plays at 6/5× and
+60 fps on a 30 fps timeline plays at 1/2×. Timeline labels show rounded
+values for readability. Hover over a retimed clip for the exact values.
 
-Video-only editing accepts progressive H.264 or HEVC with a verified
-constant frame clock and matching decoder configurations in MKV, MP4
-or MOV. Retimed timelines export to MKV, MP4 or MOV. 2× is available
-within the verified decoder level limits and conservative ceilings of
-120 effective fps and 12 Mbit/s for the largest packet at the effective
-frame cadence. Streams with fixed codec timing or HRD, incompatible
-SEI, in-band parameter sets, variable frame rate, ambiguous timestamps
-or an incomplete final frame are rejected. Existing audio-backed 1×
-timelines use the 0.5.0 compatibility rules.
+## Source timing
 
-## Engineering findings
+- **CFR.** The nominal rate must agree with every presentation timestamp
+  and the exclusive end on a rational frame grid, to within a source time
+  base tick. This accounts for source container quantization. SpoolCut
+  verifies the actual cadence after muxing, including fractional rates.
+- **Minor irregularities.** A reliable nominal rate can coexist with a
+  shortened final frame or a small number of small interval deviations.
+  The editor preserves those timings at native speed. This includes the
+  tested 25 fps `hev1` recording with 40 ms intervals, one 35 ms interval
+  and a 30 ms final frame.
+- **Genuine VFR.** At least three quarters of the presentation intervals
+  must support the declared nominal rate. Where the muxer reports an
+  average without a reliable nominal rate, a single standard rate can be
+  inferred from a packet grid that also accounts for longer gaps. Sources
+  without adequate evidence remain in the bin and cannot join the
+  timeline. Matching CFR and VFR can share a timeline. Variable
+  presentation timing and average frame rate are preserved to container
+  precision. Video-only variable or irregular timing needs a usable
+  decode timestamp at the cut and a decode clock that fits the clip.
+- A rate change requires video-only CFR, verified progressive video and a
+  ratio from 0.5× to 2×. SpoolCut checks SPS timing, HRD and SEI, keeps an
+  effective limit of 120 fps, checks the declared decoder level and caps
+  the estimated throughput from the largest packet at 12 Mbit/s. Audio
+  clips, VFR and clips with irregular timing can use only their native rate.
+  Video-only clips and footage with audio use separate timelines.
 
-- Dividing PTS, DTS and duration alone is insufficient across clip joins.
-  Reordered GOPs at different speeds can overlap their decode clocks,
-  and muxers can infer a frame duration from the original stream.
-  SpoolCut verifies the source frame grid, gives all stages a common
-  decode lead and sets the final presentation and decode durations.
-- MPEG-4 and QuickTime output use a finer clock than the bundled
-  Matroska muxer. Matroska presentation timestamps round to milliseconds.
-  VUI, codec configuration and compressed payloads are preserved.
-- Compatible mixed-rate sources are supported when their decoder
-  configuration and presentation properties match. An equal effective
-  frame rate is insufficient. Ordinary encodes at different rates can
-  carry different VUI and remain incompatible.
-- In a 48 kHz AAC fixture, halving compressed timestamps changed the
-  reported duration but preserved the decoded sample count and sample
-  rate. PCM stream copy with a requested higher output rate kept its
-  original rate. Speed changes are limited to video-only footage.
-  SpoolCut keeps audio tracks on every audio-backed timeline.
-- Generated constant-rate H.264 and HEVC fixtures exercised MP4, MOV
-  and MKV, including B-frames, fractional rates and a nonzero edit-list
-  start. The regression suite checks decoded frames, packet hashes,
-  timing, long fractional timelines, incompatible inputs and the editor.
-  VLC and hardware playback are part of maintainer validation.
+## Codec and output compatibility
 
-## Validation
+The editor checks configuration and stream properties independently of
+the container tag. It accepts AVC and HEVC in MP4, MOV and MKV, including
+`avc3` or `hev1` sources with complete out-of-band parameter sets. In-band
+parameter sets anywhere in a stream are rejected. MP4 and MOV output
+uses verified `avc1` or `hvc1` configuration. AAC-LC and compatible
+24-bit PCM remain at their original rate. MP4 output is disabled for PCM.
 
-The local Linux suite passed all 13 regular tests and 12 selected
-ASan/UBSan tests. The speed suite ran against FFmpeg 7.1 and 9.1.
-A trace confirmed stream copy in all 152 FFmpeg media operations during
-that suite. Additional single-clip checks decoded 45 MKV, MP4 and MOV
-exports at the three presets.
+Stream copy stages selected packets and supplies timestamps to the muxer.
+Lossless CFR retiming uses exact rational rescaling on the verified frame
+clock. Native variable timing uses individual presentation and decode
+timestamps. A common decode lead lets video-only joins preserve decode
+order and valid composition offsets. Verification checks encoded payloads,
+codec configuration and output timing before publication. Matroska uses
+millisecond timestamps with the supported muxer. MP4 and MOV use finer
+clocks. Tests compare decoded frame hashes and seek results.
 
-Headless mpv and timestamp seeks in FFmpeg exercised mixed-speed AVC
-and HEVC files in all three containers. The first frames after
-each tested FFmpeg seek matched the same positions in a sequential
-decode. FFplay's default seek printed HEVC missing-reference messages
-on the original source and some retimed exports. Timestamp seeking
-with FFplay's `-bytes 0` succeeded on the retimed fixtures. Physical
-desktop and player checks remain in the maintainer checklist.
+## Older projects
 
-See the [0.6.0 workflow runs](https://github.com/bugrakoc/SpoolCut/actions?query=branch%3Afeature%2F0.6.0-lossless-speed)
-for the Linux and Windows candidate build and package results.
+Projects from 0.4.0 or 0.5.0 infer a rate only if the clips can retain
+their native playback. Projects from 0.6.0-rc.1 infer a rate only if their
+previous clip speeds produce one common effective rate and still pass the
+stream safety checks. SpoolCut reports a migration failure when a common
+rate is impossible. Use the previous version to open the original
+project. Opening or planning a project leaves the original project file
+on disk. An explicit save writes an accepted migration in the new format.
 
-See the [maintainer checklist](MAINTAINER_TESTING.md) and
-[roadmap](../ROADMAP.md) for candidate validation and the preserved 0.5.0
-checkpoint. Timing references include the
-[FFmpeg bitstream filter documentation](https://ffmpeg.org/ffmpeg-bitstream-filters.html#setts)
-and the [Matroska timestamp specification](https://www.rfc-editor.org/rfc/rfc9559.html#section-11).
+See the [maintainer checks](MAINTAINER_TESTING.md) and [roadmap](../ROADMAP.md)
+for the release gates and future VFR and audio retiming work.

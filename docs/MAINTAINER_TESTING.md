@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.1
+# Maintainer regression checklist for 0.6.0-rc.2
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -63,21 +63,40 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   to the previously tested VirtIO share if available.
 
 
-## Video-only playback speed
+## Timeline FPS, video-only retiming and VFR
 
-- [ ] Open compatible video-only H.264 and HEVC footage. Include 29.97
-  or 59.94 fps footage and B-frames where available. Use the same source
-  for 0.5×, 1× and 2× clips on one timeline.
-- [ ] Check lengths, speed labels, keyframes, scrubbing, trimming and
-  splitting. Watch playback through each speed transition. Exercise
-  reorder, copy/paste, undo and redo, then save and reopen the project.
-  Move a retimed source and relink it. Confirm the clip speed is restored.
-- [ ] Export MKV, MP4 and MOV. Check duration and seek across a join in
-  VLC or your normal player. Try a compatible mixed native frame rate
-  timeline if such footage is available.
-- [ ] Try changing the speed of a clip with audio and joining a
-  video-only clip with an audio-backed clip. Check the explanations.
-  See the [supported combinations](LOSSLESS_SPEED.md).
+- [ ] Import the supplied HEVC Main 10 `hev1` MP4. The media bin should
+  show nominal 25 fps and irregular timing. Add it to an empty timeline,
+  scrub and seek near the end, and export MKV, MP4 and MOV. Check 46.785 s
+  duration, correct playback through the final frame and no audio track.
+- [ ] Start a new project and import two sources. **Auto FPS** should
+  remain unassigned. Append one, check the assigned FPS, remove it and
+  check that automatic FPS clears. Repeat with a manual FPS and confirm
+  that it stays selected when the timeline becomes empty.
+- [ ] Use a compatible video-only CFR source at 25 fps. Change the
+  populated timeline to 30 fps and check the 1.2× speed and shorter
+  duration in the confirmation. Cancel once and verify the clips are
+  unchanged. Accept, then undo and redo. Include fractional FPS and
+  B-frames in a second check if available.
+- [ ] Check the retimed label and exact fractions in its tooltip. Scrub,
+  split, trim, reorder and copy/paste. Seek and play across retimed joins.
+  Save, reopen and relink a moved source. Confirm the rate and source cuts.
+- [ ] Export retimed MKV, MP4 and MOV. Compare playback, seeking and
+  duration in your normal player. Where compatible footage is available,
+  join clips with different original rates on one timeline and verify
+  that the result has the selected cadence.
+- [ ] Try adding genuine VFR at its nominal FPS and at a different FPS.
+  Check native-speed playback and preserved timing. Confirm that changing
+  VFR or audio-backed playback speed is rejected. Add incompatible audio
+  or a different decoder configuration and check that the source stays
+  in the media bin. For alternatives offered by the editor, inspect the
+  proposed speed and duration of every existing clip, then test cancel,
+  accept and undo.
+- [ ] Open an older project whose clips already share one nominal timeline
+  rate, and one with incompatible native rates or legacy clip speeds.
+  Confirm that the first keeps its speed and cut points and the second
+  gets a migration error. Open the original in the earlier version to
+  confirm it is still readable.
 
 The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
 is available on the preserved checkpoint.

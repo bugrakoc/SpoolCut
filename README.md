@@ -80,17 +80,17 @@ cropped into two compatible test clips.
 
 | Timeline streams | MKV export | MP4 export | MOV export |
 | --- | --- | --- | --- |
-| Compatible video-only H.264 or HEVC in 0.6.0 | Yes | Yes | Yes |
+| Compatible video-only H.264 or HEVC | Yes | Yes | Yes |
 | H.264 or HEVC with AAC-LC | Yes | Yes | Yes |
 | H.264 or HEVC with 24-bit little-endian PCM | Yes | Disabled | Yes |
 
-- Import one H.264 (`avc1`) or HEVC (`hvc1`) video track. Audio-backed
-  sources also have one AAC-LC or mono/stereo 24-bit little-endian PCM track.
-  Video-only sources have the playback speed requirements below. In MKV, AVC/HEVC
-  parameter sets must be in the decoder configuration. Extra tracks such as
+- Import one H.264 (`avc1` or `avc3`) or HEVC (`hvc1` or `hev1`)
+  video track. Each source needs complete AVC/HEVC decoder configuration
+  and must keep its parameter sets out of the video packets. Audio-backed
+  sources also have one AAC-LC or mono/stereo 24-bit little-endian PCM track. Extra tracks such as
   subtitles and timecode are omitted. Additional audio tracks and stream
   side data such as display rotation are unsupported.
-- The media bin shows both codecs. Compatible MKV, MP4 and MOV clips can
+- The media bin shows both codecs, resolution and source frame rate. Compatible MKV, MP4 and MOV clips can
   share a timeline. The video decoder configuration and display properties
   and the audio codec, sample rate and channel layout must match.
 - Video cuts use closed IDRs that partition presentation order. The out
@@ -107,12 +107,21 @@ cropped into two compatible test clips.
   Linux requires hard-link support in the destination folder. Windows uses
   a same-volume rename with replacement disabled.
 
-### Playback speed
+### Timeline frame rate
 
-In 0.6.0, right-click a compatible video-only clip to select **Playback
-speed**. Presets are 0.5×, 1× and 2×. Speed is saved per timeline clip.
-Clips with AAC-LC or PCM use 1×. See [Lossless speed](docs/LOSSLESS_SPEED.md)
-for the codec, timing and export limits.
+**Auto FPS** uses the nominal frame rate of the first clip added to the
+timeline. Importing footage into the media bin leaves the rate unassigned.
+Pick a fixed rate in the timeline toolbar to set it manually. An empty
+timeline resets automatic selection and keeps a manual selection.
+Changing the rate of a populated timeline requires confirmation and can
+be undone. The original source cuts are preserved.
+
+Compatible video-only CFR footage can conform to the timeline at an exact
+speed between 0.5× and 2×. A 25 fps clip on a 30 fps timeline plays at 1.2×.
+Retimed clips show both rates and their speed. The tooltip gives the exact
+fractions. Footage with audio or variable timing plays at its original speed
+and must match the timeline's nominal rate. A VFR export can report a
+different measured average FPS. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
 ## Command line
 
@@ -126,14 +135,14 @@ spoolcut plan timeline.spoolcut.json
 spoolcut export timeline.spoolcut.json output.mkv
 ```
 
-A project stores source paths and ordered clip boundaries in each source's
-video time base. Video-only clips can specify an integer `speed_percent`
-of `50`, `100` or `200`. A missing speed field means 1×. Relative paths
-resolve from the project directory. Use the integer values from `inspect` as cut boundaries. The PTS values below
-are examples.
+A project stores the timeline rate as a rational value and each clip's
+cut boundaries as integer PTS in its source's video time base. Relative
+paths resolve from the project directory. Use the integer cut points
+from `inspect`. The PTS below are examples.
 
 ```json
 {
+  "timeline_fps": {"mode": "manual", "rate": "30000/1001"},
   "sources": {"a": "camera-a.mp4", "b": "camera-b.mp4"},
   "clips": [
     {"source": "a", "in_pts": 0, "out_pts": 8192},
@@ -142,10 +151,11 @@ are examples.
 }
 ```
 
-`plan` reports the effective timeline in microseconds and lists the selected
-PCM sample ranges when present. In 0.5.0 the output suffix (`.mkv`, `.mp4`
-or `.mov`) selects the container and the CLI applies the same format checks
-as the editor. Press Ctrl+C to cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
+`inspect` reports the source timing classification, nominal FPS when
+identified, and the measured average FPS when available. `plan` reports the
+fixed timeline FPS, time in microseconds, playback ratio for each clip and
+PCM sample ranges when present. The output suffix (`.mkv`, `.mp4` or
+`.mov`) selects the container. The CLI uses the editor's compatibility rules. Press Ctrl+C to cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
 then on PATH. Set `SPOOLCUT_FFMPEG` and `SPOOLCUT_FFPROBE` to use specific
 executables.
 

@@ -79,14 +79,18 @@ media -i "$source" -map 0:v:0 -c copy -tag:v hvc1 "$silent"
 cli inspect "$silent" > silent.json
 python3 - "$speed_project" <<'PYJSON'
 import json
+from fractions import Fraction
 from pathlib import Path
 import sys
 
 info = json.loads(Path("silent.json").read_text())
 assert not info["audio_codec"]
 clip = dict(source="silent", in_pts=info["safe_in_pts"][0],
-            out_pts=info["video_end_pts"], speed_percent=50)
-Path(sys.argv[1]).write_text(json.dumps(dict(sources={"silent": "video-only.mov"}, clips=[clip])))
+            out_pts=info["video_end_pts"])
+rate = info["nominal_frame_rate"]
+target = Fraction(rate["numerator"], 2 * rate["denominator"])
+fps = dict(mode="manual", rate=f"{target.numerator}/{target.denominator}")
+Path(sys.argv[1]).write_text(json.dumps(dict(sources={"silent": "video-only.mov"}, clips=[clip], timeline_fps=fps)))
 PYJSON
 cli export "$speed_project" "$speed_output"
 media -xerror -i "$speed_output" -f null -

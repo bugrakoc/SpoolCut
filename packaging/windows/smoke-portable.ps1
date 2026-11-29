@@ -67,7 +67,8 @@ try {
     if ($info.audio_codec) { throw "Expected a video-only speed fixture" }
     @{
         sources = @{ silent = Split-Path -Leaf $silent }
-        clips = @(@{ source = 'silent'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts; speed_percent = 50 })
+        timeline_fps = @{ mode = 'manual'; rate = "$($info.nominal_frame_rate.numerator)/$(2 * $info.nominal_frame_rate.denominator)" }
+        clips = @(@{ source = 'silent'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts })
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $speedProject -Encoding utf8NoBOM
     & $cli export $speedProject $speedOutput
     & $ffmpeg -nostdin -v error -xerror -i $speedOutput -f null -

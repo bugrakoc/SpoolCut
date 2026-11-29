@@ -3,6 +3,18 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.6.0-rc.2
+
+| Environment | Test scope |
+| --- | --- |
+| Debian 13, Qt 6.8.2, FFmpeg 7.1.5 | Native source build. Core and offscreen desktop checks include rational CFR retiming, native-speed VFR, migration and preserved codec configuration. |
+| Debian 13, FFmpeg 7.1.5 | The supplied video-only HEVC Main 10 `hev1` recording imported at nominal 25 fps. MKV, MP4 and MOV exports retained 1,170 encoded packets and decoded frames and the 46.785 s running time. |
+| Fedora KDE Plasma / Wayland and Windows 11 | Physical desktop and VM checks are on the [combined maintainer checklist](MAINTAINER_TESTING.md). |
+
+Hosted Linux and Windows checks and package artifacts are available from
+the [0.6.0 branch workflows](https://github.com/bugrakoc/SpoolCut/actions?query=branch%3Afeature%2F0.6.0-lossless-speed).
+See the [release notes](RELEASE_NOTES_0.6.0.md) for scope and limits.
+
 ## 0.5.0-rc.1
 
 | OS and session | Package | Test scope |
