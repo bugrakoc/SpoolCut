@@ -135,17 +135,17 @@ private slots:
         QVERIFY(information);
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         const bool wayland = QGuiApplication::platformName().startsWith("wayland");
-        const bool focused = QTest::qWaitForWindowActive(&window, 3000);
-        // The headless Weston runner has no input seat or system clipboard.
-        QVERIFY(focused || wayland);
+        // Wayland needs keyboard focus to claim the selection. Headless
+        // Weston has no input seat, while Xvfb can copy without an active window.
+        const bool checkClipboard = !wayland || QTest::qWaitForWindowActive(&window, 3000);
         auto *clipboard = QGuiApplication::clipboard();
         const QString sentinel("clipboard sentinel");
-        if (focused)
+        if (checkClipboard)
             clipboard->setText(sentinel);
         const auto beforeCopy = clipboard->text();
-        if (focused)
+        if (checkClipboard)
             QCOMPARE(beforeCopy, sentinel);
-        if (focused && wayland)
+        if (checkClipboard && wayland)
             QVERIFY(clipboard->ownsClipboard());
         information->trigger();
         auto *dialog = window.findChild<QDialog *>();
@@ -180,7 +180,7 @@ private slots:
         }
         QCOMPARE(clipboard->text(), beforeCopy);
         copy->click();
-        if (focused)
+        if (checkClipboard)
             QTRY_COMPARE(clipboard->text(), text);
         dialog->reject();
     }
