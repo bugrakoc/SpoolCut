@@ -8,7 +8,9 @@ using namespace Qt::StringLiterals;
 
 namespace spoolcut::detail {
 
-void checkCompatibility(const Stream &reference, const Stream &other)
+namespace {
+
+void checkStreams(const Stream &reference, const Stream &other, bool verifiedVideo = false)
 {
     // Different source time bases do not change the decoder or presentation parameters.
     const auto codec = reference.parameter(u"codec_name"_s);
@@ -21,7 +23,9 @@ void checkCompatibility(const Stream &reference, const Stream &other)
     fields += other.parameters.keys();
     for (const auto &field : fields) {
         // Import has already validated the permitted codec tags for this demuxer.
-        if (field == u"codec_tag_string"_s || field == u"coded_width"_s || field == u"coded_height"_s)
+        if (field == u"codec_tag_string"_s || field == u"coded_width"_s || field == u"coded_height"_s ||
+            (verifiedVideo && (field == u"level"_s || field == u"profile"_s || field == u"pix_fmt"_s ||
+                               field == u"field_order"_s || field == u"extradata"_s)))
             continue;
         if (field == u"extradata"_s &&
             sameConfiguration(codec, reference.parameters.value(field).toString(), other.parameters.value(field).toString()))
@@ -33,13 +37,25 @@ void checkCompatibility(const Stream &reference, const Stream &other)
     }
 }
 
+} // namespace
+
 void checkCompatibility(const Media &reference, const Media &other)
 {
     require(reference.audio.has_value() == other.audio.has_value(),
             u"video-only clips and clips with audio need separate timelines"_s);
     if (reference.audio)
-        checkCompatibility(*reference.audio, *other.audio);
-    checkCompatibility(reference.video, other.video);
+        checkStreams(*reference.audio, *other.audio);
+    const bool verified = reference.videoTiming && reference.videoTiming->headers &&
+                          other.videoTiming && other.videoTiming->headers;
+    checkStreams(reference.video, other.video, verified);
+    if (verified) {
+        const auto a = reference.videoTiming->headers->declared;
+        const auto b = other.videoTiming->headers->declared;
+        const CodecLimits common{std::max(a.level, b.level), a.highTier || b.highTier};
+        require(sameConfiguration(reference.video.parameter(u"codec_name"_s),
+                                  videoConfiguration(reference, common), videoConfiguration(other, common)),
+                u"incompatible video decoder configurations after comparing level and tier signaling"_s);
+    }
 }
 
 namespace {
@@ -130,13 +146,14 @@ PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
     const auto last = media.videoPackets.begin() + end;
     require(std::all_of(first, last, [](const Packet &packet) { return packet.usable; }),
             u"selected video contains discard flags, corrupt packets, or packet side data"_s);
+    const auto original = media.videoTiming && media.videoTiming->headers
+        ? codecDeclaration(media.videoTiming->headers->avc, media.videoTiming->headers->declared) : QString{};
     if (media.videoTiming && media.videoTiming->reorderFrames) {
         const auto ns = frameTime(timelineFps, Wide{gridFrames} + end - start, 1'000'000'000) -
                         frameTime(timelineFps, gridFrames, 1'000'000'000);
         const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
         require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
-        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, timelineFps};
-        verifyRetimeLoad(media, result);
+        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, timelineFps, original};
         return result;
     }
     const auto finalFrame = std::max_element(first, last, [](const Packet &a, const Packet &b) {
@@ -157,10 +174,9 @@ PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
         const auto ns = videoTimeNs(media.videoBase, Wide{clip.outPts} - clip.inPts, speed);
         const auto endUs = videoClockUs(Wide{videoClockNs} + ns);
         require(endUs > timelineStart, u"clip is shorter than one microsecond"_s);
-        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed};
+        const PlannedClip result{clip, timelineStart, endUs - timelineStart, {start, end}, {0, 0}, {}, ns, speed, {}, original};
         require(decodeOffsetUs(media, result, end - start - 1) < result.durationUs,
                 u"video decode timestamps overlap the next clip"_s);
-        verifyRetimeLoad(media, result);
         return result;
     }
     const auto duration = micros(media.videoBase, Wide{clip.outPts} - clip.inPts);
@@ -180,7 +196,7 @@ qint64 nearestSample(TimeBase base, Wide ticks, int rate)
 }
 
 ExportPlan planTimeline(const Project &project, const std::function<const Media &(const QString &)> &sourceFor,
-                        const Cancel &cancel)
+                        const Cancel &cancel, std::optional<CodecLimits> *videoLimits, qint64 muxClockUs)
 {
     ExportPlan result{{}, 0, project.timelineFps};
     if (project.clips.empty())
@@ -224,10 +240,33 @@ ExportPlan planTimeline(const Project &project, const std::function<const Media 
                                               u"timeline duration overflows"_s);
         result.clips.push_back(planned);
     }
+    std::vector<VideoSelection> video;
+    video.reserve(result.clips.size());
+    for (const auto &clip : result.clips)
+        video.push_back({&sourceFor(clip.clip.source), &clip});
+    const auto target = verifyRetimeLoad(video, cancel, muxClockUs);
+    if (videoLimits)
+        *videoLimits = target;
+    if (target) {
+        for (const auto &id : checked) {
+            const auto &source = sourceFor(id);
+            if (source.videoTiming->headers->declared != *target)
+                (void)videoConfiguration(source, *target);
+        }
+        CodecPromotion promotion{{}, codecDeclaration(reference.videoTiming->headers->avc, *target)};
+        for (const auto &clip : result.clips) {
+            if (clip.originalVideoDeclaration != promotion.outputDeclaration)
+                promotion.originalDeclarations.append(clip.originalVideoDeclaration);
+        }
+        if (!promotion.originalDeclarations.isEmpty()) {
+            promotion.originalDeclarations.removeDuplicates();
+            result.videoPromotion = std::move(promotion);
+        }
+    }
     return result;
 }
 
-Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets)
+Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets, qint64 muxClockUs)
 {
     Prepared result{};
     const auto sourceFor = [&](const QString &id) -> const Media & {
@@ -243,7 +282,7 @@ Prepared prepare(const Project &project, const QString &root, const Cancel &canc
         return source->second;
     };
     require(!project.clips.empty(), u"project has no clips"_s);
-    result.plan = planTimeline(project, sourceFor, cancel);
+    result.plan = planTimeline(project, sourceFor, cancel, &result.videoLimits, muxClockUs);
     return result;
 }
 

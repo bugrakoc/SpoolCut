@@ -3,6 +3,15 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.6.0-rc.4
+
+| Fixture | Test scope |
+| --- | --- |
+| Synthetic 3840 × 2160 Main 10 25 fps High Tier Level 5.0 | 48 and 50 fps with Level 5.1, packet and decoded-frame equality, and a mixed native/retimed timeline. The fixture is CFR with synthetic noise and two closed GOPs. |
+| Synthetic 1920 × 1080 AVC and HEVC | AVC Level 4.1 retained at 30 fps in MP4 and promoted to 4.2 at 50 fps. HEVC Main-to-High tier promotion, with and without a level change. |
+| Debian 13, FFmpeg/FFprobe 7.1.5 built without decoders | The 4K HEVC fixture reports level `-99` and omits the probe profile and coded dimensions. SpoolCut reads its parameter sets and exports with Level 5.1 High Tier. |
+| Original camera recording | Maintainer testing pending at 48 and 50 fps. The synthetic fixture differs in encoder, GOP structure and timing. |
+
 ## 0.6.0-rc.3
 
 | Environment | Test scope |

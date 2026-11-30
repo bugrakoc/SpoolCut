@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -391,8 +392,8 @@ def playback_speed(root, cli):
         save_project(project, {source.name: source.name}, [entry], fps=25)
         run(cli, "plan", project, failure=reason)
 
-    # The packaged encoders can produce streams below level 4. Retain
-    # verified slowdowns while preserving the acceleration restriction.
+    # A low declaration can be preserved on both a slowdown and an
+    # acceleration when the full selection fits its budgets.
     for codec in ("avc", "main10"):
         source = root / f"{codec}-low-level.mp4"
         video_fixture(source, codec, "25", level="2")
@@ -403,7 +404,8 @@ def playback_speed(root, cli):
         run(cli, "export", project, lowered)
         assert frames(lowered) == frames(source)[:12]
         save_project(project, {"v": source.name}, [entry], fps=30)
-        run(cli, "plan", project, failure="video decoder throughput limit")
+        unchanged = cli_json(cli, "plan", project)
+        assert "output_video_declaration" not in unchanged, unchanged
 
     # The old schema migrates only when its effective rates already agree.
     source = root / "legacy.mp4"
@@ -422,7 +424,7 @@ def playback_speed(root, cli):
 
 
 def rational_rates(root, cli):
-    pairs = ((25, 30), (24, 25), (50, 30), (60, 30), (30, 60),
+    pairs = ((25, 30), (24, 25), (50, 30), (60, 24), (60, 25), (60, 30), (30, 60),
              ("30000/1001", 30), (30, "30000/1001"),
              ("60000/1001", 60), (60, "60000/1001"), (25, "24000/1001"),
              (25, "50000/1001"), (25, "25000/1999"))
@@ -449,9 +451,9 @@ def rational_rates(root, cli):
         actual = sorted(Fraction(p["pts_time"]) for p in packets(output, "v:0"))
         assert all(abs(a - b) <= Fraction(2, 1_000_000) for a, b in zip(actual, expected, strict=True))
     source, meta = files[25]
-    for rate in ("24999/2000", "50001/1000"):
+    for rate in ("9999/1000", "50001/1000"):
         save_project(project, {"v": source.name}, [clip("v", *meta["safe_in_pts"][:2])], fps=rate)
-        run(cli, "plan", project, failure="0.5× to 2×")
+        run(cli, "plan", project, failure="0.4× to 2×")
     a, ia = files[25]
     same_codec = root / "25 conformed to 30.mp4"
     save_project(project, {"a": a.name}, [clip("a", *ia["safe_in_pts"][:2])], fps=30)
@@ -461,6 +463,129 @@ def rational_rates(root, cli):
                  [clip("a", *ia["safe_in_pts"][:2]), clip("b", ib["safe_in_pts"][0], ib["video_end_pts"])])
     run(cli, "plan", project, failure="without changing playback speed")
 
+
+
+def promotion_fixture(path, size, level, *, avc=False, high=False, bitrate=11, vbv=12000, bframes=0):
+    if avc:
+        encoder = ["-c:v", "libx264", "-preset", "veryfast", "-level:v", level, "-x264-params",
+                   "keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes=2", "-tag:v", "avc1"]
+    else:
+        encoder = ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+                   "-b:v", f"{bitrate}M", "-x265-params",
+                   f"keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes={bframes}:pools=none:"
+                   f"frame-threads=1:log-level=error:level-idc={level}:high-tier={int(high)}:"
+                   f"vbv-maxrate={vbv}:vbv-bufsize={vbv}:hrd=0:info=0", "-tag:v", "hvc1"]
+    pattern = f"testsrc2=size={size}:rate=25"
+    if not avc:
+        pattern += ",noise=alls=14:allf=t+u:all_seed=729"
+    run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", pattern,
+        "-frames:v", "24", "-threads", "2", *encoder, "-an", "-video_track_timescale", "120000", path,
+        timeout=90)
+
+
+def codec_headers(path, *, avc=False):
+    info = probe(path, "-select_streams", "v:0", "-show_data", "-show_entries",
+                 "stream=extradata,bit_rate,profile")["streams"][0]
+    extra = bytes.fromhex("".join(line.split(": ", 1)[1].split("  ", 1)[0]
+                                for line in info["extradata"].splitlines() if ": " in line))
+    trace = subprocess.run(["ffmpeg", "-nostdin", "-v", "info", "-xerror", "-i", os.fspath(path), "-map", "0:v:0",
+                            "-c", "copy", "-bsf:v", "trace_headers", "-frames:v", "1", "-f", "null", "-"],
+                           capture_output=True, check=True, timeout=20).stderr.decode(errors="replace")
+
+    def fields(name):
+        return {int(x) for x in re.findall(r"\b" + name + r"\s+[01]+\s+=\s+(\d+)", trace)}
+
+    level = extra[3 if avc else 12]
+    assert fields("level_idc" if avc else "general_level_idc") == {level}, (path, trace)
+    tier = (extra[1] >> 5) & 1 if not avc else 0
+    if not avc:
+        assert fields("general_tier_flag") == {tier}, (path, trace)
+        assert len(re.findall(r"\bgeneral_level_idc\s+[01]+", trace)) == 2, path
+    return level, tier, int(info.get("bit_rate", 0))
+
+
+def promotion(root, cli):
+    project = root / "promote.json"
+
+    def output_for(source, target, declaration, output):
+        info = cli_json(cli, "inspect", source)
+        entry = clip("v", info["safe_in_pts"][0], info["video_end_pts"])
+        save_project(project, {"v": source.name}, [entry], fps=target)
+        plan = cli_json(cli, "plan", project)
+        assert plan.get("output_video_declaration") == declaration, plan
+        run(cli, "export", project, output, timeout=60)
+        assert [p["data_hash"] for p in packets(output, "v:0")] == [p["data_hash"] for p in packets(source, "v:0")]
+        assert frames(output, threads="2") == frames(source, threads="2")
+        return info
+
+    high = root / "main10-high5.mp4"
+    promotion_fixture(high, "3840x2160", "5", high=True, bitrate=56, vbv=84000)
+    level, tier, bitrate = codec_headers(high)
+    assert (level, tier) == (150, 1) and 40_000_000 <= bitrate < 79_000_000, bitrate
+    for rate, extension in ((48, "mov"), (50, "mp4")):
+        output = root / f"main10-{rate}.{extension}"
+        info = output_for(high, rate, "HEVC Level 5.1 High Tier", output)
+        assert codec_headers(output)[:2] == (153, 1)
+
+    # A promoted clip can become the native-speed first clip. It requires the
+    # same hvcC as the second clip, which still has its original declaration.
+    native = root / "main10-50.mp4"
+    entry = cli_json(cli, "inspect", native)
+    save_project(project, {"old": high.name, "native": native.name}, [
+        clip("native", entry["safe_in_pts"][0], entry["video_end_pts"]),
+        clip("old", info["safe_in_pts"][0], info["video_end_pts"]),
+    ], fps=50)
+    mixed = root / "mixed-promoted.mkv"
+    run(cli, "export", project, mixed)
+    assert codec_headers(mixed)[:2] == (153, 1)
+    assert [p["data_hash"] for p in packets(mixed, "v:0")] == [p["data_hash"] for p in packets(high, "v:0")] * 2
+    assert frames(mixed, threads="2") == frames(high, threads="2") * 2
+
+    main = root / "main10-main4.mp4"
+    promotion_fixture(main, "1920x1080", "4")
+    level, tier, bitrate = codec_headers(main)
+    assert (level, tier) == (120, 0) and 10_000_000 < bitrate < 12_000_000, bitrate
+    higher_level = root / "level-and-tier.mp4"
+    output_for(main, 50, "HEVC Level 4.1 High Tier", higher_level)
+    assert codec_headers(higher_level)[:2] == (123, 1)
+    tier_source = root / "main10-main41.mov"
+    run("ffmpeg", "-nostdin", "-v", "error", "-i", main, "-c", "copy", "-bsf:v",
+        "hevc_metadata=level=4.1", "-tag:v", "hvc1", tier_source)
+    assert codec_headers(tier_source)[:2] == (123, 0)
+    higher_tier = root / "tier-only.mkv"
+    output_for(tier_source, 50, "HEVC Level 4.1 High Tier", higher_tier)
+    assert codec_headers(higher_tier)[:2] == (123, 1)
+
+    avc = root / "avc41.mp4"
+    promotion_fixture(avc, "1920x1080", "4.1", avc=True)
+    unchanged = root / "avc30.mp4"
+    output_for(avc, 30, None, unchanged)
+    assert codec_headers(unchanged, avc=True)[:2] == (41, 0)
+    avc_mkv = root / "avc30.mkv"
+    reported = json.loads(run(cli, "export", project, avc_mkv))
+    assert reported == {"original_video_declarations": ["H.264 Level 4.1"], "output_video_declaration": "H.264 Level 4.2"}
+    assert codec_headers(avc_mkv, avc=True)[:2] == (42, 0)
+    promoted = root / "avc50.mp4"
+    output_for(avc, 50, "H.264 Level 4.2", promoted)
+    assert codec_headers(promoted, avc=True)[:2] == (42, 0)
+
+    # Conflicting container versus coded parameter-set declaration. Preserve the
+    # packet payload and edit only the decoder record to exercise this rejection.
+    conflict = root / "conflicting.mp4"
+    corrupted = bytearray(high.read_bytes())
+    record = corrupted.rindex(b"hvcC") + 4
+    assert corrupted[record + 12] == 150
+    corrupted[record + 12] = 153
+    conflict.write_bytes(corrupted)
+    info = cli_json(cli, "inspect", conflict)
+    save_project(project, {"v": conflict.name}, [clip("v", info["safe_in_pts"][0], info["video_end_pts"])], fps=50)
+    rejected = root / "rejected.mp4"
+    run(cli, "export", project, rejected, failure="conflicts with video parameter sets")
+    assert not rejected.exists() and not list(root.glob(".spoolcut-*"))
+    malformed = root / "malformed.mp4"
+    corrupted[record + 26:record + 28] = b"\xff\xff"
+    malformed.write_bytes(corrupted)
+    run(cli, "inspect", malformed, failure=f"inspecting {malformed}")
 
 def native_video_timing(root, cli):
     project = root / "native.json"
@@ -827,7 +952,7 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video", "variable-speed", "camera-retiming"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video", "variable-speed", "codec-promotion", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
@@ -849,6 +974,8 @@ def main():
             playback_speed(root, cli)
         elif args.case == "rational":
             rational_rates(root, cli)
+        elif args.case == "codec-promotion":
+            promotion(root, cli)
         elif args.case == "native-video":
             native_video_timing(root, cli)
         elif args.case in ("variable-speed", "camera-retiming"):

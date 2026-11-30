@@ -91,10 +91,34 @@ struct Packet {
 std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
                                 int rate, int blockSize, bool matroska);
 
+struct CodecLimits {
+    int level;
+    bool highTier;
+    bool operator==(const CodecLimits &) const = default;
+};
+
+struct VideoHeaders {
+    bool avc;
+    int profile;
+    CodecLimits declared;
+    int width;
+    int height;
+    int displayWidth;
+    int displayHeight;
+    int bufferPictures;
+    int reorderPictures;
+    int pictureParameterSet;
+    int bitDepthMinus8;
+    bool baseProfileCompatible;
+    int ctbLog2 = 0;
+    int tileRows = 1;
+    int tileColumns = 1;
+};
+
 struct VideoTiming {
     std::optional<qint64> reorderFrames;
-    qint64 largestPacket = 0;
-    bool hevcHighTier = false;
+    std::optional<VideoHeaders> headers;
+    std::vector<int> slices;
     QString retimeUnavailable;
 };
 
@@ -129,15 +153,27 @@ PlaybackRatio playbackRatio(const Media &media, TimeBase timelineFps);
 qint64 frameTime(TimeBase rate, Wide frames, qint64 ticksPerSecond);
 qint64 frameNumber(TimeBase rate, TimeBase source, Wide ticks);
 qint64 videoTimeNs(TimeBase base, Wide ticks, PlaybackRatio speed = {});
-void verifyRetimeLoad(const Media &media, const PlannedClip &clip);
+void inspectVideoHeaders(Media &media, VideoTiming &timing, const Cancel &cancel);
+struct Prepared;
+struct VideoSelection {
+    const Media *media;
+    const PlannedClip *clip;
+};
+std::optional<CodecLimits> verifyRetimeLoad(const std::vector<VideoSelection> &clips,
+                                           const Cancel &cancel, qint64 muxClockUs = 0);
+void verifyExportVideoLoad(const Prepared &prepared, const std::vector<const Packet *> &packets,
+                           TimeBase base, bool matroska, qint64 durationUs, const Cancel &cancel);
+QByteArray videoConfiguration(const Media &media, CodecLimits target);
+void patchStagedConfiguration(const QString &file, const Media &media, CodecLimits target);
+QString codecDeclaration(bool avc, CodecLimits limits);
 qint64 presentationOffsetUs(const Media &media, const PlannedClip &clip, qint64 pts);
 qint64 decodeOffsetUs(const Media &media, const PlannedClip &clip, qsizetype ordinal);
 qint64 videoClockUs(Wide nanoseconds);
 
 bool sameConfiguration(const QString &codec, const QString &left, const QString &right);
+bool sameConfiguration(const QString &codec, const QByteArray &left, const QByteArray &right);
 void verifyIsoVideoTag(const QString &codec, const QString &tag, const QString &extradata);
 QString audioCodecLabel(const QString &codec);
-void checkCompatibility(const Stream &reference, const Stream &other);
 void checkCompatibility(const Media &reference, const Media &other);
 
 QByteArray decodeExtradata(const QString &dump);
@@ -149,12 +185,15 @@ std::vector<Packet> readPackets(const QString &path, const QString &format, cons
 struct Prepared {
     ExportPlan plan;
     std::map<QString, Media> sources;
+    std::optional<CodecLimits> videoLimits;
 };
 
 PlannedClip planClip(const Media &media, const Clip &clip, TimeBase timelineFps,
                      qint64 timelineStart, qint64 videoClockNs = 0, qint64 gridFrames = 0);
 ExportPlan planTimeline(const Project &project, const std::function<const Media &(const QString &)> &sourceFor,
-                        const Cancel &cancel);
-Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets = false);
+                        const Cancel &cancel, std::optional<CodecLimits> *videoLimits = nullptr,
+                        qint64 muxClockUs = 40);
+Prepared prepare(const Project &project, const QString &root, const Cancel &cancel, bool hashPackets = false,
+                 qint64 muxClockUs = 40);
 
 } // namespace spoolcut::detail

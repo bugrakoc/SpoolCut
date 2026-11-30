@@ -15,7 +15,7 @@ nonstandard source rates up to 120 fps.
 The project stores exact rates such as `30000/1001`, separately from
 `30/1`. A compatible video-only clip plays at timeline FPS divided by
 source FPS. For example, 25 fps on a 30 fps timeline plays at 6/5× and
-60 fps on a 30 fps timeline plays at 1/2×. Timeline labels show rounded
+60 fps on a 24 fps timeline plays at 2/5×. Timeline labels show rounded
 values for readability. Hover over a retimed clip for the exact values.
 
 ## Source timing
@@ -39,15 +39,66 @@ values for readability. Hover over a retimed clip for the exact values.
   exact ratio. Its measured average FPS can differ from the nominal FPS.
   Variable or irregular timing needs a usable decode timestamp at each
   selected cut and a decode clock that fits the clip.
-- A rate change requires video-only footage, progressive AVC or verified
-  frame-coded HEVC, and a ratio from 0.5× to 2×. The editor checks codec
-  timing, HRD and SEI, a maximum effective rate of 120 fps, and the declared
-  decoder level. Acceleration requires at least level 4. It screens
-  sustained picture load and burst load on the planned decode clock,
-  allowing one picture of lookahead. For HEVC Main and Main 10 it also
-  checks the declared tier and level's bitrate and coded-buffer budget.
-  AVC and other HEVC profiles keep the conservative 12 Mbit/s estimate.
-  Audio-backed clips retain their native rate on separate timelines.
+- A rate change requires video-only footage and an exact playback ratio
+  from 2/5× through 2×, inclusive. The timeline stores the rational FPS
+  and derives the ratio from it when opening the project, inserting a
+  clip, trimming, changing FPS, and planning an export. Audio-backed
+  clips retain their native rate on separate timelines.
+
+## Codec level and tier
+
+For video-only retiming, SpoolCut reads parameter sets with FFmpeg's
+`trace_headers` bitstream filter. It obtains profile and compatibility
+signaling, level, HEVC tier, coded dimensions and crop, sample format,
+progressive coding flags, declared reference and reorder budgets, and
+codec clock flags. A length-prefixed NAL walk verifies access-unit framing,
+layer identifiers, referenced PPS and slice counts. These checks work
+with FFmpeg builds that include the required demuxers, muxers and coded
+bitstream filters and lack the AVC and HEVC decoders. A Matroska source
+can require temporary space to inspect its demuxed video packet payload.
+
+SpoolCut starts with the highest level and tier already present in the
+timeline and tests candidates in ascending level order. At each HEVC
+level it tries the original tier before High Tier. The check covers the
+complete selection including the joins. It uses Annex A picture size and
+dimension limits, the shortest decode and presentation intervals, slice
+and tile limits, declared decoded picture buffer capacity and reordering,
+minimum compression ratio where applicable, total video rate, and a
+coded picture buffer bound over every window of access units at the
+candidate peak ingress rate. The bit budget counts complete packets
+against the VCL limit as a conservative bound. An entire packet's size
+can cause a rejection even when its VCL bytes alone would fit. MP4/MOV
+carry explicit decode timing. Matroska has millisecond presentation
+timestamps, and verification uses the copied decode order and the
+planned decode schedule for that container. Its coarser clock can
+require a higher declaration than the ISO format preview.
+
+Supported sources have one out-of-band SPS and PPS, also one VPS for
+HEVC, and already conform to their encoded profile and picture syntax.
+The verification envelope is progressive 4:2:0 AVC Baseline, Main, High,
+or High 10 and single-layer, single-sublayer HEVC Main or Main 10. It
+rejects Level 1b AVC signaling, in-band or conflicting parameter sets,
+profile extensions, unsupported NAL or SEI messages, fixed codec
+cadence, a nonzero hvcC average frame-rate declaration, and signaled HRD. It also rejects AVC promotions that would
+tighten motion-vector or bi-prediction constraints that require
+macroblock analysis to establish. The check relies on the source encoder
+for unchanged coded-picture properties, including entropy data and
+valid reference-picture lists. It verifies retiming against the checked
+envelope and does not certify the input with the ITU reference decoder.
+
+The only coded header fields changed are AVC SPS `level_idc`, HEVC VPS
+and SPS `general_level_idc` and `general_tier_flag`, and their matching
+AVC or HEVC decoder configuration record fields. Rewriting reconstructs
+the parameter-set NAL's byte escaping and checks that its length remains
+the same. Other decoder settings must match across sources. Export
+writes the common declaration into the staged copies. Verification
+compares the output decoder record to the expected rewrite and compares
+every retained packet's SHA-256 hash, size, flag and order, including
+metadata NALs inside packets. It also rechecks the muxed clocks before
+publication. Original files and compressed pictures remain byte-identical.
+The export dialog and CLI plan report promotions. The export result
+reports the declaration used for the selected container. A higher level or tier
+can raise the minimum playback-device requirements.
 
 ## Codec and output compatibility
 
@@ -82,4 +133,4 @@ See the [maintainer checks](MAINTAINER_TESTING.md) and [roadmap](../ROADMAP.md)
 for the release gates and future VFR and audio retiming work.
 
 Decoder processing limits use the level tables in [ITU-T H.264 Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.264-202408-I%21%21PDF-E&lang=e&type=items)
-and [ITU-T H.265 Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.265-201304-S%21%21PDF-E&lang=e&type=items).
+and [ITU-T H.265 Annex A](https://www.itu.int/rec/T-REC-H.265-202108-S/en).

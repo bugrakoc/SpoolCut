@@ -16,6 +16,8 @@ add_library(spoolcut-core STATIC
     platform.cpp
     media.cpp
     speed.cpp
+    video_headers.cpp
+    video_limits.cpp
     plan.cpp
     export.cpp)
 target_include_directories(spoolcut-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

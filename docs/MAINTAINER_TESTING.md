@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.3
+# Maintainer regression checklist for 0.6.0-rc.4
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -76,6 +76,22 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   remain unassigned. Append one, check the assigned FPS, remove it and
   check that automatic FPS clears. Repeat with a manual FPS and confirm
   that it stays selected when the timeline becomes empty.
+- [ ] On Fedora KDE Wayland and Windows 11, open the original
+  `SpoolCut-stream-0-video-hevc.mp4`. Try 48 and 50 fps on separate
+  video-only timelines. Confirm 1.92× and 2.00×, respectively. Review
+  the declaration in Export format, export MP4 and MOV, and inspect the
+  output VPS/SPS with FFmpeg `trace_headers`. For an accepted Level 5.1
+  High Tier export, both level IDs should be 153 and both tier flags
+  should be 1. Record any rejection and its reported interval, buffer,
+  or header constraint.
+- [ ] Add a compatible native-speed clip to the promoted timeline. Verify
+  playback and seeking across the join and export MKV as well as MP4.
+  Compare decoded frame hashes or video packet SHA-256 hashes in order.
+  Check cancellation leaves no output file and that any existing target
+  stays intact.
+- [ ] Conform 60 fps footage to 24 fps and 25 fps. Verify the displayed
+  0.4× and approximately 0.416667× speeds, save, reopen, and confirm the
+  rate, cut points and timing persist.
 - [ ] Use a compatible video-only CFR source at 25 fps. Change the
   populated timeline to 30 fps and check the 1.2× speed and shorter
   duration in the confirmation. Cancel once and verify the clips are

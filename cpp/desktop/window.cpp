@@ -735,12 +735,18 @@ void Window::pickExport()
     try {
         const auto &clips = editor_.project().clips;
         const auto &reference = editor_.index(clips.front().source);
-        for (const auto &clip : clips)
-            reference.checkCompatibility(editor_.index(clip.source));
+        const auto plan = editor_.plan(editor_.project());
 
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Export format"));
         auto *layout = new QVBoxLayout(&dialog);
+        if (plan.videoPromotion) {
+            auto *summary = new QLabel(tr("%1 → %2. Compressed pictures are copied without re-encoding.")
+                .arg(plan.videoPromotion->originalDeclarations.join(u", "_s), plan.videoPromotion->outputDeclaration), &dialog);
+            summary->setTextFormat(Qt::PlainText);
+            summary->setWordWrap(true);
+            layout->addWidget(summary);
+        }
         std::vector<std::pair<QRadioButton *, spoolcut::ExportFormat>> choices;
         const spoolcut::Cancel cancel{false};
         bool available = false;
@@ -799,17 +805,22 @@ void Window::startExport(const QString &path)
     progress({spoolcut::ExportStage::Planning});
     worker_ = std::jthread([this, path, project = editor_.project(), cancel = cancel_] {
         QString failure;
+        std::optional<spoolcut::CodecPromotion> promotion;
         try {
-            spoolcut::exportProject(project, {}, path, *cancel, [this](spoolcut::ExportProgress value) {
+            promotion = spoolcut::exportProject(project, {}, path, *cancel, [this](spoolcut::ExportProgress value) {
                 QMetaObject::invokeMethod(this, [this, value] { progress(value); }, Qt::QueuedConnection);
             });
         } catch (const std::exception &error) {
             failure = errorText(error);
         }
-        QMetaObject::invokeMethod(this, [this, path, failure] {
+        QMetaObject::invokeMethod(this, [this, path, failure, promotion] {
             finishJob();
             if (failure.isEmpty()) {
-                statusBar()->showMessage(tr("Exported %1").arg(QFileInfo(path).fileName()));
+                const auto name = QFileInfo(path).fileName();
+                statusBar()->showMessage(promotion
+                    ? tr("Exported %1 (%2 → %3)").arg(name, promotion->originalDeclarations.join(u", "_s),
+                                                      promotion->outputDeclaration)
+                    : tr("Exported %1").arg(name));
                 emit exported(path);
             } else {
                 report(failure);

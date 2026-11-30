@@ -274,13 +274,19 @@ std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase bas
 
 bool sameConfiguration(const QString &codec, const QString &left, const QString &right)
 {
+    return left == right || (codec == u"hevc"_s &&
+                             sameConfiguration(codec, decodeExtradata(left), decodeExtradata(right)));
+}
+
+bool sameConfiguration(const QString &codec, const QByteArray &left, const QByteArray &right)
+{
     if (left == right)
         return true;
     // Matroska can clear the hvcC array completeness flag and reorder arrays.
     if (codec != u"hevc"_s)
         return false;
-    const auto a = hevcConfiguration(decodeExtradata(left));
-    const auto b = hevcConfiguration(decodeExtradata(right));
+    const auto a = hevcConfiguration(left);
+    const auto b = hevcConfiguration(right);
     return a.header == b.header && a.nals == b.nals;
 }
 
@@ -584,7 +590,9 @@ ExportPlan planIndexedProject(const Project &project,
 const MediaInfo &IndexedSource::info() const { return data_->info; }
 PlannedClip IndexedSource::planClip(const Clip &clip, TimeBase timelineFps, qint64 videoClockNs) const
 {
-    return detail::planClip(data_->media, clip, timelineFps, detail::videoClockUs(videoClockNs), videoClockNs);
+    auto result = detail::planClip(data_->media, clip, timelineFps, detail::videoClockUs(videoClockNs), videoClockNs);
+    (void)detail::verifyRetimeLoad({{&data_->media, &result}}, Cancel{false});
+    return result;
 }
 PlaybackRatio IndexedSource::playbackRatio(TimeBase timelineFps) const
 {

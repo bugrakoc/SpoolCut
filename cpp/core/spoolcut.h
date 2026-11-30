@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <atomic>
 #include <functional>
@@ -104,13 +105,20 @@ struct PlannedClip {
     qint64 durationNs = 0;
     PlaybackRatio speed{};
     std::optional<TimeBase> gridRate{};
+    QString originalVideoDeclaration{};
     [[nodiscard]] QJsonObject json() const;
+};
+
+struct CodecPromotion {
+    QStringList originalDeclarations;
+    QString outputDeclaration;
 };
 
 struct ExportPlan {
     std::vector<PlannedClip> clips;
     qint64 durationUs;
     std::optional<TimeBase> timelineFps{};
+    std::optional<CodecPromotion> videoPromotion{};
     [[nodiscard]] QJsonObject json() const;
 };
 
@@ -153,7 +161,7 @@ struct ExportProgress {
 
 MediaInfo inspect(const QString &path, const Cancel &cancel);
 ExportPlan plan(const Project &project, const QString &root, const Cancel &cancel);
-void exportProject(const Project &project, const QString &root, const QString &output,
+std::optional<CodecPromotion> exportProject(const Project &project, const QString &root, const QString &output,
                    const Cancel &cancel, const std::function<void(ExportProgress)> &progress = {});
 
 // Retain parent components that can resolve through a symbolic link.

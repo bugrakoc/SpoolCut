@@ -202,8 +202,10 @@ QString verifyStreams(const QString &path, const Prepared &prepared, const QStri
         require(actual.value(u"disposition"_s).toObject().value(u"default"_s).toInt() == 1,
                 u"output %1 track is not default"_s.arg(source.type));
         const auto outputConfig = actual.value(u"extradata"_s);
-        const bool matches = sameConfiguration(codecName, outputConfig.toString(),
-                                                source.parameters.value(u"extradata"_s).toString());
+        const bool matches = i == 0 && prepared.videoLimits
+            ? sameConfiguration(codecName, decodeExtradata(outputConfig.toString()),
+                                videoConfiguration(reference, *prepared.videoLimits))
+            : sameConfiguration(codecName, outputConfig.toString(), source.parameter(u"extradata"_s));
         require(matches, u"output %1 decoder configuration changed"_s.arg(source.type));
         if (!matroska && source.type == u"video"_s)
             verifyIsoVideoTag(codecName, actual.value(u"codec_tag_string"_s).toString(), outputConfig.toString());
@@ -291,6 +293,8 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
         });
     }
     require(videoOffset == streams[0].size(), u"unexpected extra output video packets"_s);
+    if (durationError.isEmpty())
+        verifyExportVideoLoad(prepared, streams[0], bases[0], matroska, durationUs, cancel);
     if (!reference.audio && durationError.isEmpty()) {
         const auto &clip = clips.back();
         const auto &source = prepared.sources.at(clip.clip.source);
@@ -411,7 +415,7 @@ std::vector<ExportFormat> exportFormats(const MediaInfo &media, const Cancel &ca
             {u"mov"_s, u"QuickTime"_s, missingMuxer(u"mov"_s)}};
 }
 
-void exportProject(const Project &project, const QString &root, const QString &output,
+std::optional<CodecPromotion> exportProject(const Project &project, const QString &root, const QString &output,
                    const Cancel &cancel, const std::function<void(ExportProgress)> &progress)
 {
     const auto notify = [&](ExportProgress update) {
@@ -426,7 +430,9 @@ void exportProject(const Project &project, const QString &root, const QString &o
     const auto muxer = extension == u"mkv"_s ? u"matroska"_s : extension;
     require(!outputInfo.exists() && !outputInfo.isSymbolicLink(), u"output already exists: %1"_s.arg(output));
     notify({ExportStage::Planning});
-    const auto prepared = prepare(project, root, cancel, true);
+    // Bound the difference of two independently rounded timestamps.
+    // MOV uses the coarser of the two ISO export clocks.
+    const auto prepared = prepare(project, root, cancel, true, extension == u"mkv"_s ? 1000 : 40);
     const auto &reference = prepared.sources.at(prepared.plan.clips.front().clip.source);
     for (const auto &format : exportFormats(reference.info(), cancel)) {
         if (format.extension == extension)
@@ -487,6 +493,8 @@ void exportProject(const Project &project, const QString &root, const QString &o
         source.checkSource();
         context(u"copying clip %1 (%2)"_s.arg(i + 1).arg(clip.clip.source), [&] {
             writeClip(source, clip, path, pcmHash, settsPrescale, videoDelay, cancel);
+            if (prepared.videoLimits)
+                patchStagedConfiguration(path, source, *prepared.videoLimits);
         });
         appendClip(manifest, name, path, clip.durationUs);
     }
@@ -552,6 +560,7 @@ void exportProject(const Project &project, const QString &root, const QString &o
         source.checkSource();
     checkCancelled(cancel);
     context(u"publishing %1"_s.arg(output), [&] { publish(staged, destination); });
+    return prepared.plan.videoPromotion;
 }
 
 } // namespace spoolcut

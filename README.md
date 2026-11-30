@@ -117,10 +117,14 @@ Changing the rate of a populated timeline requires confirmation and can
 be undone. The original source cuts are preserved.
 
 Compatible video-only footage can conform to the timeline at an exact
-speed between 0.5× and 2×. A 25 fps clip on a 30 fps timeline plays at 1.2×.
+speed from 0.4× to 2×, inclusive. A 60 fps clip plays at 0.4× on a 24 fps
+timeline, and a 25 fps clip plays at 1.2× on a 30 fps timeline.
 Retimed clips show both nominal rates and their speed. The tooltip gives
 the exact fractions. Compatible VFR and short boundary intervals scale
-with the playback speed and produce variable-timing output. Footage with
+with the playback speed and produce variable-timing output. Export can raise the codec level or HEVC tier when the selected
+pictures and their output timing fit the new limits. Compressed pictures
+stay byte-identical. A promotion can raise playback-device requirements.
+Footage with
 audio stays at its original speed and must match the timeline's nominal
 rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 

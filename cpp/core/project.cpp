@@ -348,6 +348,8 @@ QJsonObject PlannedClip::json() const
     result.insert(QStringLiteral("timeline_start_us"), timelineStartUs);
     result.insert(QStringLiteral("duration_us"), durationUs);
     result.insert(QStringLiteral("playback_ratio"), speed.fraction());
+    if (!originalVideoDeclaration.isEmpty())
+        result.insert(QStringLiteral("original_video_declaration"), originalVideoDeclaration);
     result.insert(QStringLiteral("video_packets"), videoPackets.json());
     result.insert(QStringLiteral("audio_packets"), audioPackets.json());
     if (pcm) {
@@ -366,6 +368,8 @@ QJsonObject ExportPlan::json() const
     QJsonObject result{{QStringLiteral("clips"), entries}, {QStringLiteral("duration_us"), durationUs}};
     if (timelineFps)
         result.insert(QStringLiteral("timeline_fps"), timelineFps->json());
+    if (videoPromotion)
+        result.insert(QStringLiteral("output_video_declaration"), videoPromotion->outputDeclaration);
     return result;
 }
 

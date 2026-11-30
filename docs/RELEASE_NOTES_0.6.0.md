@@ -1,13 +1,21 @@
-# SpoolCut 0.6.0-rc.3
+# SpoolCut 0.6.0-rc.4
 
 - Every populated timeline has one fixed nominal FPS. The toolbar supports
   automatic assignment or manual selection. Rate changes preview the
   impact on clip speeds and durations and support undo and redo.
 - Compatible video-only footage can conform to the timeline at exact
-  rational ratios from 0.5× to 2× using stream copy. This includes checked
+  rational ratios from 0.4× to 2× using stream copy. This includes checked
   variable-rate sources and short boundary intervals. Retimed clips display
   their nominal rates and playback speed, with variable timing identified.
-- The HEVC Main 10 camera regression conforms from 25 to 30 fps at 6/5×.
+- Video-only timelines can automatically raise AVC or HEVC level and
+  HEVC tier within the verified envelope. SpoolCut reads codec headers
+  without decoding, checks the complete selected timeline, and applies
+  the common level and tier to the staged decoder configuration. The
+  original compressed picture packets remain byte-identical.
+- Synthetic 4K Main 10 High Tier Level 5.0 footage at 25 fps is covered
+  at 48 and 50 fps with a Level 5.1 declaration. The original camera
+  recording still needs maintainer verification at those rates.
+- The previous HEVC Main 10 camera regression conforms from 25 to 30 fps at 6/5×.
   The 35 ms interval and 30 ms tail scale proportionally. Eligible retimed
   clips can join compatible native-framerate clips without normalizing
   presentation intervals.

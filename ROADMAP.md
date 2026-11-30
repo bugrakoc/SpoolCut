@@ -109,7 +109,10 @@ passed. It retains a separate maintainer checklist and packages.
   Validate all clips before changing the rate. Preserve cuts and include
   changes in undo and redo.
 - [x] Support rational, lossless retiming for compatible video-only footage
-  at 0.5×–2×, including short boundary intervals and validated VFR.
+  at 0.4×–2×, including short boundary intervals and validated VFR.
+- Verify a common AVC or HEVC declaration for the entire video-only
+  timeline. Raise AVC or HEVC level or HEVC tier within the supported
+  profile and timing envelope, with complete packet identity checks.
 - [x] Preserve native-speed VFR and scale variable presentation timing
   proportionally when clips are retimed.
 - [x] Recognize HEVC `hev1` and AVC `avc3` with verified out-of-band

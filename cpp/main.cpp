@@ -2,6 +2,7 @@
 #include "spoolcut.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 
 #include <csignal>
@@ -67,8 +68,13 @@ int main(int argc, char **argv)
             const auto root = spoolcut::projectDirectory(args[1]);
             if (args.size() == 2)
                 printJson(spoolcut::plan(project, root, cancelled).json());
-            else
-                spoolcut::exportProject(project, root, args[2], cancelled);
+            else {
+                const auto promotion = spoolcut::exportProject(project, root, args[2], cancelled);
+                if (promotion)
+                    printJson(QJsonObject{
+                        {QStringLiteral("original_video_declarations"), QJsonArray::fromStringList(promotion->originalDeclarations)},
+                        {QStringLiteral("output_video_declaration"), promotion->outputDeclaration}});
+            }
         } else if (args.isEmpty() || (args.size() == 1 && (args[0] == QStringLiteral("-h") ||
                                                           args[0] == QStringLiteral("--help")))) {
             std::puts(usage);
