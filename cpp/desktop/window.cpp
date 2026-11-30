@@ -4,7 +4,13 @@
 #include "system_info.h"
 #include "timeline.h"
 
+#ifdef Q_OS_LINUX
+#include "appimage_launcher.h"
+#endif
+
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -79,9 +85,14 @@ class MediaRow final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        return {200, std::max(50, 2 * option.fontMetrics.height() + 16)};
+        const auto content = index.data(Qt::DisplayRole).toString();
+        auto title = option.font;
+        title.setWeight(QFont::DemiBold);
+        const auto nameWidth = QFontMetrics(title).horizontalAdvance(content.section(u'\n', 0, 0));
+        const auto detailWidth = option.fontMetrics.horizontalAdvance(content.section(u'\n', 1));
+        return {std::max(nameWidth, detailWidth) + 30, std::max(50, 2 * option.fontMetrics.height() + 16)};
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -193,8 +204,7 @@ Window::Window()
     media_->setFrameShape(QFrame::NoFrame);
     media_->setSpacing(2);
     media_->setMouseTracking(true);
-    media_->setUniformItemSizes(true);
-    media_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    media_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     media_->setItemDelegate(new MediaRow(media_));
     media_->setDragEnabled(true);
     media_->setDragDropMode(QAbstractItemView::DragOnly);
@@ -259,7 +269,12 @@ Window::Window()
     const auto repository = QStringLiteral("https://github.com/bugrakoc/SpoolCut");
     const auto helpLink = [this, help, &repository](const QString &label, const QString &path) {
         help->addAction(label, this, [this, url = QUrl(repository + path)] {
-            if (!QDesktopServices::openUrl(url))
+#ifdef Q_OS_LINUX
+            const bool opened = openDesktopUrl(url);
+#else
+            const bool opened = QDesktopServices::openUrl(url);
+#endif
+            if (!opened)
                 QMessageBox::warning(this, tr("Open link"), tr("Could not open the default browser."));
         });
     };
@@ -364,7 +379,18 @@ Window::Window()
 
     progress_->setMaximumWidth(155);
     progress_->hide();
-    statusBar()->addPermanentWidget(progress_);
+    auto *status = statusBar();
+    status->addPermanentWidget(progress_);
+    auto *copyStatus = new QAction(tr("Copy status message"), status);
+    copyStatus->setEnabled(!status->currentMessage().isEmpty());
+    status->addAction(copyStatus);
+    status->setContextMenuPolicy(Qt::ActionsContextMenu);
+    connect(status, &QStatusBar::messageChanged, copyStatus, [copyStatus](const QString &message) {
+        copyStatus->setEnabled(!message.isEmpty());
+    });
+    connect(copyStatus, &QAction::triggered, status, [status] {
+        QApplication::clipboard()->setText(status->currentMessage());
+    });
 
     connect(media_, &QListWidget::currentItemChanged, this, &Window::controls);
     connect(media_, &QListWidget::itemDoubleClicked, this, [this] { insert(selectedSource(), clipCount()); });
@@ -466,7 +492,7 @@ bool Window::openProject(const QString &path)
         editor_.open(path);
         selected_.reset();
         positionUs_ = 0;
-        timeline_->fit();
+        timeline_->setClips({});
         QStringList paths;
         for (const auto &[id, source] : editor_.project().sources)
             paths.append(source);
@@ -1290,7 +1316,6 @@ void Window::clear()
     editor_ = {};
     selected_.reset();
     positionUs_ = 0;
-    timeline_->fit();
     refresh();
 }
 

@@ -84,6 +84,7 @@ private:
     QString timingProblem_;
     double duration_ = 0;
     double position_ = 0;
+    double fitDuration_ = 0;
     double zoom_ = 1;
     double offset_ = 0;
 };

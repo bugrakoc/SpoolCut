@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.4
+# Maintainer regression checklist for 0.6.0-rc.5
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -6,64 +6,66 @@ candidate revision on both. A physical Windows 11 test is also welcome.
 For each platform, record the package, renderer, version and result. See
 the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
-## Package and diagnostics
+## Retest the rc.4 failures first
 
-- [ ] Check the package SHA-256 against the accompanying checksum. Move
-  the AppImage or extract the ZIP to a fresh path with spaces. Launch without
-  the development toolchain on PATH. Check the launcher or taskbar icon,
-  window controls, native file picker and drag and drop.
-- [ ] Open **Help → System Information** before loading media. Confirm the
-  app version and build revision match the candidate. Qt, libmpv, FFmpeg and
-  FFprobe should have versions. Missing hardware, display or renderer details
-  should read **Unknown or unavailable**. Check the privacy notice.
-- [ ] Play a clip and reopen the dialog. On Fedora, confirm OpenGL is active
-  on the NVIDIA setup and the OpenGL renderer and version agree with the
-  context. On Windows, confirm the default is software and the OpenGL
-  fields are unavailable. Check that a hardware GPU can still be listed
-  with software preview. The VM can identify itself as virtualized.
-- [ ] Compare the visible report with clipboard text after selecting **Copy
-  Information**. Confirm clipboard contents only change when copied.
-  Inspect for personal filenames, paths, user and host names, hardware
-  identifiers, addresses and raw tool output. Close the dialog immediately
-  after opening it once, reopen it and ensure it still collects normally.
-- [ ] Follow the Help links. Check the testing guide on the candidate
-  revision and confirm the issue form appears after merging. Verify the
-  reporting instructions lead to the pinned discussion after enabling it. Confirm About shows the same version.
-- [ ] On Fedora, repeat with `SPOOLCUT_QT_PREVIEW=software` and check for a
-  stable picture with no white fade. On Windows, try OpenGL only where the
-  graphics driver can provide it or record the opt-in test as skipped.
-  Check the dialog at typical display scaling and at 150% or 200% as
-  available. Test a mixed-DPI move if you have two suitable displays.
+- [ ] **AAC export and re-import.** On Fedora, reopen the project that failed
+  during “joining copied clips”, including the cut with the 46.785 s expected
+  duration if it is in that project. On Windows, repeat the export whose MOV,
+  MP4 and MKV could not be imported. Export all three formats to new files.
+  Check picture, sound, the join and the tail in VLC. In a new SpoolCut project,
+  import each export and check that the bin shows **AAC-LC**. Append each one
+  on its own, play across the internal join and export it again. Include
+  a join where a video cut falls between AAC frames.
+- [ ] **Native 24-bit PCM.** Import the exact camera MOV that produced
+  “output video decoder configuration changed”. Export it by itself to MOV
+  and MKV. If a second compatible PCM clip is available, trim at a safe cut
+  and repeat across a join. Check video, audio and duration, then import both
+  exports. Check that MP4 is disabled with a reason and that attempting to
+  add AAC-LC to the PCM timeline leaves the AAC source in the bin.
+- [ ] **Help links.** From the Fedora AppImage, click **Documentation**,
+  **Report a Bug**, **Submit a Compatibility Report** and **GitHub Repository**.
+  Each should open in the default browser. Check that the compatibility
+  guide URL contains the build revision. Repeat one link on Windows.
+- [ ] **Windows virtualization.** In the same QEMU Windows 11 VM, check
+  **Help → System Information** for **Virtual machine (QEMU/KVM)**.
+  Confirm preview still defaults to software and the report exposes no
+  raw hardware identifiers.
+- [ ] **Media bin scrollbar.** Import a file with a long name, then narrow
+  the bin until the horizontal scrollbar appears. Scroll far enough to
+  read the complete filename and codec/FPS line. Widen the bin or remove
+  the long row and check that the scrollbar disappears when all text fits.
+- [ ] **Trim at a fixed zoom.** On a multi-clip timeline, shorten a clip
+  at a safe cut and extend it again. Repeat on both edges and at a zoomed
+  and panned position. The time ruler must keep the same pixels per second.
+  Undo and redo the trim, then check that **Fit**, zoom buttons and
+  Ctrl+wheel can still change the scale.
+- [ ] **Copy status.** Trigger a failed import or an incompatible timeline
+  edit. Right-click the bottom status bar, choose **Copy status message**,
+  and paste into a text editor. Check that the entire message is present,
+  including any text clipped by the window. Ctrl+C on the timeline should
+  still copy the selected clip.
 
-## Editing, preview and export
+## Package and editing smoke checks
 
-- [ ] Do all eleven [basic checks](TESTING.md#test-spoolcut-in-five-minutes)
-  with two compatible clips. Include the known HEVC recording on Windows
-  and, on Fedora, the project that previously failed with 46.795 s vs
-  46.785 s. Verify picture, sound and tail duration in VLC or another player.
-- [ ] Play through several joins in the default renderer. Note stutters
-  or glitches and retest the known joins in Fedora software preview.
-- [ ] Reopen a known 0.4.0 project and confirm its clip order and cuts. Save
-  and reopen paths with spaces and Unicode. Compare expected and exported
-  content across joins.
-- [ ] Repeat with a compatible MKV and MP4 or MOV on one timeline. Check
-  that AAC-LC appears in the media bin. Export as MKV, MP4 and MOV, then
-  verify picture, sound and joins in VLC or another regular player.
-- [ ] Import your native 24-bit PCM MOV and another compatible PCM clip.
-  Trim at a safe video cut and play through a join. Export to MKV and MOV.
-  Confirm that MP4 is disabled with a reason and that adding an AAC-LC
-  clip to the PCM timeline is rejected while both items stay in the bin.
-- [ ] Rename a source while the project is closed, then reopen. Confirm
-  the missing styling in the bin and timeline and the relink message in
-  preview. Relink and confirm the existing window resumes playback.
-  Repeat with a source that disappears before playback reaches its join.
-- [ ] Cancel an export after it starts and confirm that no final output or
-  staging files remain. Attempt export to a pre-existing destination and
-  confirm the existing file is preserved. On the Windows VM, repeat export
-  to the previously tested VirtIO share if available.
-
+- [ ] Verify the SHA-256, then launch the relocated AppImage or the freshly
+  extracted ZIP from a path with spaces. Confirm **About** and **System
+  Information** show 0.6.0-rc.5 and that System Information shows the
+  download's build revision. Check the icon, native picker and drag and drop.
+- [ ] Check the default renderer on both platforms and repeat playback on
+  Fedora with `SPOOLCUT_QT_PREVIEW=software`. Verify **Copy Information**
+  matches the report. Windows OpenGL stays optional for the QEMU VM.
+- [ ] Open a known 0.4.0 project. Verify cuts, undo and redo, playback
+  across joins, then save and reopen with spaces and Unicode in the path.
+- [ ] Reopen with a moved source and relink it. Repeat when a source
+  disappears before playback reaches its join.
+- [ ] Cancel an export after staging begins and check that no export or
+  temporary files remain. Check that exporting to an existing path
+  preserves that file. Try the Windows VirtIO share if available.
 
 ## Timeline FPS, video-only retiming and VFR
+
+These checks were deferred in rc.4. Run them after the three editing and
+status-bar checks above.
 
 - [ ] Import the supplied HEVC Main 10 `hev1` MP4. The media bin should
   show nominal 25 fps and irregular timing. Add it to an empty timeline
@@ -119,6 +121,10 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
 is available on the preserved checkpoint.
+
+Record each result as pass, partial, fail or skipped. For an export or
+re-import problem, include the input container and codecs, FPS, clip and
+cut, output container, and the copied status message.
 
 For a local source build, run the camera regression with the supplied file:
 

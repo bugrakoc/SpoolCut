@@ -89,7 +89,8 @@ struct Packet {
 };
 
 std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
-                                int rate, int blockSize, bool matroska);
+                                int rate, int blockSize, bool matroska, TimeBase videoBase = {1, 1},
+                                const std::map<qint64, qsizetype> &aacCuts = {});
 
 struct CodecLimits {
     int level;

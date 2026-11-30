@@ -60,6 +60,12 @@ void Timeline::setClips(std::vector<PreviewClip> clips, const QString &timingPro
             safePoints_.push_back(duration_ + point);
         duration_ += clip.duration;
     }
+    if (duration_ == 0 || !hasTiming()) {
+        fitDuration_ = 0;
+        zoom_ = 1;
+    } else if (fitDuration_ == 0) {
+        fitDuration_ = duration_;
+    }
     position_ = std::min(position_, duration_);
     cancelDrag();
     clampOffset();
@@ -86,7 +92,7 @@ void Timeline::setPosition(double seconds, bool follow)
 
 double Timeline::scale() const
 {
-    return std::max(1.0, width() - 2 * margin) * zoom_ / std::max(0.001, duration_);
+    return std::max(1.0, width() - 2 * margin) * zoom_ / std::max(0.001, fitDuration_ > 0 ? fitDuration_ : duration_);
 }
 
 double Timeline::xAt(double seconds) const { return margin + (seconds - offset_) * scale(); }
@@ -111,6 +117,7 @@ void Timeline::zoomAt(double factor, double x)
 
 void Timeline::fit()
 {
+    fitDuration_ = hasTiming() ? duration_ : 0;
     zoom_ = 1;
     offset_ = 0;
     update();

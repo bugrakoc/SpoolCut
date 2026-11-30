@@ -99,6 +99,21 @@ QString videoTimestamps(const Media &media, const PlannedClip &clip, qint64 dela
     return filter;
 }
 
+QString aacTimestamps(const Media &media, const PlannedClip &clip, bool prescale)
+{
+    const auto &samples = media.audioSamplePts;
+    const auto first = static_cast<size_t>(clip.audioPackets.start);
+    const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
+    auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{samples[first]} - origin, u"AAC offset overflows"_s));
+    for (auto i = first + 1; i < static_cast<size_t>(clip.audioPackets.end); ++i) {
+        const auto gap = Wide{samples[i]} - samples[i - 1] - 1024;
+        if (gap > 0)
+            pts += u"+gte(N\\,%1)*%2"_s.arg(i - first).arg(checkedTicks(gap, u"AAC gap overflows"_s));
+    }
+    return u",setts=ts=%1:duration=1024:time_base=1/%2%3"_s.arg(pts).arg(media.audioRate)
+        .arg(prescale ? u":prescale=1"_s : QString{});
+}
+
 void writeClip(const Media &media, const PlannedClip &clip, const QString &output,
                QCryptographicHash &pcmHash, bool settsPrescale, qint64 videoDelay, const Cancel &cancel)
 {
@@ -125,18 +140,8 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
     args << u"-bsf:v"_s << videoFilter;
     if (media.audio) {
         args << u"-map"_s << (clip.pcm ? u"1:a:0"_s : u"0:%1"_s.arg(media.audio->index));
-        if (!clip.pcm) {
-            auto audioFilter = selectPackets(clip.audioPackets);
-            if (!media.audioSamplePts.empty()) {
-                const auto start = media.audioSamplePts[static_cast<size_t>(clip.audioPackets.start)];
-                const auto origin = nearestSample(media.videoBase, clip.clip.inPts, media.audioRate);
-                const auto pts = u"%1+N*1024"_s.arg(checkedTicks(Wide{start} - origin, u"AAC offset overflows"_s));
-                audioFilter += u",setts=ts=%1:duration=1024:time_base=1/%2"_s.arg(pts).arg(media.audioRate);
-                if (settsPrescale)
-                    audioFilter += u":prescale=1"_s;
-            }
-            args << u"-bsf:a"_s << audioFilter;
-        }
+        if (!clip.pcm)
+            args << u"-bsf:a"_s << (selectPackets(clip.audioPackets) + aacTimestamps(media, clip, settsPrescale));
     }
 
     // Fragmentation preserves AAC timing without source priming or inferred
@@ -285,7 +290,7 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
                 }
             }
             if (source.audio && !clip.pcm) {
-                const auto audioBase = source.audioSamplePts.empty() ? source.audioBase : TimeBase{1, source.audioRate};
+                const TimeBase audioBase{1, source.audioRate};
                 verifyPackets(source.audioPackets, clip.audioPackets, audioBase, start,
                               clip.timelineStartUs, streams[1], audioOffset, u"audio"_s, bases[1],
                               matroska ? 1001 : micros(bases[1], 2), source.audioSamplePts);
@@ -439,10 +444,7 @@ std::optional<CodecPromotion> exportProject(const Project &project, const QStrin
             require(format.unavailableReason.isEmpty(), format.unavailableReason);
     }
     bool settsPrescale = false;
-    if (!reference.audio || (reference.pcmBlockSize == 0 &&
-            std::any_of(prepared.sources.begin(), prepared.sources.end(), [](const auto &entry) {
-                return !entry.second.audioSamplePts.empty();
-            }))) {
+    if (reference.pcmBlockSize == 0) {
         // Newer setts evaluates expressions in input ticks by default.
         // This expression uses sample ticks, which were the older default.
         const auto help = runTool(u"ffmpeg"_s, {u"-hide_banner"_s, u"-h"_s, u"bsf=setts"_s}, cancel, ToolOutput::Standard);
@@ -522,16 +524,18 @@ std::optional<CodecPromotion> exportProject(const Project &project, const QStrin
              << u"-video_track_timescale"_s << QString::number(extension == u"mov"_s ? 60'000 : stagingVideoTimescale)
              << u"-use_editlist"_s << u"1"_s
              << u"-tag:v"_s << (reference.video.parameter(u"codec_name"_s) == u"h264"_s ? u"avc1"_s : u"hvc1"_s);
-        const auto &first = prepared.plan.clips.front();
-        if (reference.audio && !first.pcm) {
+        if (reference.audio && reference.pcmBlockSize == 0) {
+            // A flat ISO edit list can trim the last AAC packet after a
+            // leading offset. Fragments preserve the offset and packet.
+            const auto &first = prepared.plan.clips.front();
             const auto ordinal = static_cast<size_t>(first.audioPackets.start);
-            const bool normalized = !reference.audioSamplePts.empty();
-            const auto audioBase = normalized ? TimeBase{1, reference.audioRate} : reference.audioBase;
-            const auto audioStart = normalized ? reference.audioSamplePts[ordinal] : *reference.audioPackets[ordinal].pts;
-            if (compare(audioBase, audioStart, reference.videoBase, first.clip.inPts) > 0) {
-                // A flat ISO edit list with a leading AAC offset can trim the
-                // final AAC frame. Fragments preserve both the offset and frame.
-                args << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s;
+            if (compare({1, reference.audioRate}, reference.audioSamplePts[ordinal],
+                        reference.videoBase, first.clip.inPts) > 0) {
+                // Some FFmpeg builds cannot infer AAC frame size from the
+                // staging header. Supply packet durations explicitly and
+                // let full packet and timing verification gate publication.
+                args << u"-loglevel"_s << u"error"_s << u"-bsf:a"_s << u"setts=duration=1024"_s
+                     << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s;
             }
         }
     }

@@ -1,4 +1,14 @@
-# SpoolCut 0.6.0-rc.4
+# SpoolCut 0.6.0-rc.5
+
+- AAC-LC exports with short audio gaps at safe video cuts can be re-imported.
+  Fragmented MOV and MP4 export verifies the copied AAC timing and payloads.
+- HEVC with 24-bit PCM can export when the muxer rewrites advisory HEVC
+  configuration fields and the decoder parameters and packet bytes match.
+- The media bin scrolls horizontally for long filenames and metadata.
+  The populated timeline keeps its scale when clips are trimmed.
+  Right-click the status bar to copy the current message.
+- AppImage Help links use the host desktop browser. System Information
+  recognizes more QEMU/KVM setups on Windows.
 
 - Every populated timeline has one fixed nominal FPS. The toolbar supports
   automatic assignment or manual selection. Rate changes preview the

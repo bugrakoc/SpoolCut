@@ -24,7 +24,9 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSysInfo>
+#include <QScrollBar>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QWindow>
@@ -214,6 +216,36 @@ private slots:
         QCOMPARE(trimmed[0][2].toDouble(), 1);
     }
 
+    void mediaBinAndStatus()
+    {
+        Window window;
+        window.show();
+        auto *bin = window.findChild<QListWidget *>();
+        QVERIFY(bin);
+        bin->addItem("Short");
+        QTRY_COMPARE(bin->horizontalScrollBar()->maximum(), 0);
+        bin->addItem(QString(150, u'W') + QStringLiteral("\n1920 × 1080 · HEVC / AAC-LC · 25 fps"));
+        QTRY_VERIFY(bin->horizontalScrollBar()->maximum() > 0);
+        delete bin->takeItem(1);
+        QTRY_COMPARE(bin->horizontalScrollBar()->maximum(), 0);
+
+        auto *status = window.statusBar();
+        const auto actions = status->actions();
+        QCOMPARE(actions.size(), 1);
+        auto *copy = actions.front();
+        status->clearMessage();
+        QVERIFY(!copy->isEnabled());
+        const auto message = QStringLiteral("First line\nSecond line");
+        status->showMessage(message);
+        QVERIFY(copy->isEnabled());
+        auto *clipboard = QApplication::clipboard();
+        clipboard->setText(QStringLiteral("Previous clipboard contents"));
+        if (clipboard->text() == QStringLiteral("Previous clipboard contents")) {
+            copy->trigger();
+            QCOMPARE(clipboard->text(), message);
+        }
+    }
+
     void editingKeepsPreviewResponsive()
     {
         QTemporaryDir directory;
@@ -231,9 +263,11 @@ private slots:
 
         auto *timeline = window.timeline();
         timeline->fit();
+        const auto pixelsPerSecond = timeline->xAt(1) - timeline->xAt(0);
         QTest::mousePress(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(timeline->xAt(0.02), 66));
         QTest::mouseRelease(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(timeline->xAt(1.0), 66));
         QCOMPARE(timeline->duration(), 7.0);
+        QCOMPARE(timeline->xAt(1) - timeline->xAt(0), pixelsPerSecond);
         window.scrub(2.0);
         QAction *split = nullptr;
         for (auto *action : window.menuBar()->findChildren<QAction *>()) {

@@ -1,13 +1,16 @@
 #include "appimage_launcher.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QUrl>
 
 namespace {
 constexpr auto managed = "X-SpoolCut-AppImage=true";
@@ -98,4 +101,30 @@ QString registerAppImageLauncher() {
     if (!installed.isEmpty() && installed != QDir(data).filePath(desktopEntryPath()))
         return {};
     return installAppImageLauncher(image.absoluteFilePath(), data);
+}
+
+bool openDesktopUrl(const QUrl &url)
+{
+    if (!qEnvironmentVariableIsSet("SPOOLCUT_APPIMAGE_ENV"))
+        return QDesktopServices::openUrl(url);
+
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (const auto &key : {QStringLiteral("LD_LIBRARY_PATH"), QStringLiteral("QT_PLUGIN_PATH"),
+                            QStringLiteral("QT_QPA_PLATFORMTHEME")}) {
+        const auto saved = QStringLiteral("SPOOLCUT_HOST_") + key;
+        if (environment.contains(saved))
+            environment.insert(key, environment.value(saved));
+        else
+            environment.remove(key);
+        environment.remove(saved);
+    }
+    environment.remove(QStringLiteral("SPOOLCUT_APPIMAGE_ENV"));
+    environment.remove(QStringLiteral("APPIMAGE"));
+    environment.remove(QStringLiteral("APPDIR"));
+
+    QProcess opener;
+    opener.setProgram(QStringLiteral("xdg-open"));
+    opener.setArguments({url.toString(QUrl::FullyEncoded)});
+    opener.setProcessEnvironment(environment);
+    return opener.startDetached();
 }

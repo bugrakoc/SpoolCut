@@ -67,6 +67,11 @@ void matroskaSampleClock()
         require(samples[i] == static_cast<qint64>(i) * 1024, u"laced AAC must use the sample clock"_s);
     packets.back().pts = 176;
     rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"continuous sample clock"_s);
+    const auto joined = sampleClock(packets, {1, 1000}, 48000, 0, true, {1, 1000}, {{172, 1}});
+    require(joined[7] == 7 * 1024 && joined[8] == 176 * 48,
+            u"AAC may restart at a safe video cut"_s);
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true, {1, 1000}, {{220, 1}}); },
+            u"safe AAC join"_s);
     packets.back().pts = 171;
     packets[7].pts = 155;
     rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"lace duration"_s);

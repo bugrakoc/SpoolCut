@@ -178,6 +178,18 @@ HevcConfiguration hevcConfiguration(const QByteArray &data)
         }
     }
     require(pos == data.size(), u"unexpected data after HEVC arrays"_s);
+    // A muxer can rewrite reserved bits, clear advisory cadence fields,
+    // and clear the parallelism hint when spatial segmentation is unspecified.
+    result.header[13] = static_cast<char>(byte(13) & 0x0f);
+    result.header[15] = static_cast<char>(byte(15) & 0x03);
+    result.header[16] = static_cast<char>(byte(16) & 0x03);
+    result.header[17] = static_cast<char>(byte(17) & 0x07);
+    result.header[18] = static_cast<char>(byte(18) & 0x07);
+    if (result.header[13] == 0 && byte(14) == 0)
+        result.header[15] = 0;
+    result.header[19] = 0;
+    result.header[20] = 0;
+    result.header[21] = static_cast<char>(byte(21) & 0x3f);
     // Matroska can reorder hvcC arrays or normalize their completeness flags.
     std::sort(result.nals.begin(), result.nals.end());
     return result;
@@ -204,6 +216,27 @@ void checkAvcConfiguration(const QByteArray &data)
     sets(byte(pos++), 8);
 }
 
+bool hasLcAudioConfig(const Stream &audio)
+{
+    // Some fragmented ISO files leave FFprobe's decoded profile unset.
+    // Recognize the compact MPEG-4 LC configuration and the common sync
+    // extension that explicitly disables SBR.
+    const auto config = decodeExtradata(audio.parameters.value(u"extradata"_s).toString());
+    if (config.size() != 2 && config.size() != 5)
+        return false;
+    const auto byte = [&](qsizetype i) { return static_cast<unsigned char>(config[i]); };
+    constexpr std::array rates{96000, 88200, 64000, 48000, 44100, 32000, 24000,
+                               22050, 16000, 12000, 11025, 8000, 7350};
+    const auto frequency = static_cast<size_t>(((byte(0) & 7) << 1) | (byte(1) >> 7));
+    const int channelConfig = (byte(1) >> 3) & 15;
+    return (byte(0) >> 3) == 2 && frequency < rates.size() &&
+           audio.parameters.value(u"sample_rate"_s).toString().toInt() == rates[frequency] &&
+           channelConfig > 0 && channelConfig <= 7 &&
+           audio.parameters.value(u"channels"_s).toInt() == (channelConfig == 7 ? 8 : channelConfig) &&
+           (byte(1) & 7) == 0 &&
+           (config.size() == 2 || config.sliced(2) == QByteArray::fromHex("56e500"));
+}
+
 int hexDigit(char c)
 {
     if (c >= '0' && c <= '9')
@@ -219,16 +252,21 @@ int hexDigit(char c)
 
 // Matroska timestamps may round an entire continuous sample clock to milliseconds.
 std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase base,
-                                int rate, int blockSize, bool matroska)
+                                int rate, int blockSize, bool matroska,
+                                TimeBase videoBase, const std::map<qint64, qsizetype> &aacCuts)
 {
     const Wide denominator = base.denominator;
     const Wide step = Wide{base.numerator} * rate;
     const Wide error = matroska ? step / 2 : 0;
+    const Wide videoPrecision = Wide{2} * videoBase.denominator;
+    const auto videoRounding = matroska
+        ? (Wide{videoBase.numerator} * rate + videoPrecision - 1) / videoPrecision
+        : Wide{0};
     const auto floor = [](Wide value, Wide divisor) {
         const auto quotient = value / divisor;
         return value % divisor < 0 ? quotient - 1 : quotient;
     };
-    const Wide first = Wide{*packets.front().pts} * step;
+    Wide first = Wide{*packets.front().pts} * step;
     Wide lower = -floor(error - first, denominator);
     Wide upper = floor(first + error, denominator);
     Wide count = 0;
@@ -237,6 +275,13 @@ std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase bas
     QString blockPosition;
     std::vector<qint64> result;
     result.reserve(packets.size() + 1);
+    size_t runStart = 0;
+    auto cut = aacCuts.begin();
+    const auto finishRun = [&] {
+        const auto origin = std::clamp(floor(first + denominator / 2, denominator), lower, upper);
+        for (auto i = runStart; i < result.size(); ++i)
+            result[i] = checkedTicks(origin + result[i], u"audio sample timestamp overflows"_s);
+    };
     for (const auto &packet : packets) {
         const auto observed = Wide{*packet.pts} * step;
         if (matroska && !packet.position.isEmpty() && packet.position == blockPosition) {
@@ -245,9 +290,28 @@ std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase bas
             const auto delta = observed - blockObserved - (count - blockSamples) * denominator;
             require(delta >= -2 * step && delta <= 2 * step, u"Matroska lace duration does not match its audio samples"_s);
         } else {
-            lower = std::max(lower, -floor(error - observed, denominator) - count);
-            upper = std::min(upper, floor(observed + error, denominator) - count);
-            require(lower <= upper, u"audio timestamps do not match a continuous sample clock"_s);
+            const auto packetLower = -floor(error - observed, denominator);
+            const auto packetUpper = floor(observed + error, denominator);
+            if (packetLower - count > upper && blockSize == 0 && !aacCuts.empty()) {
+                // A cut can leave less than one AAC frame on each side with
+                // no packet. Match the gap to a safe video boundary, using
+                // only the quantization error of the Matroska video clock.
+                const auto earliest = std::max(lower + count, packetLower - 1024) - videoRounding;
+                const auto latest = std::min(packetUpper, upper + count + 1024) + videoRounding;
+                while (cut != aacCuts.end() && nearestSample(videoBase, cut->first, rate) < earliest)
+                    ++cut;
+                if (cut != aacCuts.end() && nearestSample(videoBase, cut->first, rate) <= latest) {
+                    finishRun();
+                    runStart = result.size();
+                    first = observed;
+                    lower = packetLower;
+                    upper = packetUpper;
+                    count = 0;
+                }
+            }
+            lower = std::max(lower, packetLower - count);
+            upper = std::min(upper, packetUpper - count);
+            require(lower <= upper, u"audio timestamps do not match a continuous sample clock or a safe AAC join"_s);
             blockObserved = observed;
             blockSamples = count;
             blockPosition = packet.position;
@@ -265,10 +329,8 @@ std::vector<qint64> sampleClock(const std::vector<Packet> &packets, TimeBase bas
         result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
         count += samples;
     }
-    const auto origin = std::clamp(floor(first + denominator / 2, denominator), lower, upper);
     result.push_back(checkedTicks(count, u"audio sample count overflows"_s));
-    for (auto &sample : result)
-        sample = checkedTicks(origin + sample, u"audio sample timestamp overflows"_s);
+    finishRun();
     return result;
 }
 
@@ -423,8 +485,13 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     const auto codec = isAvc ? VideoCodec::H264 : VideoCodec::Hevc;
     const auto audioCodec = audio ? audio->parameter(u"codec_name"_s) : QString{};
     const bool pcm = audioCodec == u"pcm_s24le"_s;
-    require(!audio || pcm || (audioCodec == u"aac"_s && audio->parameter(u"profile"_s) == u"LC"_s),
-            u"expected AAC-LC audio or 24-bit little-endian PCM, found %1"_s.arg(audioCodec));
+    if (audio && !pcm) {
+        const auto profile = audio->parameters.value(u"profile"_s).toString();
+        require(audioCodec == u"aac"_s &&
+                    (profile == u"LC"_s || (profile.isEmpty() && hasLcAudioConfig(*audio))),
+                u"expected AAC-LC audio or 24-bit little-endian PCM, found %1"_s.arg(audioCodec));
+        audio->parameters.insert(u"profile"_s, u"LC"_s);
+    }
     const auto channels = audio ? audio->parameters.value(u"channels"_s).toInt() : 0;
     if (pcm) {
         require(channels == 1 || channels == 2, u"24-bit PCM must be mono or stereo"_s);
@@ -505,8 +572,8 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     if (!audio && !matroska && video->startPts && video->durationTicks && *video->durationTicks > 0)
         end = checkedTicks(Wide{*video->startPts} + *video->durationTicks, u"video track end overflows"_s);
     const int blockSize = pcm ? 3 * channels : 0;
-    auto samplePts = audio && (pcm || matroska) ? sampleClock(audioPackets, audioBase, rate, blockSize, matroska)
-                                     : std::vector<qint64>{};
+    auto samplePts = audio ? sampleClock(audioPackets, audioBase, rate, blockSize, matroska, videoBase, cuts)
+                           : std::vector<qint64>{};
     Media media{path, sourcePath, demuxer, identity, std::move(*video), std::move(audio), videoBase, audioBase,
                 frameDenominator == 0 ? 0 : frameNumerator / frameDenominator, rate, blockSize, std::move(samplePts),
                 std::move(videoPackets), std::move(audioPackets), std::move(cuts), end, {}, FrameTiming::Unknown, {}};

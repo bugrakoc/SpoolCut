@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export SPOOLCUT_APPIMAGE_ENV=1
+# Preserve the desktop's values for programs launched outside the bundle.
+unset SPOOLCUT_HOST_LD_LIBRARY_PATH SPOOLCUT_HOST_QT_PLUGIN_PATH SPOOLCUT_HOST_QT_QPA_PLATFORMTHEME
+[ "${LD_LIBRARY_PATH+x}" != x ] || export SPOOLCUT_HOST_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+[ "${QT_PLUGIN_PATH+x}" != x ] || export SPOOLCUT_HOST_QT_PLUGIN_PATH="$QT_PLUGIN_PATH"
+[ "${QT_QPA_PLATFORMTHEME+x}" != x ] || export SPOOLCUT_HOST_QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME"
 export LD_LIBRARY_PATH="$base/lib"
 export QT_PLUGIN_PATH="$base/plugins"
 if [ "${1:-}" = "--cli" ]; then

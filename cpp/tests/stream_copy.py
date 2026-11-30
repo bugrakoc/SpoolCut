@@ -6,6 +6,8 @@ import contextlib
 import json
 import os
 import re
+import shlex
+import shutil
 from pathlib import Path
 import signal
 import subprocess
@@ -204,6 +206,56 @@ def mixed_containers(root, cli):
             run(cli, "export", project, output)
             verify_output(output, plan, source_packets, expected, aligned=False)
 
+    aac_roundtrip(root, cli)
+
+
+def aac_roundtrip(root, cli):
+    source = root / "AAC source.mp4"
+    fixture(source, "hevc", 0, 30000)
+    cuts = cli_json(cli, "inspect", source)["safe_in_pts"]
+    project = root / "two cuts.json"
+    save_project(project, {"a": source.name},
+                 [clip("a", *cuts[1:3]), clip("a", *cuts[2:4])])
+    for extension in ("mkv", "mov", "mp4"):
+        output = root / f"with AAC cut gap.{extension}"
+        run(cli, "export", project, output)
+        info = cli_json(cli, "inspect", output)
+        assert info["audio_codec"] == "aac"
+        assert len(info["safe_in_pts"]) == 2
+        audio = packets(output, "a:0")
+        assert max(Decimal(after["pts_time"]) - Decimal(before["pts_time"])
+                   for before, after in zip(audio, audio[1:])) > Decimal("0.04")
+
+        roundtrip = root / f"roundtrip {extension}.json"
+        save_project(roundtrip, {"a": output.name},
+                     [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
+        copied = root / f"copied {extension}.mp4"
+        run(cli, "export", roundtrip, copied)
+        for track in ("v:0", "a:0"):
+            assert [p["data_hash"] for p in packets(output, track)] == [
+                p["data_hash"] for p in packets(copied, track)
+            ]
+        if extension == "mp4" and os.name != "nt":
+            # Under a short probe, the container still provides the AAC
+            # config, while FFprobe can omit the decoded profile.
+            ffprobe = shutil.which("ffprobe")
+            assert ffprobe
+            wrapper = root / "short-probe"
+            wrapper.write_text(
+                f'#!/bin/sh\ncase " $* " in *" -show_streams "*) set -- -probesize 32 -analyzeduration 1 "$@";; esac\n'
+                f'exec {shlex.quote(ffprobe)} "$@"\n', encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            previous = os.environ.get("SPOOLCUT_FFPROBE")
+            os.environ["SPOOLCUT_FFPROBE"] = str(wrapper)
+            try:
+                assert cli_json(cli, "inspect", output)["audio_codec"] == "aac"
+            finally:
+                if previous is None:
+                    del os.environ["SPOOLCUT_FFPROBE"]
+                else:
+                    os.environ["SPOOLCUT_FFPROBE"] = previous
+
 
 def pcm_samples(path):
     # Decode the packaged output as signed 24-bit PCM for a byte-exact check.
@@ -222,6 +274,14 @@ def pcm(root, cli):
         run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=25:duration=3",
             "-f", "lavfi", "-i", "aevalsrc=sin(1000*t)|sin(1500*t):s=48000:d=3",
             *encoder, "-threads:v", "1", "-c:a", "pcm_s24le", "-video_track_timescale", "12800", a)
+        if codec == "main10":
+            # Camera MOVs can fill in cadence hints in hvcC. FFmpeg clears
+            # them when remuxing, while copying all parameter-set bytes.
+            payload = bytearray(a.read_bytes())
+            config = payload.index(b"hvcC\x01") + 4
+            payload[config + 19:config + 21] = (25 * 256).to_bytes(2, "big")
+            payload[config + 21] |= 0x40
+            a.write_bytes(payload)
         run("ffmpeg", "-v", "error", "-i", a, "-c", "copy", b)
         ia, ib = [cli_json(cli, "inspect", path) for path in (a, b)]
         assert ia["audio_codec"] == ib["audio_codec"] == "pcm_s24le"

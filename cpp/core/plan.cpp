@@ -22,8 +22,10 @@ void checkStreams(const Stream &reference, const Stream &other, bool verifiedVid
     auto fields = reference.parameters.keys();
     fields += other.parameters.keys();
     for (const auto &field : fields) {
-        // Import has already validated the permitted codec tags for this demuxer.
+        // Import validates codec tags. AAC sample format describes the
+        // decoder's output and can be unavailable in a fragmented file.
         if (field == u"codec_tag_string"_s || field == u"coded_width"_s || field == u"coded_height"_s ||
+            (codec == u"aac"_s && field == u"sample_fmt"_s) ||
             (verifiedVideo && (field == u"level"_s || field == u"profile"_s || field == u"pix_fmt"_s ||
                                field == u"field_order"_s || field == u"extradata"_s)))
             continue;
@@ -62,47 +64,34 @@ namespace {
 
 PacketRange planAudio(const Media &media, const Clip &clip)
 {
-    if (!media.audioSamplePts.empty()) {
-        const auto &samples = media.audioSamplePts;
-        const TimeBase base{1, media.audioRate};
-        const auto start = std::partition_point(samples.begin(), std::prev(samples.end()), [&](qint64 pts) {
-            return compare(base, pts, media.videoBase, clip.inPts) < 0;
-        });
-        const auto end = std::partition_point(samples.begin(), std::prev(samples.end()), [&](qint64 pts) {
-            return compare(base, Wide{pts} + 1024, media.videoBase, clip.outPts) <= 0;
-        });
-        require(end > start, u"clip contains no complete AAC frame"_s);
-        require(compare(base, Wide{*start} - 1024, media.videoBase, clip.inPts) <= 0 &&
-                    compare(base, Wide{*end} + 1024, media.videoBase, clip.outPts) >= 0,
-                u"selected audio does not cover the clip within one AAC frame"_s);
-        const auto first = start - samples.begin();
-        const auto last = end - samples.begin();
-        require(std::all_of(media.audioPackets.begin() + first, media.audioPackets.begin() + last,
-                            [](const Packet &packet) { return packet.usable; }),
-                u"selected audio contains discard flags, corrupt packets, or packet side data"_s);
-        return {first, last};
-    }
-    const auto &packets = media.audioPackets;
-    const auto compareAudio = [&](Wide a, qint64 v) { return compare(media.audioBase, a, media.videoBase, v); };
-    const Wide frame = media.audioFrameTicks;
-    const auto start = std::partition_point(packets.begin(), packets.end(), [&](const Packet &packet) {
-        return compareAudio(*packet.pts, clip.inPts) < 0;
+    const auto &samples = media.audioSamplePts;
+    const TimeBase base{1, media.audioRate};
+    const auto start = std::partition_point(samples.begin(), std::prev(samples.end()), [&](qint64 pts) {
+        return compare(base, pts, media.videoBase, clip.inPts) < 0;
     });
-    const auto end = std::partition_point(packets.begin(), packets.end(), [&](const Packet &packet) {
-        return compareAudio(Wide{*packet.pts} + frame, clip.outPts) <= 0;
+    const auto end = std::partition_point(samples.begin(), std::prev(samples.end()), [&](qint64 pts) {
+        return compare(base, Wide{pts} + 1024, media.videoBase, clip.outPts) <= 0;
     });
     require(end > start, u"clip contains no complete AAC frame"_s);
-    Wide nextPts = *start->pts;
-    require(compareAudio(nextPts - frame, clip.inPts) <= 0,
-            u"audio starts more than one AAC frame after in_pts"_s);
-    for (auto packet = start; packet != end; ++packet) {
-        require(packet->usable && packet->duration == media.audioFrameTicks && *packet->pts == nextPts,
-                u"selected audio contains a gap, a partial AAC frame, or packet side data"_s);
-        nextPts += frame;
+    require(compare(base, Wide{*start} - 1024, media.videoBase, clip.inPts) <= 0 &&
+                compare(base, Wide{*std::prev(end)} + 2048, media.videoBase, clip.outPts) >= 0,
+            u"selected audio does not cover the clip within one AAC frame"_s);
+    const auto first = start - samples.begin();
+    const auto last = end - samples.begin();
+    for (auto i = first; i < last; ++i) {
+        const auto &packet = media.audioPackets[static_cast<size_t>(i)];
+        if (media.demuxer == u"mov"_s) {
+            // A flat ISO sample table can fold the gap before the next
+            // run into the preceding sample's container duration.
+            const auto next = static_cast<size_t>(i) + 1;
+            const auto expected = Wide{samples[next]} - samples[static_cast<size_t>(i)];
+            require(packet.duration && (*packet.duration == media.audioFrameTicks ||
+                        compare(media.audioBase, *packet.duration, base, expected) == 0),
+                    u"selected audio contains a partial AAC frame"_s);
+        }
+        require(packet.usable, u"selected audio contains discard flags, corrupt packets, or packet side data"_s);
     }
-    require(compareAudio(nextPts + frame, clip.outPts) >= 0,
-            u"audio ends more than one AAC frame before out_pts"_s);
-    return {start - packets.begin(), end - packets.begin()};
+    return {first, last};
 }
 
 std::pair<PacketRange, PcmRange> planPcm(const Media &media, const Clip &clip)
