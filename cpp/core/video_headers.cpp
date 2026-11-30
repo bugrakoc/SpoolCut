@@ -437,35 +437,39 @@ struct Box {
     qint64 end;
 };
 
-Box childBox(QFile &file, Box parent, QByteArrayView name)
+std::vector<Box> childBoxes(QFile &file, Box parent, QByteArrayView name)
 {
-    std::optional<Box> found;
-    require(parent.payload <= parent.end && file.seek(parent.payload), u"invalid staged MP4 box offset"_s);
+    std::vector<Box> found;
+    require(parent.payload <= parent.end && file.seek(parent.payload), u"invalid ISO media box offset"_s);
     while (file.pos() < parent.end) {
         const auto begin = file.pos();
-        require(parent.end - begin >= 8, u"truncated staged MP4 box"_s);
+        require(parent.end - begin >= 8, u"truncated ISO media box"_s);
         const auto header = file.read(8);
-        require(header.size() == 8, u"could not read staged MP4 box header"_s);
+        require(header.size() == 8, u"could not read ISO media box header"_s);
         const QByteArrayView type = QByteArrayView(header).sliced(4, 4);
         quint64 size = unsignedAt(header, 0, 4);
         if (size == 1) {
-            require(parent.end - begin >= 16, u"truncated extended staged MP4 box"_s);
+            require(parent.end - begin >= 16, u"truncated extended ISO media box"_s);
             const auto extension = file.read(8);
             size = (quint64{unsignedAt(extension, 0, 4)} << 32) | unsignedAt(extension, 4, 4);
         } else if (size == 0) {
             size = static_cast<quint64>(parent.end - begin);
         }
         require(size >= static_cast<quint64>(file.pos() - begin) &&
-                    size <= static_cast<quint64>(parent.end - begin), u"invalid staged MP4 box size"_s);
+                    size <= static_cast<quint64>(parent.end - begin), u"invalid ISO media box size"_s);
         const auto end = begin + static_cast<qint64>(size);
-        if (type == name) {
-            require(!found, u"ambiguous staged MP4 decoder configuration box"_s);
-            found = Box{file.pos(), end};
-        }
-        require(file.seek(end), u"could not seek past staged MP4 box"_s);
+        if (type == name)
+            found.push_back({file.pos(), end});
+        require(file.seek(end), u"could not seek past ISO media box"_s);
     }
-    require(found.has_value(), u"missing staged MP4 box %1"_s.arg(QString::fromLatin1(name)));
-    return *found;
+    return found;
+}
+
+Box childBox(QFile &file, Box parent, QByteArrayView name)
+{
+    const auto found = childBoxes(file, parent, name);
+    require(found.size() == 1, u"expected one ISO media box %1"_s.arg(QString::fromLatin1(name)));
+    return found.front();
 }
 
 } // namespace
@@ -477,7 +481,9 @@ void inspectVideoHeaders(Media &media, VideoTiming &timing, const Cancel &cancel
     const auto headers = avc ? avcHeaders(sets) : hevcHeaders(sets);
     const auto config = decodeExtradata(media.video.parameter(u"extradata"_s));
     (void)rewrittenConfiguration(config, headers, headers.declared);
-    const auto order = media.video.parameter(u"field_order"_s);
+    // A demuxer or decoder may omit this field. The parameter sets and
+    // slices still have to prove progressive coding before retiming.
+    const auto order = media.video.parameters.value(u"field_order"_s).toString();
     require(order.isEmpty() || order == u"unknown"_s || order == u"progressive"_s,
             u"container declares field-coded video"_s);
 
@@ -486,6 +492,35 @@ void inspectVideoHeaders(Media &media, VideoTiming &timing, const Cancel &cancel
     for (const auto &[key, value] : {std::pair{u"width"_s, headers.displayWidth}, {u"height"_s, headers.displayHeight}}) {
         if (media.video.parameters.value(key).toInt() <= 0)
             media.video.parameters.insert(key, value);
+    }
+}
+
+void verifyMovCoverArtClocks(const QString &path)
+{
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), file.errorString());
+    const auto moov = childBox(file, {0, file.size()}, "moov");
+    const auto udta = childBox(file, moov, "udta");
+    auto meta = childBox(file, udta, "meta");
+    require(meta.end - meta.payload >= 4, u"incomplete ISO media metadata box"_s);
+    meta.payload += 4; // FullBox version and flags.
+    const auto ilst = childBox(file, meta, "ilst");
+    (void)childBox(file, ilst, "covr");
+
+    // FFmpeg creates an attached stream from covr without a media track.
+    // Require an explicit clock for every real track before accepting its warning.
+    const auto tracks = childBoxes(file, moov, "trak");
+    require(!tracks.empty(), u"cover art source has no media tracks"_s);
+    for (const auto track : tracks) {
+        const auto mdia = childBox(file, track, "mdia");
+        const auto mdhd = childBox(file, mdia, "mdhd");
+        const auto bytes = std::min<qint64>(24, mdhd.end - mdhd.payload);
+        require(file.seek(mdhd.payload), u"could not seek to the media timescale"_s);
+        const auto header = file.read(bytes);
+        const auto version = byteAt(header, 0);
+        require(version == 0 || version == 1, u"unknown ISO media header version"_s);
+        require(unsignedAt(header, version == 0 ? 12 : 20, 4) > 0,
+                u"source media track has no explicit timescale"_s);
     }
 }
 

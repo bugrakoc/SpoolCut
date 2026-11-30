@@ -1,4 +1,12 @@
-# SpoolCut 0.6.0-rc.5
+# SpoolCut 0.6.0-rc.6
+
+- Video-only retiming can use verified progressive codec headers when
+  FFprobe omits the field order. Explicit field-coded declarations are
+  still rejected.
+- For MP4/MOV files with embedded cover art, an isolated FFmpeg cover-art
+  timescale warning no longer blocks export when all real media tracks
+  have explicit clocks. Export still copies and verifies the selected
+  video and audio streams.
 
 - AAC-LC exports with short audio gaps at safe video cuts can be re-imported.
   Fragmented MOV and MP4 export verifies the copied AAC timing and payloads.

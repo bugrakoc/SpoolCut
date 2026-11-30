@@ -11,10 +11,12 @@ import shutil
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from decimal import Decimal
 from fractions import Fraction
+from unittest.mock import patch
 
 
 def run(*args, cwd=None, failure=None, timeout=45):
@@ -255,6 +257,31 @@ def aac_roundtrip(root, cli):
                     del os.environ["SPOOLCUT_FFPROBE"]
                 else:
                     os.environ["SPOOLCUT_FFPROBE"] = previous
+
+
+def cover_art_roundtrip(root, cli):
+    original = root / "cover source.mp4"
+    fixture(original, "avc", 0, 25000)
+    thumbnail = root / "cover.jpg"
+    run("ffmpeg", "-v", "error", "-i", original, "-frames:v", "1", "-threads:v", "1", thumbnail)
+    source = root / "with cover.mp4"
+    run("ffmpeg", "-v", "error", "-i", original, "-i", thumbnail,
+        "-map", "0:v:0", "-map", "0:a:0", "-map", "1:v:0", "-disposition:v:1", "attached_pic",
+        "-c", "copy", source)
+    tracks = probe(source, "-show_entries", "stream_disposition=attached_pic")["streams"]
+    assert [track["disposition"]["attached_pic"] for track in tracks] == [0, 0, 1]
+    cuts = cli_json(cli, "inspect", source)["safe_in_pts"]
+    project = root / "with cover.json"
+    save_project(project, {"a": source.name}, [clip("a", *cuts[1:3]), clip("a", *cuts[2:4])])
+    plan = cli_json(cli, "plan", project)
+    selected_packets = {"a": [packets(source, stream) for stream in ("v:0", "a:0")]}
+    decoded = dict(zip(sorted(packet["pts"] for packet in selected_packets["a"][0]), frames(source), strict=True))
+    expected = [decoded[pts] for entry in plan["clips"]
+                for pts in sorted(packet["pts"] for packet in selected(selected_packets["a"][0], entry["video_packets"]))]
+    for extension in ("mkv", "mov", "mp4"):
+        output = root / f"trimmed without cover.{extension}"
+        run(cli, "export", project, output)
+        verify_output(output, plan, selected_packets, expected, aligned=False)
 
 
 def pcm_samples(path):
@@ -763,8 +790,11 @@ def variable_speed(root, cli, camera=None):
             assert len(presented) == 1170 and Fraction(end) * base == Fraction("46.785")
             assert {Fraction(b - a) * base for a, b in zip(presented, presented[1:])} == {Fraction("0.04"), Fraction("0.035")}
             assert (end - presented[-1]) * base == Fraction("0.030")
-            save_project(project, {"v": str(source)}, [clip("v", points[0], end)], fps=40)
-            run(cli, "plan", project, failure="decoder throughput limit")
+            for rate in (40, 48, 50):
+                save_project(project, {"v": str(source)}, [clip("v", points[0], end)], fps=rate)
+                plan = cli_json(cli, "plan", project)
+                assert Fraction(plan["clips"][0]["playback_ratio"]) == Fraction(rate, 25), plan
+                assert plan["output_video_declaration"] == "HEVC Level 5.1 High Tier", plan
         else:
             save_project(project, {"v": str(source)}, [clip("v", *points[-2:])], fps=30)
             run(cli, "plan", project, failure="decode timestamps overlap the next clip")
@@ -831,6 +861,29 @@ def irregular_speed(root, cli):
     entry = clip("v", info["safe_in_pts"][0], info["video_end_pts"])
     project = root / "irregular-rate.json"
     save_project(project, {"v": source.name}, [entry], fps=30)
+    if os.name != "nt":
+        ffprobe = shutil.which("ffprobe")
+        assert ffprobe
+        wrapper = root / "field-order-probe"
+        script = wrapper.with_suffix(".py")
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n',
+                           encoding="utf-8")
+        wrapper.chmod(0o755)
+        script.write_text(
+            "import json, os, subprocess, sys\n"
+            f"result = subprocess.run([{ffprobe!r}, *sys.argv[1:]], stdout=subprocess.PIPE, check=True)\n"
+            "result = json.loads(result.stdout)\n"
+            "for stream in result.get('streams', []):\n"
+            "    if stream.get('codec_type') == 'video':\n"
+            "        stream.pop('field_order', None)\n"
+            "        if os.environ.get('TEST_INTERLACED') == '1':\n"
+            "            stream['field_order'] = 'tt'\n"
+            "print(json.dumps(result))\n", encoding="utf-8",
+        )
+        with patch.dict(os.environ, SPOOLCUT_FFPROBE=str(wrapper), TEST_INTERLACED="0"):
+            cli_json(cli, "plan", project)
+            with patch.dict(os.environ, TEST_INTERLACED="1"):
+                run(cli, "plan", project, failure="container declares field-coded video")
     expected = frames(cfr)
     encoded = {"v": (source, Fraction(1, 120000), packets(source, "v:0"))}
     for extension in ("mp4", "mkv", "mov"):
@@ -1012,7 +1065,7 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "pcm", "speed", "rational", "native-video", "variable-speed", "codec-promotion", "camera-retiming"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "codec-promotion", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, required=True)
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
@@ -1028,6 +1081,8 @@ def main():
             short_tail(root, cli)
         elif args.case == "mixed":
             mixed_containers(root, cli)
+        elif args.case == "cover-art":
+            cover_art_roundtrip(root, cli)
         elif args.case == "pcm":
             pcm(root, cli)
         elif args.case == "speed":

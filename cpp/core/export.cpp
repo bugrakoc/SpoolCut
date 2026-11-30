@@ -35,6 +35,19 @@ QString selectPackets(const PacketRange &range)
     return u"noise=drop=lt(n\\,%1)+gte(n\\,%2)"_s.arg(range.start).arg(range.end);
 }
 
+void copySourcePackets(const Media &media, const QStringList &args, const Cancel &cancel)
+{
+    const auto diagnostics = runTool(u"ffmpeg"_s, args, cancel, ToolOutput::Diagnostics);
+    if (diagnostics.isEmpty())
+        return;
+    static const QRegularExpression coverArtWarning(
+        uR"(\A\[(?:in#0|mov,mp4,m4a,3gp,3g2,mj2) @ [^\]\r\n]+\] stream 0, timescale not set\z)"_s);
+    const auto message = QString::fromUtf8(diagnostics);
+    require(media.demuxer == u"mov"_s && coverArtWarning.match(message).hasMatch(),
+            message.first(std::min<qsizetype>(message.size(), 16'384)));
+    verifyMovCoverArtClocks(media.path);
+}
+
 void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
               QCryptographicHash &expected, const Cancel &cancel)
 {
@@ -45,7 +58,7 @@ void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
          << u"-i"_s << mediaPath(media.path) << u"-map"_s << u"0:%1"_s.arg(media.audio->index)
          << u"-bsf:a"_s << selectPackets(clip.audioPackets);
     copyOutput(args, u"s24le"_s, extracted);
-    runTool(u"ffmpeg"_s, args, cancel);
+    copySourcePackets(media, args, cancel);
 
     QFile input(extracted);
     QFile output(path);
@@ -149,7 +162,7 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
     args << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s << u"-use_editlist"_s << u"1"_s
          << u"-movie_timescale"_s << u"1000000"_s << u"-video_track_timescale"_s << QString::number(stagingVideoTimescale);
     copyOutput(args, clip.pcm ? u"mov"_s : u"mp4"_s, output);
-    runTool(u"ffmpeg"_s, args, cancel);
+    copySourcePackets(media, args, cancel);
     if (clip.pcm) {
         QFile pcm(pcmPath);
         require(pcm.remove(), pcm.errorString());

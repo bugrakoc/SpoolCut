@@ -23,7 +23,7 @@ if(BUILD_TESTING)
     spoolcut_target(spoolcut-core-tests)
     add_test(NAME core-unit COMMAND spoolcut-core-tests)
 
-    foreach(case avc hevc main10 vfr short-tail rejected interrupt mixed pcm speed rational native-video variable-speed codec-promotion)
+    foreach(case avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion)
         add_test(NAME stream-copy-${case}
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/stream_copy.py"
                 "${case}" --cli $<TARGET_FILE:spoolcut> --core-tests $<TARGET_FILE:spoolcut-core-tests>)

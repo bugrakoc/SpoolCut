@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.5
+# Maintainer regression checklist for 0.6.0-rc.6
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -6,7 +6,14 @@ candidate revision on both. A physical Windows 11 test is also welcome.
 For each platform, record the package, renderer, version and result. See
 the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
-## Retest the rc.4 failures first
+## Retest the export regressions first
+
+- [ ] **DJI cover art and trimmed AAC.** Use the original DJI HEVC/AAC
+  file with embedded cover art. Trim to the verified 4.280 s keyframe
+  and repeat the segment twice. Export MKV, MOV and MP4, then check
+  duration, packet hashes and A/V timing. The exports should contain
+  one video and one AAC track. The original untrimmed cut still has
+  a 32 ms AAC shortfall and should be rejected.
 
 - [ ] **AAC export and re-import.** On Fedora, reopen the project that failed
   during “joining copied clips”, including the cut with the 46.785 s expected
@@ -49,7 +56,7 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 - [ ] Verify the SHA-256, then launch the relocated AppImage or the freshly
   extracted ZIP from a path with spaces. Confirm **About** and **System
-  Information** show 0.6.0-rc.5 and that System Information shows the
+  Information** show 0.6.0-rc.6 and that System Information shows the
   download's build revision. Check the icon, native picker and drag and drop.
 - [ ] Check the default renderer on both platforms and repeat playback on
   Fedora with `SPOOLCUT_QT_PREVIEW=software`. Verify **Copy Information**
