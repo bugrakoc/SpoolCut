@@ -136,8 +136,10 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         const bool wayland = QGuiApplication::platformName().startsWith("wayland");
         // Wayland needs keyboard focus to claim the selection. Headless
-        // Weston has no input seat, while Xvfb can copy without an active window.
-        const bool checkClipboard = !wayland || QTest::qWaitForWindowActive(&window, 3000);
+        // Weston has no seat and Qt can treat exposure as activation there.
+        const bool checkClipboard = !wayland || QTest::qWaitFor([&] {
+            return QGuiApplication::focusWindow() == window.windowHandle();
+        }, 3000);
         auto *clipboard = QGuiApplication::clipboard();
         const QString sentinel("clipboard sentinel");
         if (checkClipboard)
