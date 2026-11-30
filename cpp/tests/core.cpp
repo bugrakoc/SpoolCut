@@ -54,15 +54,87 @@ void rejects(Function function, const QString &error)
     throw Error(u"expected failure %1"_s.arg(error));
 }
 
+void matroskaSampleClock()
+{
+    // An eight-packet lace starting at 0 ms is followed by another at
+    // 171 ms. FFmpeg subdivides the first lace into rounded timestamps.
+    const std::array<qint64, 9> ticks{0, 21, 42, 63, 85, 106, 127, 148, 171};
+    std::vector<Packet> packets;
+    for (size_t i = 0; i < ticks.size(); ++i)
+        packets.push_back({0, ticks[i], ticks[i], 21, i < 8 ? u"500"_s : u"1200"_s, {}, {}, true, true});
+    const auto samples = sampleClock(packets, {1, 1000}, 48000, 0, true);
+    for (size_t i = 0; i < samples.size(); ++i)
+        require(samples[i] == static_cast<qint64>(i) * 1024, u"laced AAC must use the sample clock"_s);
+    packets.back().pts = 176;
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"continuous sample clock"_s);
+    const auto joined = sampleClock(packets, {1, 1000}, 48000, 0, true, {1, 1000}, {{172, 1}});
+    require(joined[7] == 7 * 1024 && joined[8] == 176 * 48,
+            u"AAC may restart at a safe video cut"_s);
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true, {1, 1000}, {{220, 1}}); },
+            u"safe AAC join"_s);
+    packets.back().pts = 171;
+    packets[7].pts = 155;
+    rejects([&] { sampleClock(packets, {1, 1000}, 48000, 0, true); }, u"lace duration"_s);
+}
+
+void videoBufferAcrossJoin()
+{
+    Media a{};
+    Media b{};
+    const auto setup = [](Media &media, bool tail) {
+        media.videoBase = {1, 1'000'000};
+        media.videoTiming.emplace();
+        media.videoTiming->headers = VideoHeaders{
+            .avc = false, .profile = 1, .declared = {30, false}, .width = 128, .height = 72,
+            .displayWidth = 128, .displayHeight = 72, .bufferPictures = 1, .reorderPictures = 0,
+            .pictureParameterSet = 0, .bitDepthMinus8 = 0, .baseProfileCompatible = false, .ctbLog2 = 6};
+        const auto packet = [&](qint64 time, const QString &size) {
+            media.videoPackets.push_back({0, time * 2, time * 2, {}, {}, size, {}, false, true});
+            media.videoTiming->slices.push_back(1);
+        };
+        if (tail)
+            packet(0, u"100"_s);
+        for (int i = 0; i < 7; ++i)
+            packet((tail ? 3'000'000 : 0) + i * 40'000, u"6000"_s);
+        if (!tail)
+            packet(3'200'000, u"100"_s);
+    };
+    setup(a, true);
+    setup(b, false);
+    const PlannedClip first{{u"a"_s, 0, 6'560'000}, 0, 3'280'000, {0, 8}, {0, 0}, {},
+                            3'280'000'000, {2, 1}};
+    const PlannedClip second{{u"b"_s, 0, 6'560'000}, 3'280'000, 3'280'000, {0, 8}, {0, 0}, {},
+                             3'280'000'000, {2, 1}};
+    const Cancel cancel{false};
+    require(verifyRetimeLoad({{&a, &first}}, cancel) == CodecLimits{30, false} &&
+                verifyRetimeLoad({{&b, &second}}, cancel) == CodecLimits{30, false},
+            u"each burst must fit the declared CPB when verified separately"_s);
+    require(verifyRetimeLoad({{&a, &first}, {&b, &second}}, cancel) == CodecLimits{60, false},
+            u"joining both bursts must raise the CPB declaration"_s);
+    a.videoTiming->headers->width = 65535;
+    rejects([&] { (void)verifyRetimeLoad({{&a, &first}}, cancel); }, u"no sufficiently verified codec level or tier"_s);
+}
+
 void exactProject(const QTemporaryDir &scratch)
 {
     const auto path = scratch.filePath(u"kurgu ğ.json"_s);
     const Project project{{{u"A"_s, u"../medya/çok özel.mov"_s}},
                           {{u"A"_s, std::numeric_limits<qint64>::min(), 9007199254740993LL},
-                           {u"A"_s, -9007199254740993LL, std::numeric_limits<qint64>::max()}}};
+                           {u"A"_s, -9007199254740993LL, std::numeric_limits<qint64>::max()}},
+                          TimeBase{30000, 1001}, true, {}};
     project.save(path);
     require(Project::load(path) == project, u"exact integer and relative path round trip"_s);
     require(read(path).contains("9007199254740993"), u"PTS must remain a JSON integer"_s);
+    auto slowdown = project;
+    slowdown.timelineFps = TimeBase{24, 1};
+    slowdown.save(path);
+    Media source{};
+    source.nominalRate = TimeBase{60, 1};
+    source.videoTiming.emplace();
+    source.videoTiming->headers.emplace();
+    const auto reopened = Project::load(path);
+    require(reopened == slowdown && playbackRatio(source, *reopened.timelineFps) == PlaybackRatio{2, 5},
+            u"the exact 0.4× playback limit must survive a project save and reload"_s);
     const std::array malformed{
         R"({"sources":{},"clips":[{"source":"A","in_pts":1.0,"out_pts":2}]})",
         R"({"sources":{},"clips":[{"source":"A","in_pts":-0,"out_pts":2}]})",
@@ -249,6 +321,8 @@ int main(int argc, char **argv)
             const QTemporaryDir scratch;
             require(scratch.isValid(), scratch.errorString());
             exactProject(scratch);
+            matroskaSampleClock();
+            videoBufferAcrossJoin();
             fileIdentity(scratch);
             processBoundary(scratch);
             require(compare({1, 90000}, 3003, {1, 30000}, 1001) == 0, u"compare exact fractional PTS"_s);

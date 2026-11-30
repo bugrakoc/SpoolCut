@@ -9,6 +9,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QComboBox>
+#include <QMessageBox>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -21,7 +24,9 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSysInfo>
+#include <QScrollBar>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QWindow>
@@ -45,7 +50,8 @@ protected:
     }
 };
 
-QString makeMedia(const QTemporaryDir &directory, const QString &name, const QString &color, bool hevc = false)
+QString makeMedia(const QTemporaryDir &directory, const QString &name, const QString &color, bool hevc = false,
+                  const QString &audioCodec = QStringLiteral("aac"))
 {
     const QString path = directory.filePath(name);
     QProcess process;
@@ -58,7 +64,11 @@ QString makeMedia(const QTemporaryDir &directory, const QString &name, const QSt
                      "-pix_fmt", hevc ? "yuv420p10le" : "yuv420p"};
     if (hevc)
         args << "-tag:v" << "hvc1" << "-x265-params" << "pools=1:frame-threads=1:log-level=error:open-gop=0";
-    args << "-c:a" << "aac" << QDir::toNativeSeparators(path);
+    if (audioCodec.isEmpty())
+        args << "-an" << "-level:v" << "4.2";
+    else
+        args << "-c:a" << audioCodec;
+    args << QDir::toNativeSeparators(path);
     process.start(ffmpeg, args);
     if (!process.waitForFinished(20000) || process.exitStatus() != QProcess::NormalExit
         || process.exitCode() != 0) {
@@ -123,12 +133,22 @@ private slots:
                 information = action;
         }
         QVERIFY(information);
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const bool wayland = QGuiApplication::platformName().startsWith("wayland");
+        // Wayland needs keyboard focus to claim the selection. Headless
+        // Weston has no seat and Qt can treat exposure as activation there.
+        const bool checkClipboard = !wayland || QTest::qWaitFor([&] {
+            return QGuiApplication::focusWindow() == window.windowHandle();
+        }, 3000);
         auto *clipboard = QGuiApplication::clipboard();
         const QString sentinel("clipboard sentinel");
-        clipboard->setText(sentinel);
+        if (checkClipboard)
+            clipboard->setText(sentinel);
         const auto beforeCopy = clipboard->text();
-        // The headless Weston runner has no input seat or system clipboard.
-        QVERIFY(beforeCopy == sentinel || QGuiApplication::platformName().startsWith("wayland"));
+        if (checkClipboard)
+            QCOMPARE(beforeCopy, sentinel);
+        if (checkClipboard && wayland)
+            QVERIFY(clipboard->ownsClipboard());
         information->trigger();
         auto *dialog = window.findChild<QDialog *>();
         QVERIFY(dialog);
@@ -161,10 +181,9 @@ private slots:
             QVERIFY2(!text.contains(label + "Unknown"), qPrintable(text));
         }
         QCOMPARE(clipboard->text(), beforeCopy);
-        if (beforeCopy == sentinel) {
-            copy->click();
-            QCOMPARE(clipboard->text(), text);
-        }
+        copy->click();
+        if (checkClipboard)
+            QTRY_COMPARE(clipboard->text(), text);
         dialog->reject();
     }
 
@@ -206,6 +225,36 @@ private slots:
         QCOMPARE(trimmed[0][2].toDouble(), 1);
     }
 
+    void mediaBinAndStatus()
+    {
+        Window window;
+        window.show();
+        auto *bin = window.findChild<QListWidget *>();
+        QVERIFY(bin);
+        bin->addItem("Short");
+        QTRY_COMPARE(bin->horizontalScrollBar()->maximum(), 0);
+        bin->addItem(QString(150, u'W') + QStringLiteral("\n1920 × 1080 · HEVC / AAC-LC · 25 fps"));
+        QTRY_VERIFY(bin->horizontalScrollBar()->maximum() > 0);
+        delete bin->takeItem(1);
+        QTRY_COMPARE(bin->horizontalScrollBar()->maximum(), 0);
+
+        auto *status = window.statusBar();
+        const auto actions = status->actions();
+        QCOMPARE(actions.size(), 1);
+        auto *copy = actions.front();
+        status->clearMessage();
+        QVERIFY(!copy->isEnabled());
+        const auto message = QStringLiteral("First line\nSecond line");
+        status->showMessage(message);
+        QVERIFY(copy->isEnabled());
+        auto *clipboard = QApplication::clipboard();
+        clipboard->setText(QStringLiteral("Previous clipboard contents"));
+        if (clipboard->text() == QStringLiteral("Previous clipboard contents")) {
+            copy->trigger();
+            QCOMPARE(clipboard->text(), message);
+        }
+    }
+
     void editingKeepsPreviewResponsive()
     {
         QTemporaryDir directory;
@@ -223,9 +272,11 @@ private slots:
 
         auto *timeline = window.timeline();
         timeline->fit();
+        const auto pixelsPerSecond = timeline->xAt(1) - timeline->xAt(0);
         QTest::mousePress(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(timeline->xAt(0.02), 66));
         QTest::mouseRelease(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(timeline->xAt(1.0), 66));
         QCOMPARE(timeline->duration(), 7.0);
+        QCOMPARE(timeline->xAt(1) - timeline->xAt(0), pixelsPerSecond);
         window.scrub(2.0);
         QAction *split = nullptr;
         for (auto *action : window.menuBar()->findChildren<QAction *>()) {
@@ -539,17 +590,277 @@ private slots:
     }
 #endif
 
+    void incompatibleAudioStaysInMediaBin()
+    {
+        QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü audio-XXXXXX");
+        QVERIFY(directory.isValid());
+        const auto aac = makeMedia(directory, "01 AAC.mp4", "red");
+        const auto pcm = makeMedia(directory, "02 PCM.mov", "blue", false, QStringLiteral("pcm_s24le"));
+        QVERIFY(!aac.isEmpty() && !pcm.isEmpty());
+
+        Window window;
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy idle(&window, &Window::idle);
+        window.show();
+        window.importFiles({aac}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QCOMPARE(window.clipCount(), size_t{1});
+        window.importFiles({pcm}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        QCOMPARE(window.sourceCount(), size_t{2});
+        QCOMPARE(window.clipCount(), size_t{1});
+        QCOMPARE(failures.size(), 1);
+        QVERIFY(failures.front().front().toString().contains("AAC-LC and PCM 24-bit"));
+        const auto *bin = window.findChild<QListWidget *>();
+        QVERIFY(bin && bin->count() == 2);
+        QVERIFY(bin->item(0)->text().contains("H264 / AAC-LC"));
+        QVERIFY(bin->item(1)->text().contains("H264 / PCM 24-bit"));
+    }
+
+    void retimedEditingAndPreview()
+    {
+        using spoolcut::TimeBase;
+        const TimeBase sourceFps{25, 1};
+        const TimeBase timelineFps{30, 1};
+        QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü speed-XXXXXX");
+        QVERIFY(directory.isValid());
+        const auto path = makeMedia(directory, "retiming.mp4", "red", false, {});
+        QVERIFY(!path.isEmpty());
+
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        editor.import({path});
+        editor.setIndex(path, spoolcut::IndexedSource::open(path, cancel));
+        QVERIFY(!editor.project().timelineFps);
+        editor.apply(editor.prepareFps(sourceFps));
+        QVERIFY(editor.project().manualFps && editor.project().timelineFps == sourceFps);
+        editor.apply(editor.prepareFps({}));
+        editor.insertSource("source-1", 0);
+        QVERIFY(!editor.project().manualFps && editor.project().timelineFps == sourceFps);
+        editor.remove(0);
+        QVERIFY(!editor.project().timelineFps);
+        editor.insertSource("source-1", 0);
+        editor.insertSource("source-1", 1);
+        editor.trim(0, false, 1.0);
+        const auto native = editor.project();
+        QVERIFY_EXCEPTION_THROWN(editor.prepareFps(TimeBase{120, 1}), spoolcut::Error);
+        QVERIFY(editor.project() == native);
+        editor.apply(editor.prepareFps(timelineFps));
+        const auto edited = editor.project();
+        QCOMPARE(edited.clips, native.clips);
+        QCOMPARE(editor.segments()[0].endUs, 833333);
+        QCOMPARE(editor.segments()[1].safePoints.at(1), 1666667);
+
+        editor.undo();
+        QVERIFY(editor.project() == native);
+        editor.redo();
+        QVERIFY(editor.project() == edited);
+        editor.split(1, 1.0);
+        QCOMPARE(editor.project().clips.size(), size_t{3});
+        QVERIFY(editor.copy(0));
+        editor.paste(editor.project().clips.size());
+        QCOMPARE(editor.segments().back().speed.fraction(), QString("6/5"));
+        editor.undo();
+        editor.undo();
+        QVERIFY(editor.project() == edited);
+        editor.remove(1);
+        editor.remove(0);
+        QVERIFY(editor.project().timelineFps == timelineFps);
+        editor.undo();
+        editor.undo();
+
+        const auto projectPath = directory.filePath("speed.spoolcut.json");
+        editor.save(projectPath);
+        const auto restored = spoolcut::Project::load(projectPath);
+        QCOMPARE(restored.clips, edited.clips);
+        QVERIFY(restored.timelineFps == timelineFps && restored.manualFps);
+        Window window;
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy idle(&window, &Window::idle);
+        QSignalSpy frames(window.preview(), &Preview::frameDrawn);
+        window.show();
+        QVERIFY(window.openProject(projectPath));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 10000);
+        const auto *fps = window.findChild<QComboBox *>("timelineFps");
+        QVERIFY(fps && fps->currentText() == "30 fps");
+        QCOMPARE(window.timeline()->duration(), 4.166667);
+        QVERIFY(window.timeline()->clips().front().retiming.contains("1.2×"));
+
+        window.scrub(1.25);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
+        window.scrub(5.0 / 12.0);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(window.preview()->position() - 0.5) < 0.06, 5000);
+        QSignalSpy joined(window.preview(), &Preview::ended);
+        window.togglePlayback();
+        QTRY_COMPARE_WITH_TIMEOUT(joined.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() > 0.12 && window.preview()->position() < 0.6, 4000);
+        window.togglePlayback();
+        QCOMPARE(failures.size(), 0);
+
+        const auto moved = directory.filePath("moved speed.mp4");
+        QVERIFY(QFile::rename(path, moved));
+        QVERIFY(window.openProject(projectPath));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        QVERIFY(!window.timeline()->hasTiming());
+        window.relinkSource("source-1", moved);
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 3, 15000);
+        QCOMPARE(window.timeline()->duration(), 4.166667);
+        QVERIFY(window.saveProject(projectPath));
+        window.close();
+    }
+
+    void cameraRetimedPreview()
+    {
+        const auto path = qEnvironmentVariable("SPOOLCUT_HEVC_REGRESSION");
+        if (path.isEmpty())
+            QSKIP("Set SPOOLCUT_HEVC_REGRESSION to the supplied HEVC recording");
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        const auto source = spoolcut::IndexedSource::open(path, cancel);
+        const auto &info = source.info();
+        QCOMPARE(info.timing, spoolcut::FrameTiming::Irregular);
+        QVERIFY(info.safeInPts.size() > 3);
+        editor.import({path});
+        editor.setIndex(path, source);
+        editor.apply(editor.prepareFps(spoolcut::TimeBase{30, 1}));
+        editor.insertSource("source-1", 0);
+        editor.trim(0, false, info.videoBase.seconds(info.safeInPts[1]));
+        const auto native = directory.filePath("native-30.mp4");
+        spoolcut::exportProject(editor.project(), directory.path(), native, cancel);
+        editor.remove(0);
+        editor.insertSource("source-1", 0);
+        editor.trim(0, true, info.videoBase.seconds(info.safeInPts[info.safeInPts.size() - 2]));
+        editor.import({native});
+        editor.setIndex(native, spoolcut::IndexedSource::open(native, cancel));
+        editor.insertSource("source-2", 1);
+        const auto segments = editor.segments();
+        QCOMPARE(segments[0].speed.fraction(), QString("6/5"));
+        QCOMPARE(segments[1].speed.fraction(), QString("1/1"));
+        QCOMPARE(segments[0].sourceEnd, 46.785);
+        const auto saved = directory.filePath("camera.json");
+        editor.save(saved);
+
+        Window window;
+        QSignalSpy idle(&window, &Window::idle);
+        QSignalSpy failures(&window, &Window::problem);
+        QSignalSpy frames(window.preview(), &Preview::frameDrawn);
+        QSignalSpy ended(window.preview(), &Preview::ended);
+        window.show();
+        QVERIFY(window.openProject(saved));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty(), 10000);
+        QVERIFY(window.timeline()->clips().front().retiming.contains("Variable timing"));
+        window.scrub(static_cast<double>(segments[0].endUs) / 1e6 - 0.25);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() > 46.4, 10000);
+        window.togglePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(!ended.isEmpty(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.preview()->position() < segments[1].sourceEnd, 3000);
+        window.close();
+        QCOMPARE(failures.size(), 0);
+    }
+
+    void alternativeTimelineFps()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = makeMedia(directory, "cfr.mp4", "red", false, {});
+        QVERIFY(!path.isEmpty());
+        const auto slower = directory.filePath("half-rate.mp4");
+        QProcess remux;
+        remux.start(QStandardPaths::findExecutable("ffmpeg"),
+                    {"-v", "error", "-i", path, "-c", "copy", "-bsf:v",
+                     "setts=pts=PTS*2:dts=DTS*2:duration=DURATION*2", slower});
+        QVERIFY(remux.waitForFinished(15000));
+        QCOMPARE(remux.exitCode(), 0);
+
+        spoolcut::Cancel cancel{false};
+        spoolcut::Editor editor;
+        editor.import({path});
+        editor.setIndex(path, spoolcut::IndexedSource::open(path, cancel));
+        editor.apply(editor.prepareFps(spoolcut::TimeBase{30, 1}));
+        editor.insertSource("source-1", 0);
+        editor.insertSource("source-1", 1);
+        const auto before = editor.project().clips;
+        const auto saved = directory.filePath("fps-alternative.json");
+        editor.save(saved);
+
+        Window window;
+        QSignalSpy idle(&window, &Window::idle);
+        window.show();
+        QVERIFY(window.openProject(saved));
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 15000);
+        window.importFiles({slower});
+        QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 2, 15000);
+        auto *bin = window.findChild<QListWidget *>();
+        auto *fps = window.findChild<QComboBox *>("timelineFps");
+        QVERIFY(bin && fps);
+        QCOMPARE(bin->count(), 2);
+        bin->setCurrentRow(1);
+        QSignalSpy problems(&window, &Window::problem);
+        QString details;
+        const auto add = [&](QMessageBox::StandardButton choice) {
+            QTimer poll;
+            QElapsedTimer elapsed;
+            elapsed.start();
+            bool clicked = false;
+            connect(&poll, &QTimer::timeout, &window, [&] {
+                for (auto *dialog : window.findChildren<QMessageBox *>()) {
+                    if (!dialog->isVisible() || dialog->windowTitle() != "Change timeline FPS")
+                        continue;
+                    auto *button = dialog->button(choice);
+                    if (button && button->isVisible() && button->isEnabled()) {
+                        details = dialog->text() + dialog->detailedText();
+                        clicked = true;
+                        poll.stop();
+                        button->click();
+                        return;
+                    }
+                }
+                if (elapsed.hasExpired(3000)) {
+                    if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                        dialog->reject();
+                }
+            });
+            poll.start(10);
+            emit bin->itemDoubleClicked(bin->currentItem());
+            return clicked;
+        };
+        QVERIFY(add(QMessageBox::Cancel));
+        QCOMPARE(window.clipCount(), size_t{2});
+        QCOMPARE(fps->currentText(), QString("30 fps"));
+        QVERIFY(details.contains("12.5 fps") && details.contains("outside the validated"));
+        QVERIFY(details.contains("Clip 1") && details.contains("Clip 2"));
+        QVERIFY(add(QMessageBox::Yes));
+        QCOMPARE(problems.size(), 0);
+        QCOMPARE(window.clipCount(), size_t{3});
+        QCOMPARE(fps->currentText(), QString("12.5 fps"));
+        const auto actions = window.findChildren<QAction *>();
+        const auto undo = std::find_if(actions.begin(), actions.end(), [](const QAction *action) {
+            return action->text() == "Undo";
+        });
+        QVERIFY(undo != actions.end() && (*undo)->isEnabled());
+        (*undo)->trigger();
+        QCOMPARE(window.clipCount(), size_t{2});
+        QCOMPARE(fps->currentText(), QString("30 fps"));
+        QVERIFY(window.saveProject(saved));
+        QCOMPARE(spoolcut::Project::load(saved).clips, before);
+        window.close();
+    }
+
     void previewLifecycle() {
         QTemporaryDir directory(QDir::tempPath() + "/SpoolCut ü clips-XXXXXX");
         QVERIFY(directory.isValid());
         const QString avc = makeMedia(directory, "01 kırmızı H264.mp4", "red", false);
-        const QString hevc = makeMedia(directory, "02 mavi HEVC.mp4", "blue", true);
-        QVERIFY(!avc.isEmpty());
-        QVERIFY(!hevc.isEmpty());
+        const QString red = makeMedia(directory, "02 kırmızı HEVC.mp4", "red", true);
+        const QString blue = makeMedia(directory, "03 mavi HEVC.mp4", "blue", true);
+        QVERIFY(!avc.isEmpty() && !red.isEmpty() && !blue.isEmpty());
 
         {
             Window closingDuringImport;
-            closingDuringImport.importFiles({avc, hevc});
+            closingDuringImport.importFiles({avc, red, blue});
         }
 
         for (int repeat = 0; repeat < 2; ++repeat) {
@@ -558,7 +869,7 @@ private slots:
             QSignalSpy frames(window.preview(), &Preview::frameDrawn);
             QSignalSpy audio(window.preview(), &Preview::audioChanged);
             window.show();
-            window.importFiles({avc, hevc}, true);
+            window.importFiles({red, blue}, true);
             QTRY_COMPARE_WITH_TIMEOUT(window.clipCount(), 2, 10000);
             QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty() && !audio.isEmpty(), 12000);
             const QString renderer = window.preview()->renderer();
@@ -647,9 +958,9 @@ private slots:
             QCOMPARE(failures.size(), 0);
             window.clear();
             QCOMPARE(window.clipCount(), 0);
-            window.importFiles({hevc}, true);
+            window.importFiles({avc}, true);
             QTRY_COMPARE_WITH_TIMEOUT(window.clipCount(), 1, 10000);
-            QVERIFY(QTest::qWaitFor(blueShown, 10000));
+            QVERIFY(QTest::qWaitFor(redShown, 10000));
             window.clear();
             window.close();
         }

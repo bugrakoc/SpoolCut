@@ -32,18 +32,24 @@ try {
     & $ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=320x180:rate=25:duration=2' -f lavfi -i 'sine=sample_rate=48000:duration=2' -c:v libx264 -c:a aac $avc
     & $ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=3840x2160:rate=25:duration=1' -f lavfi -i 'sine=sample_rate=48000:duration=1' -c:v libx265 -preset ultrafast -x265-params 'pools=2:frame-threads=2:log-level=error:open-gop=0' -pix_fmt yuv420p10le -tag:v hvc1 -c:a aac $hevc
     foreach ($video in @($avc, $hevc)) {
-        $info = ((& $cli inspect $video) -join [Environment]::NewLine) | ConvertFrom-Json
+        $other = "${video}.mkv"
+        & $ffmpeg -nostdin -v error -i $video -map 0 -c copy $other
         $project = "${video}.spoolcut.json"
-        $output = "${video}.mkv"
-        @{
-            sources = @{ A = Split-Path -Leaf $video }
-            clips = @(@{ source = 'A'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts })
-        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $project -Encoding utf8NoBOM
+        $sources = @{ A = Split-Path -Leaf $video; B = Split-Path -Leaf $other }
+        $clips = foreach ($id in @('A', 'B')) {
+            $info = ((& $cli inspect (Join-Path $root $sources[$id])) -join [Environment]::NewLine) | ConvertFrom-Json
+            @{ source = $id; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts }
+        }
+        @{ sources = $sources; clips = @($clips) } |
+            ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $project -Encoding utf8NoBOM
         & $cli plan $project
-        & $cli export $project $output
-        & $ffmpeg -nostdin -v error -xerror -i $output -f null -
-        Write-Host "Exported and decoded $output with the relocated CLI and tools"
-        $process = Start-Process -FilePath $desktop -ArgumentList @('--smoke', ('"' + $video + '"')) -WorkingDirectory $root -PassThru
+        foreach ($extension in @('mkv', 'mp4', 'mov')) {
+            $output = "${video}.joined.$extension"
+            & $cli export $project $output
+            & $ffmpeg -nostdin -v error -xerror -i $output -f null -
+            Write-Host "Exported and decoded $output with the relocated CLI and tools"
+        }
+        $process = Start-Process -FilePath $desktop -ArgumentList @('--smoke', ('"' + $video + '"'), ('"' + $other + '"')) -WorkingDirectory $root -PassThru
         try {
             if (!$process.WaitForExit(22000)) { throw "SpoolCut hung opening $video" }
             if ($process.ExitCode -ne 0) { throw "SpoolCut exited with $($process.ExitCode) opening $video" }
@@ -53,6 +59,24 @@ try {
             $process.Dispose()
         }
     }
+    $silent = Join-Path $root 'video-only.mov'
+    $speedProject = Join-Path $root 'speed.spoolcut.json'
+    $speedOutput = Join-Path $root 'half-speed.mp4'
+    & $ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=320x180:rate=50:duration=2' -c:v libx264 -an $silent
+    $info = ((& $cli inspect $silent) -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($info.audio_codec -or $info.nominal_frame_rate.numerator -ne 50 -or $info.nominal_frame_rate.denominator -ne 1) {
+        throw "Expected a video-only 50 fps speed fixture"
+    }
+    @{
+        sources = @{ silent = Split-Path -Leaf $silent }
+        timeline_fps = @{ mode = 'manual'; rate = '25/1' }
+        clips = @(@{ source = 'silent'; in_pts = $info.safe_in_pts[0]; out_pts = $info.video_end_pts })
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $speedProject -Encoding utf8NoBOM
+    & $cli export $speedProject $speedOutput
+    & $ffmpeg -nostdin -v error -xerror -i $speedOutput -f null -
+    $ffprobe = Join-Path $bin 'ffprobe.exe'
+    $seconds = & $ffprobe -v error -show_entries format=duration -of 'default=nw=1:nk=1' $speedOutput
+    if ($seconds -ne '4.000000') { throw "Expected four seconds from half-speed export, got $seconds" }
 } finally {
     $env:PATH = $oldPath
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

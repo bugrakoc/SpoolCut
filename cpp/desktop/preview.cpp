@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -103,10 +104,11 @@ public:
         loaded_ = false;
     }
 
-    void open(const QString &path, double seconds, bool playing, std::optional<double> end) {
+    void open(const QString &path, double seconds, bool playing, std::optional<double> end, double speed) {
         path_ = path;
         requested_ = seconds;
         end_ = end;
+    speed_ = speed;
         playing_ = playing;
         ++sourceVersion_;
         if (!loading_ && render_)
@@ -196,10 +198,10 @@ private:
                 options += ',';
             options += "end=" + timeOption(*end_);
         }
-        if (options.isEmpty())
-            send(1, {"loadfile", file.constData(), "replace"});
-        else
-            send(1, {"loadfile", file.constData(), "replace", "-1", options.constData()});
+        if (!options.isEmpty())
+            options += ',';
+        options += "speed=" + QByteArray::number(speed_, 'g', std::numeric_limits<double>::max_digits10);
+        send(1, {"loadfile", file.constData(), "replace", "-1", options.constData()});
     }
 
     void finishLoad(const QString &error) {
@@ -270,6 +272,7 @@ private:
     QString path_;
     std::optional<double> requested_;
     std::optional<double> end_;
+    double speed_ = 1.0;
     uint64_t sourceVersion_ = 0;
     uint64_t loadingVersion_ = 0;
     std::optional<int64_t> activeEntry_;
@@ -500,7 +503,7 @@ void Preview::installSurface(bool software) {
         position_ = seconds;
         emit positionChanged(seconds);
     });
-    surface_->open(path_, position_, playing_, end_);
+    surface_->open(path_, position_, playing_, end_, speed_);
     layout_->addWidget(view_);
     if (!path_.isEmpty()) {
         layout_->setCurrentWidget(view_);
@@ -546,16 +549,17 @@ QString Preview::activeRenderer() const {
     return software_ ? QStringLiteral("Software") : QStringLiteral("OpenGL");
 }
 
-void Preview::open(const QString &path, double seconds, bool playing, std::optional<double> end) {
+void Preview::open(const QString &path, double seconds, bool playing, std::optional<double> end, double speed) {
     path_ = path;
     position_ = seconds;
     end_ = end;
+    speed_ = speed;
     playing_ = playing;
     placeholder_->hide();
     if (!surface_) {
         installSurface(true);
     } else {
-        surface_->open(path, seconds, playing, end);
+        surface_->open(path, seconds, playing, end, speed);
         layout_->setCurrentWidget(view_);
         view_->update();
         // Some QPA plugins never call paintGL if they cannot create a context.

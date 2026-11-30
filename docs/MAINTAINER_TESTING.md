@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.4.0-rc.1
+# Maintainer regression checklist for 0.6.0-rc.6
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -6,51 +6,139 @@ candidate revision on both. A physical Windows 11 test is also welcome.
 For each platform, record the package, renderer, version and result. See
 the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
-## Package and diagnostics
+## Retest the export regressions first
 
-- [ ] Check the package SHA-256 against the accompanying checksum. Move
-  the AppImage or extract the ZIP to a fresh path with spaces. Launch without
-  the development toolchain on PATH. Check the launcher or taskbar icon,
-  window controls, native file picker and drag and drop.
-- [ ] Open **Help → System Information** before loading media. Confirm the
-  app version and build revision match the candidate. Qt, libmpv, FFmpeg and
-  FFprobe should have versions. Missing hardware, display or renderer details
-  should read **Unknown or unavailable**. Check the privacy notice.
-- [ ] Play a clip and reopen the dialog. On Fedora, confirm OpenGL is active
-  on the NVIDIA setup and the OpenGL renderer and version agree with the
-  context. On Windows, confirm the default is software and the OpenGL
-  fields are unavailable. Check that a hardware GPU can still be listed
-  with software preview. The VM can identify itself as virtualized.
-- [ ] Compare the visible report with clipboard text after selecting **Copy
-  Information**. Confirm clipboard contents only change when copied.
-  Inspect for personal filenames, paths, user and host names, hardware
-  identifiers, addresses and raw tool output. Close the dialog immediately
-  after opening it once, reopen it and ensure it still collects normally.
-- [ ] Follow the Help links. Check the testing guide on the candidate
-  revision and confirm the issue form appears after merging. Verify the
-  reporting instructions lead to the pinned discussion after enabling it. Confirm About shows the same version.
-- [ ] On Fedora, repeat with `SPOOLCUT_QT_PREVIEW=software` and check for a
-  stable picture with no white fade. On Windows, try OpenGL only where the
-  graphics driver can provide it or record the opt-in test as skipped.
-  Check the dialog at typical display scaling and at 150% or 200% as
-  available. Test a mixed-DPI move if you have two suitable displays.
+- [ ] **DJI cover art and trimmed AAC.** Use the original DJI HEVC/AAC
+  file with embedded cover art. Trim to the verified 4.280 s keyframe
+  and repeat the segment twice. Export MKV, MOV and MP4, then check
+  duration, packet hashes and A/V timing. The exports should contain
+  one video and one AAC track. The original untrimmed cut still has
+  a 32 ms AAC shortfall and should be rejected.
 
-## Editing, preview and export
+- [ ] **AAC export and re-import.** On Fedora, reopen the project that failed
+  during “joining copied clips”, including the cut with the 46.785 s expected
+  duration if it is in that project. On Windows, repeat the export whose MOV,
+  MP4 and MKV could not be imported. Export all three formats to new files.
+  Check picture, sound, the join and the tail in VLC. In a new SpoolCut project,
+  import each export and check that the bin shows **AAC-LC**. Append each one
+  on its own, play across the internal join and export it again. Include
+  a join where a video cut falls between AAC frames.
+- [ ] **Native 24-bit PCM.** Import the exact camera MOV that produced
+  “output video decoder configuration changed”. Export it by itself to MOV
+  and MKV. If a second compatible PCM clip is available, trim at a safe cut
+  and repeat across a join. Check video, audio and duration, then import both
+  exports. Check that MP4 is disabled with a reason and that attempting to
+  add AAC-LC to the PCM timeline leaves the AAC source in the bin.
+- [ ] **Help links.** From the Fedora AppImage, click **Documentation**,
+  **Report a Bug**, **Submit a Compatibility Report** and **GitHub Repository**.
+  Each should open in the default browser. Check that the compatibility
+  guide URL contains the build revision. Repeat one link on Windows.
+- [ ] **Windows virtualization.** In the same QEMU Windows 11 VM, check
+  **Help → System Information** for **Virtual machine (QEMU/KVM)**.
+  Confirm preview still defaults to software and the report exposes no
+  raw hardware identifiers.
+- [ ] **Media bin scrollbar.** Import a file with a long name, then narrow
+  the bin until the horizontal scrollbar appears. Scroll far enough to
+  read the complete filename and codec/FPS line. Widen the bin or remove
+  the long row and check that the scrollbar disappears when all text fits.
+- [ ] **Trim at a fixed zoom.** On a multi-clip timeline, shorten a clip
+  at a safe cut and extend it again. Repeat on both edges and at a zoomed
+  and panned position. The time ruler must keep the same pixels per second.
+  Undo and redo the trim, then check that **Fit**, zoom buttons and
+  Ctrl+wheel can still change the scale.
+- [ ] **Copy status.** Trigger a failed import or an incompatible timeline
+  edit. Right-click the bottom status bar, choose **Copy status message**,
+  and paste into a text editor. Check that the entire message is present,
+  including any text clipped by the window. Ctrl+C on the timeline should
+  still copy the selected clip.
 
-- [ ] Do all eleven [basic checks](TESTING.md#test-spoolcut-in-five-minutes)
-  with two compatible clips. Include the known HEVC recording on Windows
-  and, on Fedora, the project that previously failed with 46.795 s vs
-  46.785 s. Verify picture, sound and tail duration in VLC or another player.
-- [ ] Play through several joins in the default renderer. Note stutters
-  or glitches and retest the known joins in Fedora software preview.
-- [ ] Reopen a pre-0.4.0 project and confirm its clip order and cuts. Save
-  and reopen paths with spaces and Unicode. Compare expected and exported
-  content across joins.
-- [ ] Rename a source while the project is closed, then reopen. Confirm
-  the missing styling in the bin and timeline and the relink message in
-  preview. Relink and confirm the existing window resumes playback.
-  Repeat with a source that disappears before playback reaches its join.
-- [ ] Cancel an export after it starts and confirm that no final MKV or
-  staging files remain. Attempt export to a pre-existing destination and
-  confirm the existing file is preserved. On the Windows VM, repeat export
-  to the previously tested VirtIO share if available.
+## Package and editing smoke checks
+
+- [ ] Verify the SHA-256, then launch the relocated AppImage or the freshly
+  extracted ZIP from a path with spaces. Confirm **About** and **System
+  Information** show 0.6.0-rc.6 and that System Information shows the
+  download's build revision. Check the icon, native picker and drag and drop.
+- [ ] Check the default renderer on both platforms and repeat playback on
+  Fedora with `SPOOLCUT_QT_PREVIEW=software`. Verify **Copy Information**
+  matches the report. Windows OpenGL stays optional for the QEMU VM.
+- [ ] Open a known 0.4.0 project. Verify cuts, undo and redo, playback
+  across joins, then save and reopen with spaces and Unicode in the path.
+- [ ] Reopen with a moved source and relink it. Repeat when a source
+  disappears before playback reaches its join.
+- [ ] Cancel an export after staging begins and check that no export or
+  temporary files remain. Check that exporting to an existing path
+  preserves that file. Try the Windows VirtIO share if available.
+
+## Timeline FPS, video-only retiming and VFR
+
+These checks were deferred in rc.4. Run them after the three editing and
+status-bar checks above.
+
+- [ ] Import the supplied HEVC Main 10 `hev1` MP4. The media bin should
+  show nominal 25 fps and irregular timing. Add it to an empty timeline
+  and confirm the native duration is 46.785 s. Change the timeline to 30 fps
+  and confirm it shows 1.2× and variable timing. Scrub and seek near the end,
+  then export MKV, MP4 and MOV. Check about 38.988 s, correct playback
+  through the final frame and no audio track. Trim at a safe cut, then
+  play and seek across a join with a compatible native 30 fps clip.
+- [ ] Start a new project and import two sources. **Auto FPS** should
+  remain unassigned. Append one, check the assigned FPS, remove it and
+  check that automatic FPS clears. Repeat with a manual FPS and confirm
+  that it stays selected when the timeline becomes empty.
+- [ ] On Fedora KDE Wayland and Windows 11, open the original
+  `SpoolCut-stream-0-video-hevc.mp4`. Try 48 and 50 fps on separate
+  video-only timelines. Confirm 1.92× and 2.00×, respectively. Review
+  the declaration in Export format, export MP4 and MOV, and inspect the
+  output VPS/SPS with FFmpeg `trace_headers`. For an accepted Level 5.1
+  High Tier export, both level IDs should be 153 and both tier flags
+  should be 1. Record any rejection and its reported interval, buffer,
+  or header constraint.
+- [ ] Add a compatible native-speed clip to the promoted timeline. Verify
+  playback and seeking across the join and export MKV as well as MP4.
+  Compare decoded frame hashes or video packet SHA-256 hashes in order.
+  Check cancellation leaves no output file and that any existing target
+  stays intact.
+- [ ] Conform 60 fps footage to 24 fps and 25 fps. Verify the displayed
+  0.4× and approximately 0.416667× speeds, save, reopen, and confirm the
+  rate, cut points and timing persist.
+- [ ] Use a compatible video-only CFR source at 25 fps. Change the
+  populated timeline to 30 fps and check the 1.2× speed and shorter
+  duration in the confirmation. Cancel once and verify the clips are
+  unchanged. Accept, then undo and redo. Include fractional FPS and
+  B-frames in a second check if available.
+- [ ] Check the retimed label and exact fractions in its tooltip. Scrub,
+  split, trim, reorder and copy/paste. Seek and play across retimed joins.
+  Save, reopen and relink a moved source. Confirm the rate and source cuts.
+- [ ] Export retimed MKV, MP4 and MOV. Compare playback, seeking and
+  duration in your normal player. Where compatible footage is available,
+  join clips with different original rates on one timeline and verify
+  that the result has the selected cadence.
+- [ ] Try compatible video-only VFR at its nominal FPS and at a different
+  FPS. Check native and retimed playback and preserved variable intervals.
+  Confirm that changing audio-backed playback speed is rejected. Add incompatible audio
+  or a different decoder configuration and check that the source stays
+  in the media bin. For alternatives offered by the editor, inspect the
+  proposed speed and duration of every existing clip, then test cancel,
+  accept and undo.
+- [ ] Open an older project whose clips already share one nominal timeline
+  rate, and one with incompatible native rates or legacy clip speeds.
+  Confirm that the first keeps its speed and cut points and the second
+  gets a migration error. Open the original in the earlier version to
+  confirm it is still readable.
+
+The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
+is available on the preserved checkpoint.
+
+Record each result as pass, partial, fail or skipped. For an export or
+re-import problem, include the input container and codecs, FPS, clip and
+cut, output container, and the copied status message.
+
+For a local source build, run the camera regression with the supplied file:
+
+```sh
+recording=/absolute/path/to/SpoolCut-stream-0-video-hevc.mp4
+python3 cpp/tests/stream_copy.py camera-retiming \
+  --cli build/spoolcut --core-tests build/spoolcut-core-tests --camera "$recording"
+SPOOLCUT_HEVC_REGRESSION="$recording" SPOOLCUT_QT_PREVIEW=software \
+  build/cpp/desktop/spoolcut-desktop-tests cameraRetimedPreview
+```

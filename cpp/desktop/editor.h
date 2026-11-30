@@ -15,6 +15,10 @@ struct Segment {
     double sourceStart;
     double sourceEnd;
     std::vector<qint64> safePoints;
+    PlaybackRatio speed;
+    TimeBase timelineFps;
+    double sourceAt(double timelineSeconds) const;
+    double timelineOffset(double sourceTime) const;
 };
 
 using SourceResult = std::variant<IndexedSource, QString>;
@@ -33,6 +37,12 @@ public:
     void import(const QStringList &paths);
     void relink(const QString &id, const QString &path, IndexedSource index);
     std::vector<Segment> segments() const;
+    void migrateLegacy();
+    ExportPlan plan(const Project &candidate) const;
+    Project prepareFps(std::optional<TimeBase> rate) const;
+    Project prepareInsert(const QString &id, size_t slot, std::optional<TimeBase> alternative = {}) const;
+    Project preparePaste(size_t slot, std::optional<TimeBase> alternative = {}) const;
+    void apply(Project next);
 
     size_t insertSource(const QString &id, size_t slot);
     void remove(size_t index);
@@ -48,7 +58,8 @@ public:
     void redo();
 
 private:
-    void change(Project next);
+    const IndexedSource &index(const Project &project, const QString &id) const;
+    void insertClip(Project &next, const Clip &clip, size_t slot, std::optional<TimeBase> preferred) const;
     Project project_;
     Project saved_;
     QString path_;

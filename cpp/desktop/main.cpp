@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument("files", "MP4 or MOV files to preview", "[files…]");
+    parser.addPositionalArgument("files", "MKV, MP4 or MOV files to preview", "[files…]");
     const QCommandLineOption smoke("smoke", "Exit successfully after drawing a frame with audio.");
     parser.addOption(smoke);
     parser.process(app);
@@ -34,8 +34,9 @@ int main(int argc, char **argv) {
     if (parser.isSet(smoke)) {
         bool frame = false;
         bool audio = false;
+        const auto files = parser.positionalArguments();
         auto check = [&] {
-            if (frame && audio)
+            if (frame && audio && window.clipCount() == static_cast<size_t>(files.size()))
                 app.exit(0);
         };
         QObject::connect(window.preview(), &Preview::frameDrawn, &app, [&] { frame = true; check(); });
@@ -46,7 +47,7 @@ int main(int argc, char **argv) {
         });
         QTimer::singleShot(15000, &app, [&] { app.exit(2); });
         window.show();
-        QTimer::singleShot(0, &window, [&] { window.importFiles(parser.positionalArguments(), true); });
+        QTimer::singleShot(0, &window, [&] { window.importFiles(files, true); });
         const int result = app.exec();
         window.clear();
         return result;

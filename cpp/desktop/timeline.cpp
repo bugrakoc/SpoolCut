@@ -2,6 +2,8 @@
 #include "timeline.h"
 
 #include <QApplication>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QFontDatabase>
@@ -58,6 +60,12 @@ void Timeline::setClips(std::vector<PreviewClip> clips, const QString &timingPro
             safePoints_.push_back(duration_ + point);
         duration_ += clip.duration;
     }
+    if (duration_ == 0 || !hasTiming()) {
+        fitDuration_ = 0;
+        zoom_ = 1;
+    } else if (fitDuration_ == 0) {
+        fitDuration_ = duration_;
+    }
     position_ = std::min(position_, duration_);
     cancelDrag();
     clampOffset();
@@ -84,7 +92,7 @@ void Timeline::setPosition(double seconds, bool follow)
 
 double Timeline::scale() const
 {
-    return std::max(1.0, width() - 2 * margin) * zoom_ / std::max(0.001, duration_);
+    return std::max(1.0, width() - 2 * margin) * zoom_ / std::max(0.001, fitDuration_ > 0 ? fitDuration_ : duration_);
 }
 
 double Timeline::xAt(double seconds) const { return margin + (seconds - offset_) * scale(); }
@@ -109,6 +117,7 @@ void Timeline::zoomAt(double factor, double x)
 
 void Timeline::fit()
 {
+    fitDuration_ = hasTiming() ? duration_ : 0;
     zoom_ = 1;
     offset_ = 0;
     update();
@@ -194,7 +203,7 @@ void Timeline::paintEvent(QPaintEvent *)
         p.save();
         p.setClipRect(span.adjusted(2, 1, -2, -1), Qt::IntersectClip);
         const auto visible = span.intersected(QRectF(rect()));
-        const auto label = visible.adjusted(10, 4, -8, available ? -13 : -23);
+        const auto label = visible.adjusted(10, 4, -8, available && clip.retiming.isEmpty() ? -13 : -23);
         p.setPen(Qt::white);
         auto titleFont = p.font();
         titleFont.setWeight(QFont::DemiBold);
@@ -208,6 +217,13 @@ void Timeline::paintEvent(QPaintEvent *)
             const auto note = visible.adjusted(10, 23, -8, -3);
             p.drawText(note, Qt::AlignVCenter,
                        p.fontMetrics().elidedText(clip.unavailable, Qt::ElideRight,
+                                                  std::max(0, static_cast<int>(note.width()))));
+        }
+        if (available && !clip.retiming.isEmpty()) {
+            p.setFont(font());
+            const auto note = visible.adjusted(10, 22, -8, -10);
+            p.drawText(note, Qt::AlignVCenter,
+                       p.fontMetrics().elidedText(clip.retiming, Qt::ElideRight,
                                                   std::max(0, static_cast<int>(note.width()))));
         }
         const auto first = std::lower_bound(clip.safeOffsets.begin(), clip.safeOffsets.end(), offset_ - start);
@@ -283,6 +299,21 @@ std::optional<Timeline::Gesture> Timeline::hit(double x) const
     if (hasTiming() && end - x <= edge)
         return Gesture{Drag::TrimOut, row, x};
     return Gesture{Drag::Move, row, x};
+}
+
+bool Timeline::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        if (const auto point = hit(help->pos().x()); help->pos().y() >= trackY && point) {
+            const auto &detail = clips_[point->row].timingDetail;
+            if (!detail.isEmpty()) {
+                QToolTip::showText(help->globalPos(), detail, this);
+                return true;
+            }
+        }
+    }
+    return QWidget::event(event);
 }
 
 void Timeline::mousePressEvent(QMouseEvent *event)

@@ -4,10 +4,18 @@
 #include "system_info.h"
 #include "timeline.h"
 
+#ifdef Q_OS_LINUX
+#include "appimage_launcher.h"
+#endif
+
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -22,6 +30,8 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QProgressBar>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
@@ -37,9 +47,12 @@
 using namespace Qt::StringLiterals;
 using spoolcut::Error;
 using spoolcut::IndexedSource;
+using spoolcut::PlaybackRatio;
+using spoolcut::Project;
+using spoolcut::TimeBase;
 
 namespace {
-constexpr auto mediaFilter = "MP4 and MOV (*.mp4 *.mov *.MP4 *.MOV)";
+constexpr auto mediaFilter = "Supported video (*.mkv *.mp4 *.mov *.MKV *.MP4 *.MOV)";
 constexpr auto projectFilter = "SpoolCut projects (*.json)";
 
 class MediaBin final : public QListWidget {
@@ -55,6 +68,16 @@ protected:
     }
 };
 
+QString fpsLabel(TimeBase rate)
+{
+    return QString::number(rate.seconds(1), 'g', 6);
+}
+
+QString speedLabel(PlaybackRatio ratio)
+{
+    return u"%1×"_s.arg(QString::number(ratio.multiplier(), 'g', 4));
+}
+
 constexpr int mediaColorRole = Qt::UserRole + 1;
 constexpr int mediaErrorRole = Qt::UserRole + 2;
 
@@ -62,9 +85,14 @@ class MediaRow final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        return {200, std::max(50, 2 * option.fontMetrics.height() + 16)};
+        const auto content = index.data(Qt::DisplayRole).toString();
+        auto title = option.font;
+        title.setWeight(QFont::DemiBold);
+        const auto nameWidth = QFontMetrics(title).horizontalAdvance(content.section(u'\n', 0, 0));
+        const auto detailWidth = option.fontMetrics.horizontalAdvance(content.section(u'\n', 1));
+        return {std::max(nameWidth, detailWidth) + 30, std::max(50, 2 * option.fontMetrics.height() + 16)};
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -176,8 +204,7 @@ Window::Window()
     media_->setFrameShape(QFrame::NoFrame);
     media_->setSpacing(2);
     media_->setMouseTracking(true);
-    media_->setUniformItemSizes(true);
-    media_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    media_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     media_->setItemDelegate(new MediaRow(media_));
     media_->setDragEnabled(true);
     media_->setDragDropMode(QAbstractItemView::DragOnly);
@@ -202,13 +229,7 @@ Window::Window()
         importFiles(QFileDialog::getOpenFileNames(this, tr("Import media"), {}, tr(mediaFilter)));
     });
     relink_ = file->addAction(tr("&Relink source…"), this, &Window::pickRelink);
-    export_ = file->addAction(tr("&Export Matroska…"), QKeySequence("Ctrl+E"), this, [this] {
-        const auto path = QFileDialog::getSaveFileName(this, tr("Export timeline"), u"SpoolCut.mkv"_s,
-                                                       tr("Matroska video (*.mkv)"), nullptr,
-                                                       QFileDialog::DontConfirmOverwrite);
-        if (!path.isEmpty())
-            startExport(path.endsWith(u".mkv"_s, Qt::CaseInsensitive) ? path : path + u".mkv"_s);
-    });
+    export_ = file->addAction(tr("&Export…"), QKeySequence("Ctrl+E"), this, &Window::pickExport);
     cancelAction_ = file->addAction(tr("Cancel operation"), this, &Window::cancelJob);
     file->addAction(tr("E&xit"), QKeySequence::Quit, this, &Window::close);
     projectActions_ = {fresh, open, save, saveAs, import};
@@ -248,7 +269,12 @@ Window::Window()
     const auto repository = QStringLiteral("https://github.com/bugrakoc/SpoolCut");
     const auto helpLink = [this, help, &repository](const QString &label, const QString &path) {
         help->addAction(label, this, [this, url = QUrl(repository + path)] {
-            if (!QDesktopServices::openUrl(url))
+#ifdef Q_OS_LINUX
+            const bool opened = openDesktopUrl(url);
+#else
+            const bool opened = QDesktopServices::openUrl(url);
+#endif
+            if (!opened)
                 QMessageBox::warning(this, tr("Open link"), tr("Could not open the default browser."));
         });
     };
@@ -278,7 +304,7 @@ Window::Window()
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
     toolbar->addAction(cancelAction_);
-    auto *exportButton = actionButton(export_, toolbar, tr("Export MKV…"));
+    auto *exportButton = actionButton(export_, toolbar, tr("Export…"));
     exportButton->setStyleSheet(QStringLiteral(
         "QToolButton { color: palette(highlighted-text); background: palette(highlight); "
         "border-radius: 5px; padding: 4px 12px; margin: 2px 6px; } "
@@ -330,6 +356,12 @@ Window::Window()
     auto *sequenceHeader = new QHBoxLayout;
     sequenceHeader->addWidget(panelHeading(tr("Timeline"), sequence));
     sequenceHeader->addWidget(clipInfo_, 1);
+    fps_ = new QComboBox(sequence);
+    fps_->setObjectName(u"timelineFps"_s);
+    fps_->setAccessibleName(tr("Timeline frame rate"));
+    fps_->setToolTip(tr("Choose the fixed nominal frame rate for this timeline."));
+    sequenceHeader->addWidget(fps_);
+    connect(fps_, &QComboBox::activated, this, &Window::pickFps);
     sequenceHeader->addWidget(actionButton(split_, sequence, tr("Split")));
     sequenceHeader->addWidget(actionButton(undo_, sequence));
     sequenceHeader->addWidget(actionButton(redo_, sequence));
@@ -347,7 +379,18 @@ Window::Window()
 
     progress_->setMaximumWidth(155);
     progress_->hide();
-    statusBar()->addPermanentWidget(progress_);
+    auto *status = statusBar();
+    status->addPermanentWidget(progress_);
+    auto *copyStatus = new QAction(tr("Copy status message"), status);
+    copyStatus->setEnabled(!status->currentMessage().isEmpty());
+    status->addAction(copyStatus);
+    status->setContextMenuPolicy(Qt::ActionsContextMenu);
+    connect(status, &QStatusBar::messageChanged, copyStatus, [copyStatus](const QString &message) {
+        copyStatus->setEnabled(!message.isEmpty());
+    });
+    connect(copyStatus, &QAction::triggered, status, [status] {
+        QApplication::clipboard()->setText(status->currentMessage());
+    });
 
     connect(media_, &QListWidget::currentItemChanged, this, &Window::controls);
     connect(media_, &QListWidget::itemDoubleClicked, this, [this] { insert(selectedSource(), clipCount()); });
@@ -371,7 +414,7 @@ Window::Window()
         if (!playing_ || !current_ || !std::isfinite(sourceTime))
             return;
         const auto &segment = segments_[*current_];
-        positionUs_ = segment.startUs + timelineTime(sourceTime - segment.sourceStart, segment.endUs - segment.startUs);
+        positionUs_ = segment.startUs + timelineTime(segment.timelineOffset(sourceTime), segment.endUs - segment.startUs);
         timeline_->setPosition(seconds(positionUs_), true);
         updateClock();
     });
@@ -449,7 +492,7 @@ bool Window::openProject(const QString &path)
         editor_.open(path);
         selected_.reset();
         positionUs_ = 0;
-        timeline_->fit();
+        timeline_->setClips({});
         QStringList paths;
         for (const auto &[id, source] : editor_.project().sources)
             paths.append(source);
@@ -550,12 +593,21 @@ void Window::finishIndex(Results results, IndexIntent intent, const QString &id)
                 // insertSource replaces the project snapshot, so take the ID before the edit.
                 const auto source = sourceId;
                 try {
-                    editor_.insertSource(source, clipCount());
+                    const auto slot = clipCount();
+                    addClip(slot, [&](auto alternative) { return editor_.prepareInsert(source, slot, alternative); },
+                            editor_.index(source).info().nominalFrameRate);
                 } catch (const std::exception &error) {
                     errors.append(errorText(error));
                 }
                 break;
             }
+        }
+    }
+    if (intent == IndexIntent::Open) {
+        try {
+            editor_.migrateLegacy();
+        } catch (const std::exception &error) {
+            errors.append(errorText(error));
         }
     }
     refresh();
@@ -590,6 +642,184 @@ void Window::cancelJob()
     }
 }
 
+void Window::refreshFps()
+{
+    const QSignalBlocker block(fps_);
+    const auto &project = editor_.project();
+    const auto rate = project.timelineFps;
+    fps_->clear();
+    fps_->addItem(rate && !project.manualFps ? tr("Auto · %1 fps").arg(fpsLabel(*rate)) : tr("Auto FPS"));
+    if (rate && !project.manualFps)
+        fps_->setItemData(0, rate->fraction(), Qt::ToolTipRole);
+    auto presets = spoolcut::timelineFpsPresets();
+    if (rate && std::find(presets.begin(), presets.end(), *rate) == presets.end())
+        presets.push_back(*rate);
+    for (const auto preset : presets) {
+        const auto item = fps_->count();
+        fps_->addItem(tr("%1 fps").arg(fpsLabel(preset)), QVariantList{preset.numerator, preset.denominator});
+        fps_->setItemData(item, preset.fraction(), Qt::ToolTipRole);
+        if (project.manualFps && preset == rate)
+            fps_->setCurrentIndex(item);
+    }
+}
+
+bool Window::confirmFps(const Project &next, const QString &reason, std::optional<size_t> inserted)
+{
+    const auto old = editor_.plan(editor_.project());
+    const auto proposed = editor_.plan(next);
+    auto text = tr("Change timeline from %1 fps (%2) to %3 fps (%4)?")
+        .arg(fpsLabel(*old.timelineFps), old.timelineFps->fraction(),
+             fpsLabel(*proposed.timelineFps), proposed.timelineFps->fraction());
+    if (inserted) {
+        const auto &entry = proposed.clips.at(*inserted);
+        const auto *result = editor_.indexResult(next.sources.at(entry.clip.source));
+        const auto *source = result ? std::get_if<IndexedSource>(result) : nullptr;
+        if (source && source->info().nominalFrameRate) {
+            const auto rate = *source->info().nominalFrameRate;
+            text.prepend(tr("Incoming source: %1 fps (%2).\n\n").arg(fpsLabel(rate), rate.fraction()));
+        }
+    }
+    if (!reason.isEmpty())
+        text.prepend(reason + u"\n\n"_s);
+    QStringList changes;
+    for (size_t i = 0; i < old.clips.size(); ++i) {
+        const auto &before = old.clips[i];
+        const auto &after = proposed.clips[i + (inserted && i >= *inserted ? 1 : 0)];
+        changes.append(tr("Clip %1 (%2) — %3 to %4, %5 s to %6 s").arg(i + 1)
+            .arg(QFileInfo(next.sources.at(after.clip.source)).fileName(), speedLabel(before.speed), speedLabel(after.speed),
+                 QString::number(seconds(before.durationUs), 'f', 6), QString::number(seconds(after.durationUs), 'f', 6)));
+    }
+    if (inserted) {
+        const auto &clip = proposed.clips.at(*inserted);
+        changes.append(tr("Incoming clip — %1, %2 s").arg(speedLabel(clip.speed),
+                       QString::number(seconds(clip.durationUs), 'f', 6)));
+    }
+    QMessageBox dialog(QMessageBox::Question, tr("Change timeline FPS"), text,
+                       QMessageBox::Yes | QMessageBox::Cancel, this);
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setDefaultButton(QMessageBox::Cancel);
+    dialog.setInformativeText(tr("Timeline duration changes from %1 s to %2 s. Selected source frames stay the same.")
+        .arg(QString::number(seconds(old.durationUs), 'f', 6), QString::number(seconds(proposed.durationUs), 'f', 6)));
+    if (!changes.isEmpty())
+        dialog.setDetailedText(changes.join(u'\n'));
+    return dialog.exec() == QMessageBox::Yes;
+}
+
+void Window::pickFps(int item)
+{
+    if (cancel_)
+        return;
+    const auto data = fps_->itemData(item).toList();
+    const auto rate = data.size() == 2
+        ? std::optional{TimeBase{data[0].toInt(), data[1].toInt()}} : std::nullopt;
+    edit([&] {
+        auto next = editor_.prepareFps(rate);
+        if (next.clips.empty() || next.timelineFps == editor_.project().timelineFps || confirmFps(next))
+            editor_.apply(std::move(next));
+    });
+    refreshFps();
+}
+
+bool Window::addClip(size_t slot, const std::function<Project(std::optional<TimeBase>)> &prepare,
+                     std::optional<TimeBase> incoming)
+{
+    try {
+        editor_.apply(prepare({}));
+        return true;
+    } catch (const Error &error) {
+        const auto rate = editor_.project().timelineFps;
+        if (!rate || editor_.project().clips.empty())
+            throw;
+        auto alternatives = spoolcut::timelineFpsPresets();
+        std::stable_sort(alternatives.begin(), alternatives.end(), [&](const auto lhs, const auto rhs) {
+            return std::abs(lhs.seconds(1) - rate->seconds(1)) < std::abs(rhs.seconds(1) - rate->seconds(1));
+        });
+        if (incoming)
+            alternatives.insert(alternatives.begin(), *incoming);
+        for (const auto alternative : alternatives) {
+            if (alternative == *rate)
+                continue;
+            std::optional<Project> next;
+            try {
+                next = prepare(alternative);
+            } catch (const Error &) {
+                continue;
+            }
+            if (!confirmFps(*next, errorText(error), slot))
+                return false;
+            editor_.apply(std::move(*next));
+            return true;
+        }
+        throw;
+    }
+}
+
+void Window::pickExport()
+{
+    if (cancel_ || segments_.empty())
+        return;
+    try {
+        const auto &clips = editor_.project().clips;
+        const auto &reference = editor_.index(clips.front().source);
+        const auto plan = editor_.plan(editor_.project());
+
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Export format"));
+        auto *layout = new QVBoxLayout(&dialog);
+        if (plan.videoPromotion) {
+            auto *summary = new QLabel(tr("%1 → %2. Compressed pictures are copied without re-encoding.")
+                .arg(plan.videoPromotion->originalDeclarations.join(u", "_s), plan.videoPromotion->outputDeclaration), &dialog);
+            summary->setTextFormat(Qt::PlainText);
+            summary->setWordWrap(true);
+            layout->addWidget(summary);
+        }
+        std::vector<std::pair<QRadioButton *, spoolcut::ExportFormat>> choices;
+        const spoolcut::Cancel cancel{false};
+        bool available = false;
+        for (auto format : spoolcut::exportFormats(reference.info(), cancel)) {
+            auto *radio = new QRadioButton(tr("%1 (.%2)").arg(format.name, format.extension), &dialog);
+            layout->addWidget(radio);
+            if (!format.unavailableReason.isEmpty()) {
+                radio->setEnabled(false);
+                auto *reason = new QLabel(format.unavailableReason, &dialog);
+                reason->setWordWrap(true);
+                layout->addWidget(reason);
+            } else if (!available) {
+                radio->setChecked(true);
+                available = true;
+            }
+            choices.emplace_back(radio, std::move(format));
+        }
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(available);
+        layout->addWidget(buttons);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+
+        for (const auto &[radio, format] : choices) {
+            if (!radio->isChecked())
+                continue;
+            const auto filter = tr("%1 (*.%2)").arg(format.name, format.extension);
+            QFileDialog picker(this, tr("Export timeline"), {}, filter);
+            picker.setAcceptMode(QFileDialog::AcceptSave);
+            picker.setOption(QFileDialog::DontConfirmOverwrite);
+            picker.setDefaultSuffix(format.extension);
+            picker.selectFile(u"SpoolCut.%1"_s.arg(format.extension));
+            if (picker.exec() == QDialog::Accepted && !picker.selectedFiles().isEmpty()) {
+                const auto path = picker.selectedFiles().front();
+                if (QFileInfo(path).suffix().compare(format.extension, Qt::CaseInsensitive) != 0)
+                    throw Error(tr("Use the .%1 extension for the selected export format.").arg(format.extension));
+                startExport(path);
+            }
+            break;
+        }
+    } catch (const std::exception &error) {
+        report(errorText(error));
+    }
+}
+
 void Window::startExport(const QString &path)
 {
     if (cancel_ || segments_.empty())
@@ -601,17 +831,22 @@ void Window::startExport(const QString &path)
     progress({spoolcut::ExportStage::Planning});
     worker_ = std::jthread([this, path, project = editor_.project(), cancel = cancel_] {
         QString failure;
+        std::optional<spoolcut::CodecPromotion> promotion;
         try {
-            spoolcut::exportProject(project, {}, path, *cancel, [this](spoolcut::ExportProgress value) {
+            promotion = spoolcut::exportProject(project, {}, path, *cancel, [this](spoolcut::ExportProgress value) {
                 QMetaObject::invokeMethod(this, [this, value] { progress(value); }, Qt::QueuedConnection);
             });
         } catch (const std::exception &error) {
             failure = errorText(error);
         }
-        QMetaObject::invokeMethod(this, [this, path, failure] {
+        QMetaObject::invokeMethod(this, [this, path, failure, promotion] {
             finishJob();
             if (failure.isEmpty()) {
-                statusBar()->showMessage(tr("Exported %1").arg(QFileInfo(path).fileName()));
+                const auto name = QFileInfo(path).fileName();
+                statusBar()->showMessage(promotion
+                    ? tr("Exported %1 (%2 → %3)").arg(name, promotion->originalDeclarations.join(u", "_s),
+                                                      promotion->outputDeclaration)
+                    : tr("Exported %1").arg(name));
                 emit exported(path);
             } else {
                 report(failure);
@@ -670,13 +905,19 @@ void Window::refresh()
         if (result) {
             if (const auto *source = std::get_if<IndexedSource>(result)) {
                 const auto &info = source->info();
-                const auto rate = info.averageFrameRate
-                                      ? tr("%1 fps").arg(QString::number(info.averageFrameRate->seconds(1), 'g', 5))
-                                      : tr("Unknown frame rate");
+                auto rate = info.nominalFrameRate ? tr("%1 fps").arg(fpsLabel(*info.nominalFrameRate))
+                                                  : tr("Unknown nominal FPS");
+                if (info.timing == spoolcut::FrameTiming::Variable)
+                    rate += tr(" nominal · VFR");
+                else if (info.timing == spoolcut::FrameTiming::Irregular)
+                    rate += tr(" nominal · irregular timing");
+                if (info.averageFrameRate && info.timing != spoolcut::FrameTiming::Constant)
+                    tooltip += tr("\nMeasured average FPS: %1").arg(fpsLabel(*info.averageFrameRate));
                 const auto size = info.resolution.isValid()
                                       ? tr("%1 × %2").arg(info.resolution.width()).arg(info.resolution.height())
                                       : tr("Unknown resolution");
-                detail = tr("%1 · %2 · %3").arg(size, info.videoCodec.toUpper(), rate);
+                detail = tr("%1 · %2 / %3 · %4").arg(size, info.videoCodec.toUpper(), info.audioLabel(), rate);
+                tooltip += u"\n"_s + detail;
             } else {
                 detail = QFileInfo::exists(path) ? tr("Unavailable") : tr("Missing file");
                 tooltip += u"\n"_s + std::get<QString>(*result);
@@ -706,6 +947,7 @@ void Window::refresh()
     if (media_->currentRow() < 0 && media_->count() > 0)
         media_->setCurrentRow(0);
 
+    refreshFps();
     setPlaying(false);
     current_.reset();
     segments_.clear();
@@ -730,12 +972,28 @@ void Window::refresh()
         if (timed) {
             const auto &segment = segments_[i];
             view.duration = seconds(segment.endUs - segment.startUs);
+            if (segment.speed != PlaybackRatio{}) {
+                const auto &info = editor_.index(clip.source).info();
+                const auto rate = *info.nominalFrameRate;
+                const auto target = segment.timelineFps;
+                view.retiming = tr("%1 → %2 fps · %3").arg(fpsLabel(rate), fpsLabel(target), speedLabel(segment.speed));
+                view.timingDetail = tr("%1\nNominal FPS: %2 → %3\nExact playback speed: %4×")
+                    .arg(name, rate.fraction(), target.fraction(), segment.speed.fraction());
+                if (info.timing != spoolcut::FrameTiming::Constant) {
+                    view.retiming += tr(" · Variable timing");
+                    view.timingDetail += tr("\nSource frame intervals scale with playback speed.");
+                }
+            }
             view.safeOffsets.reserve(segment.safePoints.size());
             for (const auto time : segment.safePoints)
                 view.safeOffsets.push_back(seconds(time - segment.startUs));
         } else {
             try {
-                view.duration = seconds(editor_.index(clip.source).planClip(clip).durationUs);
+                const auto &indexed = editor_.index(clip.source);
+                const auto rate = project.timelineFps ? project.timelineFps : indexed.info().nominalFrameRate;
+                if (!rate)
+                    throw Error(u"No nominal FPS"_s);
+                view.duration = seconds(indexed.planClip(clip, *rate).durationUs);
                 knownDuration += view.duration;
                 ++knownCount;
             } catch (const Error &) {
@@ -802,6 +1060,7 @@ void Window::controls()
     redo_->setEnabled(ready && editor_.canRedo());
     export_->setEnabled(ready && !segments_.empty());
     cancelAction_->setVisible(!ready);
+    fps_->setEnabled(ready && !editor_.project().legacySpeedPercent);
     cancelAction_->setEnabled(!ready && !cancel_->load(std::memory_order_relaxed));
     updateClock();
 
@@ -835,7 +1094,12 @@ void Window::edit(const std::function<void()> &operation)
 
 void Window::insert(const QString &id, size_t slot)
 {
-    edit([&] { selected_ = editor_.insertSource(id, slot); });
+    edit([&] {
+        slot = std::min(slot, clipCount());
+        if (addClip(slot, [&](auto alternative) { return editor_.prepareInsert(id, slot, alternative); },
+                    editor_.index(id).info().nominalFrameRate))
+            selected_ = slot;
+    });
     if (selected_)
         select(*selected_);
 }
@@ -894,8 +1158,10 @@ void Window::paste()
         const auto &segment = segments_[*row];
         slot = *row + (positionUs_ - segment.startUs >= segment.endUs - positionUs_ ? 1 : 0);
     }
-    edit([&] { editor_.paste(slot); });
-    select(slot);
+    bool pasted = false;
+    edit([&] { pasted = addClip(slot, [&](auto alternative) { return editor_.preparePaste(slot, alternative); }); });
+    if (pasted)
+        select(slot);
 }
 
 void Window::split()
@@ -907,7 +1173,7 @@ void Window::split()
             return;
         }
         edit([&] {
-            editor_.split(*row, segment.sourceStart + seconds(positionUs_ - segment.startUs));
+            editor_.split(*row, segment.sourceAt(seconds(positionUs_)));
             selected_ = *row + 1;
         });
         if (selected_)
@@ -928,7 +1194,7 @@ void Window::trim(size_t row, bool in, double time)
         return;
     edit([&] {
         const auto &segment = segments_[row];
-        editor_.trim(row, in, segment.sourceStart + time - seconds(segment.startUs));
+        editor_.trim(row, in, segment.sourceAt(time));
         selected_ = row;
     });
 }
@@ -984,14 +1250,14 @@ void Window::seek(qint64 time, bool playing, bool verifySource)
     const auto &clip = editor_.project().clips[row];
     try {
         const auto &index = editor_.index(clip.source);
-        const auto frame = index.frameAt(clip, segment.sourceStart + seconds(positionUs_ - segment.startUs) + 0.0000005);
+        const auto frame = index.frameAt(clip, segment.sourceAt(seconds(positionUs_)) + 0.0000005);
         if (current_ == row && frame >= 0) {
             preview_->seek(frame);
         } else {
             if (verifySource)
                 index.checkSource();
             current_ = row;
-            preview_->open(segment.path, frame, playing, segment.sourceEnd);
+            preview_->open(segment.path, frame, playing, segment.sourceEnd, segment.speed.multiplier());
         }
         setPlaying(playing);
     } catch (const std::exception &error) {
@@ -1050,7 +1316,6 @@ void Window::clear()
     editor_ = {};
     selected_.reset();
     positionUs_ = 0;
-    timeline_->fit();
     refresh();
 }
 

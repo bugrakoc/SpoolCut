@@ -22,26 +22,45 @@ test -f "$bundle/plugins/platformthemes/libqxdgdesktopportal.so"
 unset QT_QPA_PLATFORMTHEME
 env PATH=/usr/bin:/bin "$bundle/AppRun" --cli --version | grep -Fx "SpoolCut $version"
 env PATH=/usr/bin:/bin "$bundle/AppRun" --version | grep -Fx "SpoolCut $version"
+cli() { env PATH=/usr/bin:/bin "$bundle/AppRun" --cli "$@"; }
+media() { env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffmpeg" -nostdin -v error "$@"; }
+hevc_encoding=(-c:v libx265 -tag:v hvc1 -pix_fmt yuv420p10le -x265-params pools=1:frame-threads=1:log-level=error:open-gop=0)
 for video in avc hevc; do
     encoding=(-c:v libx264)
     if [[ $video == hevc ]]; then
-        encoding=(-c:v libx265 -tag:v hvc1 -pix_fmt yuv420p10le -x265-params pools=1:frame-threads=1:log-level=error:open-gop=0)
+        encoding=("${hevc_encoding[@]}")
     fi
-    env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffmpeg" -nostdin -v error \
-        -f lavfi -i testsrc2=size=320x180:rate=25:duration=2 \
-        -f lavfi -i sine=sample_rate=48000:duration=2 "${encoding[@]}" -c:a aac -video_track_timescale 12800 "$video ü video.mp4"
     source="$workspace/$video ü video.mp4"
+    other="$workspace/$video ü video.mkv"
     project="$workspace/$video ü project.spoolcut.json"
-    exported="$workspace/$video ü export.mkv"
-    printf '{"sources":{"A":"%s"},"clips":[{"source":"A","in_pts":0,"out_pts":25600}]}\n' "${source##*/}" > "$project"
-    env PATH=/usr/bin:/bin "$bundle/AppRun" --cli inspect "$source"
-    env PATH=/usr/bin:/bin "$bundle/AppRun" --cli plan "$project"
-    env PATH=/usr/bin:/bin "$bundle/AppRun" --cli export "$project" "$exported"
-    env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffmpeg" \
-        -nostdin -v error -xerror -i "$exported" -f null -
+    media -f lavfi -i testsrc2=size=320x180:rate=25:duration=2 \
+        -f lavfi -i sine=sample_rate=48000:duration=2 "${encoding[@]}" -c:a aac -video_track_timescale 12800 "$source"
+    media -i "$source" -map 0 -c copy "$other"
+    cli inspect "$source" > mp4.json
+    cli inspect "$other" > mkv.json
+    python3 - "$source" "$other" "$project" <<'PYJSON'
+import json
+from pathlib import Path
+import sys
+
+a, b, project = map(Path, sys.argv[1:])
+inputs = [json.loads(Path(name).read_text()) for name in ("mp4.json", "mkv.json")]
+sources = {"a": a.name, "b": b.name}
+clips = [
+    {"source": name, "in_pts": info["safe_in_pts"][0], "out_pts": info["video_end_pts"]}
+    for name, info in zip(sources, inputs, strict=True)
+]
+project.write_text(json.dumps({"sources": sources, "clips": clips}), encoding="utf-8")
+PYJSON
+    cli plan "$project"
+    for extension in mkv mp4 mov; do
+        exported="$workspace/$video ü export.$extension"
+        cli export "$project" "$exported"
+        media -xerror -i "$exported" -f null -
+    done
     for mode in software auto; do
         env QT_DEBUG_PLUGINS=1 PATH=/usr/bin:/bin SPOOLCUT_QT_PREVIEW="$mode" SPOOLCUT_QT_TEST_AUDIO_NULL=1 \
-            APPIMAGE_EXTRACT_AND_RUN=1 "$image" --smoke "$workspace/$video ü video.mp4" > "$workspace/preview.log" 2>&1 || {
+            APPIMAGE_EXTRACT_AND_RUN=1 "$image" --smoke "$source" "$other" > "$workspace/preview.log" 2>&1 || {
                 cat "$workspace/preview.log"
                 exit 1
             }
@@ -52,6 +71,30 @@ for video in avc hevc; do
         esac
     done
 done
+# Exercise the bundled 50-to-25 fps stream-copy path with video-only HEVC.
+silent="$workspace/video-only.mov"
+speed_project="$workspace/speed.spoolcut.json"
+speed_output="$workspace/half-speed.mp4"
+media -f lavfi -i testsrc2=size=320x180:rate=50:duration=2 "${hevc_encoding[@]}" \
+    -an -video_track_timescale 12800 "$silent"
+cli inspect "$silent" > silent.json
+python3 - "$speed_project" <<'PYJSON'
+import json
+from pathlib import Path
+import sys
+
+info = json.loads(Path("silent.json").read_text())
+assert not info["audio_codec"]
+clip = dict(source="silent", in_pts=info["safe_in_pts"][0],
+            out_pts=info["video_end_pts"])
+assert info["nominal_frame_rate"] == {"numerator": 50, "denominator": 1}
+fps = dict(mode="manual", rate="25/1")
+Path(sys.argv[1]).write_text(json.dumps(dict(sources={"silent": "video-only.mov"}, clips=[clip], timeline_fps=fps)))
+PYJSON
+cli export "$speed_project" "$speed_output"
+media -xerror -i "$speed_output" -f null -
+env PATH=/usr/bin:/bin LD_LIBRARY_PATH="$bundle/lib" "$bundle/bin/ffprobe" -v error \
+    -show_entries format=duration -of default=nw=1:nk=1 "$speed_output" | grep -Fx 4.000000
 launcher="$XDG_DATA_HOME/applications/io.github.bugrakoc.SpoolCut.desktop"
 desktop-file-validate "$launcher"
 grep -Fx 'Name=SpoolCut' "$launcher"

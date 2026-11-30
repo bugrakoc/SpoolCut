@@ -3,6 +3,50 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.6.0-rc.4
+
+| Fixture | Test scope |
+| --- | --- |
+| Synthetic 3840 × 2160 Main 10 25 fps High Tier Level 5.0 | 48 and 50 fps with Level 5.1, packet and decoded-frame equality, and a mixed native/retimed timeline. The fixture is CFR with synthetic noise and two closed GOPs. |
+| Synthetic 1920 × 1080 AVC and HEVC | AVC Level 4.1 retained at 30 fps in MP4 and promoted to 4.2 at 50 fps. HEVC Main-to-High tier promotion, with and without a level change. |
+| Debian 13, FFmpeg/FFprobe 7.1.5 built without decoders | The 4K HEVC fixture reports level `-99` and omits the probe profile and coded dimensions. SpoolCut reads its parameter sets and exports with Level 5.1 High Tier. |
+| Original camera recording | Maintainer testing pending at 48 and 50 fps. The synthetic fixture differs in encoder, GOP structure and timing. |
+
+## 0.6.0-rc.3
+
+| Environment | Test scope |
+| --- | --- |
+| Debian 13, Qt 6.8.2, FFmpeg 7.1.5 | Native source build. Checks cover rational CFR and variable-timing retiming, reordered AVC and HEVC, migration, and preserved codec configuration. |
+| Debian 13, FFmpeg 7.1.5 | Camera regression for the supplied Main 10 High-tier `hev1` source at 25 → 30 fps, including a short interval, a short final frame, safe trimming and joins with a native 30 fps clip. |
+| Fedora KDE Plasma / Wayland and Windows 11 | Physical desktop and VM checks are on the [combined maintainer checklist](MAINTAINER_TESTING.md). |
+
+Hosted Linux and Windows checks and package artifacts are available from
+the [0.6.0 branch workflows](https://github.com/bugrakoc/SpoolCut/actions?query=branch%3Afeature%2F0.6.0-lossless-speed).
+See the [release notes](RELEASE_NOTES_0.6.0.md) for scope and limits.
+
+## 0.5.0-rc.1
+
+| OS and session | Package | Test scope |
+| --- | --- | --- |
+| Debian 13, Qt offscreen | Native source build | Local core and desktop tests cover AAC-LC, PCM, mixed-container timelines and verified MKV, MP4 and MOV export. |
+| Fedora KDE Plasma / Wayland and Windows 11 | AppImage and portable ZIP | Maintainer checks pending. |
+
+The 0.5.0 AppImage build measured a minimum glibc symbol version of
+2.39. The host also provides the GL/EGL, DRM/GBM, Vulkan and Wayland
+libraries listed in the build's ABI report.
+
+| Host distribution | Display | Renderer | Automated package result |
+| --- | --- | --- | --- |
+| Fedora 44 | Headless Weston / Wayland | Software and Mesa OpenGL | Passed |
+| Debian 13 | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+| Ubuntu 24.04 | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+| Arch Linux rolling | Xvfb / X11 | Software and Mesa OpenGL | Passed |
+
+These runs used the same relocated AppImage and bundled media tools.
+They covered mixed-container import and verified AAC export to MKV,
+MP4 and MOV. Hardware drivers and physical desktops require their own
+test evidence. [Hosted AppImage checks](https://github.com/bugrakoc/SpoolCut/actions/runs/46270971121)
+
 ## 0.4.x
 
 ### Maintainer-tested

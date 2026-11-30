@@ -13,6 +13,10 @@
 
 #include <memory>
 
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86) && defined(Q_CC_GNU)
+#include <cpuid.h>
+#endif
+
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #include <setupapi.h>
@@ -87,7 +91,11 @@ QString ramInGiB(quint64 kibibytes)
 QString virtualMachine(const QString &maker, const QString &model)
 {
     // Only return fixed platform names for recognized virtual hardware.
-    if (maker == u"QEMU" || model == u"KVM")
+    if (maker.compare(u"QEMU"_s, Qt::CaseInsensitive) == 0 ||
+        maker.compare(u"KVM"_s, Qt::CaseInsensitive) == 0 ||
+        model.compare(u"KVM"_s, Qt::CaseInsensitive) == 0 ||
+        model.startsWith(u"Standard PC (Q35 + ICH9,", Qt::CaseInsensitive) ||
+        model.startsWith(u"Standard PC (i440FX + PIIX,", Qt::CaseInsensitive))
         return u"Virtual machine (QEMU/KVM)"_s;
     if (maker == u"VMware, Inc." && model.startsWith(u"VMware"))
         return u"Virtual machine (VMware)"_s;
@@ -206,6 +214,23 @@ QString registryString(HKEY root, const wchar_t *key, const wchar_t *name)
     return QString::fromWCharArray(value).trimmed();
 }
 
+bool windowsKvm()
+{
+#if defined(Q_PROCESSOR_X86) && defined(Q_CC_GNU)
+    unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
+    if (__get_cpuid(1, &eax, &ebx, &ecx, &edx) && (ecx & (1U << 31))) {
+        // With Hyper-V enlightenments enabled, KVM can expose its own
+        // signature at the second hypervisor leaf range.
+        for (const auto leaf : {0x40000000U, 0x40000100U}) {
+            __cpuid(leaf, eax, ebx, ecx, edx);
+            if (ebx == 0x4b4d564bU && ecx == 0x564b4d56U && edx == 0x4dU) // "KVMKVMKVM"
+                return true;
+        }
+    }
+#endif
+    return false;
+}
+
 void collectWindowsGraphics(SystemInformation &info)
 {
     // Display device class. Query model and driver version for present adapters.
@@ -273,6 +298,8 @@ SystemInformation collectSystemInformation(const QString &appDirectory)
     constexpr auto bios = LR"(HARDWARE\DESCRIPTION\System\BIOS)";
     info.virtualization = virtualMachine(registryString(HKEY_LOCAL_MACHINE, bios, L"SystemManufacturer"),
                                          registryString(HKEY_LOCAL_MACHINE, bios, L"SystemProductName"));
+    if (info.virtualization.isEmpty() && windowsKvm())
+        info.virtualization = u"Virtual machine (QEMU/KVM)"_s;
     collectWindowsGraphics(info);
 #endif
     info.mpv = mpvVersion();

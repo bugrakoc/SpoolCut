@@ -13,6 +13,8 @@ struct PreviewClip {
     std::vector<double> safeOffsets;
     QColor color{};
     QString unavailable{};
+    QString retiming{};
+    QString timingDetail{};
 };
 
 QColor sourceColor(size_t row);
@@ -48,6 +50,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
+    bool event(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -81,6 +84,7 @@ private:
     QString timingProblem_;
     double duration_ = 0;
     double position_ = 0;
+    double fitDuration_ = 0;
     double zoom_ = 1;
     double offset_ = 0;
 };
