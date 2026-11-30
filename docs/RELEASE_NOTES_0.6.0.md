@@ -1,58 +1,22 @@
-# SpoolCut 0.6.0-rc.6
+# SpoolCut 0.6.0
 
-- Video-only retiming can use verified progressive codec headers when
-  FFprobe omits the field order. Explicit field-coded declarations are
-  still rejected.
-- For MP4/MOV files with embedded cover art, an isolated FFmpeg cover-art
-  timescale warning no longer blocks export when all real media tracks
-  have explicit clocks. Export still copies and verifies the selected
-  video and audio streams.
+SpoolCut 0.6.0 adds fixed timeline frame rates and lossless video-only retiming. It also improves compatibility with camera recordings and exports that contain AAC-LC or 24-bit PCM.
 
-- AAC-LC exports with short audio gaps at safe video cuts can be re-imported.
-  Fragmented MOV and MP4 export verifies the copied AAC timing and payloads.
-- HEVC with 24-bit PCM can export when the muxer rewrites advisory HEVC
-  configuration fields and the decoder parameters and packet bytes match.
-- The media bin scrolls horizontally for long filenames and metadata.
-  The populated timeline keeps its scale when clips are trimmed.
-  Right-click the status bar to copy the current message.
-- AppImage Help links use the host desktop browser. System Information
-  recognizes more QEMU/KVM setups on Windows.
+## Editing and export
 
-- Every populated timeline has one fixed nominal FPS. The toolbar supports
-  automatic assignment or manual selection. Rate changes preview the
-  impact on clip speeds and durations and support undo and redo.
-- Compatible video-only footage can conform to the timeline at exact
-  rational ratios from 0.4× to 2× using stream copy. This includes checked
-  variable-rate sources and short boundary intervals. Retimed clips display
-  their nominal rates and playback speed, with variable timing identified.
-- Video-only timelines can automatically raise AVC or HEVC level and
-  HEVC tier within the verified envelope. SpoolCut reads codec headers
-  without decoding, checks the complete selected timeline, and applies
-  the common level and tier to the staged decoder configuration. The
-  original compressed picture packets remain byte-identical.
-- Synthetic 4K Main 10 High Tier Level 5.0 footage at 25 fps is covered
-  at 48 and 50 fps with a Level 5.1 declaration. The original camera
-  recording still needs maintainer verification at those rates.
-- The previous HEVC Main 10 camera regression conforms from 25 to 30 fps at 6/5×.
-  The 35 ms interval and 30 ms tail scale proportionally. Eligible retimed
-  clips can join compatible native-framerate clips without normalizing
-  presentation intervals.
-- Import compatible `hev1` HEVC and `avc3` AVC sources, including HEVC
-  Main 10 with complete out-of-band decoder configuration. Sources
-  carrying in-band parameter sets are rejected.
-- Eligible earlier projects migrate when one fixed nominal rate can
-  represent their existing playback. The conversion retains original
-  cut boundaries and takes effect on disk only when explicitly saved.
-- MKV, MP4 and MOV continue to use stream copy with staged output
-  verification. Audio retains its original playback rate and PCM is
-  available in MKV and MOV.
+- Set one nominal FPS for the timeline, automatically or manually. The editor previews changes to clip speeds and durations and supports undo and redo. Compatible older projects retain their source cuts when migrated.
+- Conform compatible video-only footage at exact playback ratios from 0.4× to 2× while keeping the compressed picture packets byte-identical. Supported variable frame intervals scale proportionally. The timeline shows the source rate, target rate and playback speed.
+- SpoolCut can raise AVC or HEVC level and HEVC tier within its verified limits. It checks the whole video-only timeline before changing the decoder configuration. A real HEVC Main 10 recording was verified at 30, 48 and 50 fps.
+- Import compatible AVC and HEVC in MKV, MP4 and MOV, including eligible `avc3` and `hev1` sources with complete out-of-band decoder configuration.
+- Export AAC-LC to MKV, MP4 and MOV and mono or stereo 24-bit little-endian PCM to MKV and MOV. Trimmed DJI AAC exports with short gaps at safe cuts can be re-imported and exported again. ISO exports verify the last AAC frame against the fragment table when FFprobe omits its duration.
+- Scroll horizontally in the media bin, trim without changing the timeline scale, and copy complete status messages from the status bar. AppImage Help links open in the host browser.
 
-Audio playback speed changes are deferred. Variable-timing clips require
-a verified nominal source rate and usable decode timestamps. Some
-reordered Matroska sources need the original MP4 or MOV file. The editor
-rejects unsupported codec timing and exports that exceed the container's
-timestamp precision.
+## Compatibility and known issues
 
-See the [timing and compatibility guide](LOSSLESS_SPEED.md) and the
-[combined maintainer checklist](MAINTAINER_TESTING.md) for Fedora KDE
-Wayland and Windows 11 validation.
+Audio stays at its original playback speed. SpoolCut requires compatible stream configurations and validated video timing. Some reordered Matroska footage requires the original MP4 or MOV.
+
+The maintainer verified smooth playback and audible audio with real HEVC and 24-bit PCM footage on Fedora with an NVIDIA RTX 4070 Ti. The compatibility matrix records additional test coverage.
+
+Work deferred to 0.6.1 includes investigating incorrect In/Out marker updates on the second timeline instance of the same recording after trimming the preceding instance, QEMU virtualization detection, and remaining Windows OpenGL and clipboard checks.
+
+See the [timing guide](LOSSLESS_SPEED.md), [compatibility matrix](COMPATIBILITY.md) and [maintainer checklist](MAINTAINER_TESTING.md).

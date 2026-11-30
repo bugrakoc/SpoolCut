@@ -4,8 +4,7 @@ Download the Linux x86-64 AppImage or the Windows 11 x86-64 portable ZIP
 from [Releases](https://github.com/bugrakoc/SpoolCut/releases).
 See the [compatibility matrix](COMPATIBILITY.md) for tested Linux
 configurations and the [README](../README.md#download-and-run) for launch
-instructions and renderer settings. The 0.4.x public testing campaign
-continues while the 0.5.0 candidate is validated.
+instructions and renderer settings. Use the 0.6.0 package for current testing.
 
 Start with two short, ordinary MP4 or MOV clips from the same device and
 recording mode. Use H.264 (`avc1`) or HEVC (`hvc1`) with one AAC-LC audio
@@ -36,7 +35,7 @@ covers the restrictions in more detail.
   its join. Check that the missing state appears and playback recovers.
 - Import and export with spaces and Unicode in paths. Try a long recording
   or higher resolutions to see how analysis, scrubbing and playback behave.
-- In 0.5.0, join a compatible MKV and MP4 or MOV. Export an AAC-LC timeline
+- Join a compatible MKV and MP4 or MOV. Export an AAC-LC timeline
   as MKV, MP4 and MOV and play each result. Try variable-frame-rate footage
   and record the file characteristics and any message SpoolCut shows.
 - Import a 24-bit PCM MOV and an AAC-LC clip. Check that the bin identifies

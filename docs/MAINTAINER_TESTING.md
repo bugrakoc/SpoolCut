@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0-rc.6
+# Maintainer regression checklist for 0.6.0
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -56,7 +56,7 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 - [ ] Verify the SHA-256, then launch the relocated AppImage or the freshly
   extracted ZIP from a path with spaces. Confirm **About** and **System
-  Information** show 0.6.0-rc.6 and that System Information shows the
+  Information** show 0.6.0 and that System Information shows the
   download's build revision. Check the icon, native picker and drag and drop.
 - [ ] Check the default renderer on both platforms and repeat playback on
   Fedora with `SPOOLCUT_QT_PREVIEW=software`. Verify **Copy Information**

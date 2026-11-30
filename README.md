@@ -11,7 +11,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 The application is written entirely in native C++20 with Qt Widgets,
 with a focus on speed, responsive editing and low overhead.
 
-> **Help test SpoolCut 0.4.x.** A five-minute run with two short clips helps
+> **Help test SpoolCut 0.6.0.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
 > [compatibility matrix](docs/COMPATIBILITY.md).
@@ -20,8 +20,8 @@ with a focus on speed, responsive editing and low overhead.
 
 Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
 [GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-Use the 0.4.x release for public testing. The packages include Qt, libmpv,
-FFmpeg and FFprobe.
+The packages include Qt, libmpv, FFmpeg and FFprobe. See the
+[0.6.0 release notes](docs/RELEASE_NOTES_0.6.0.md) and [changelog](CHANGELOG.md).
 
 The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
 filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
@@ -37,10 +37,10 @@ filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
 
 Linux defaults to OpenGL with a software fallback. To force software,
 run your downloaded AppImage with `SPOOLCUT_QT_PREVIEW=software`. For
-example, with SpoolCut 0.4.0:
+example, with SpoolCut 0.6.0:
 
 ```sh
-SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.4.0-Fedora-x86_64.AppImage
+SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.6.0-Linux-x86_64.AppImage
 ```
 
 Windows defaults to software preview. The [Windows guide](docs/WINDOWS.md#portable-package)

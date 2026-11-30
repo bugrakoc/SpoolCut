@@ -3,6 +3,15 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.6.0
+
+| Environment | Verified scope |
+| --- | --- |
+| Fedora with NVIDIA RTX 4070 Ti | Maintainer playback of real HEVC with 24-bit PCM. Video was smooth and audio was audible. |
+| Fedora 45 KDE Wayland | Real DJI HEVC/AAC trim and join, re-import and re-export in MKV, MP4 and MOV. Strict preview ran on Intel HD Graphics 3000 and Nouveau NVC1. |
+| Real HEVC Main 10 camera recording | Verified 25 → 30 fps retiming and mixed native/retimed joins. Verified MP4 and MOV exports at 48 and 50 fps with Level 5.1 High Tier headers and preserved picture packets. |
+| Windows 11 | Portable package smoke uses software preview. Further OpenGL, clipboard and QEMU checks are tracked for 0.6.1. |
+
 ## 0.6.0-rc.4
 
 | Fixture | Test scope |

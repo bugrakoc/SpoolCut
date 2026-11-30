@@ -121,6 +121,14 @@ passed. It retains a separate maintainer checklist and packages.
   [maintainer checks](docs/MAINTAINER_TESTING.md). The 0.5.0 checkpoint
   remains separately testable and releasable.
 
+## 0.6.1 — Editing and platform follow-up
+
+- [ ] Investigate incorrect In/Out marker updates on the second timeline
+  instance of the same media after trimming the preceding instance.
+  Check presentation, saved source cut points, timeline timing and export.
+- [ ] Verify and improve QEMU virtualization detection.
+- [ ] Finish Windows OpenGL and clipboard validation.
+
 ## 0.7.0 — Broader timing compatibility
 
 - [ ] Expand validated VFR retiming to more camera, codec and container
