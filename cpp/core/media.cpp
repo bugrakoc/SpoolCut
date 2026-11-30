@@ -521,6 +521,16 @@ Media Media::open(const QString &input, const Cancel &cancel, bool hashPackets)
     validateTimestamps(videoPackets, false, matroska);
     if (audio)
         validateTimestamps(audioPackets, true);
+    if (audio && !pcm && !matroska && compare(audioBase, 1, {1, rate}, 1) == 0 &&
+        std::any_of(audioPackets.begin(), audioPackets.end(), [](const Packet &packet) { return !packet.duration; })) {
+        // Restore only durations supported by the actual sample table.
+        // The planner still validates each selected duration and packet flags.
+        const auto durations = aacFragmentDurations(path, rate, audioPackets.size(), cancel);
+        for (size_t i = 0; i < durations.size(); ++i) {
+            if (!audioPackets[i].duration)
+                audioPackets[i].duration = durations[i];
+        }
+    }
 
     const auto config = decodeExtradata(video->parameter(u"extradata"_s));
     const auto lengthOffset = isAvc ? 4 : 21;

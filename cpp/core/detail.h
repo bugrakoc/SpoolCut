@@ -167,6 +167,7 @@ void verifyExportVideoLoad(const Prepared &prepared, const std::vector<const Pac
 QByteArray videoConfiguration(const Media &media, CodecLimits target);
 void patchStagedConfiguration(const QString &file, const Media &media, CodecLimits target);
 void verifyMovCoverArtClocks(const QString &path);
+std::vector<quint32> aacFragmentDurations(const QString &path, int rate, size_t packetCount, const Cancel &cancel);
 QString codecDeclaration(bool avc, CodecLimits limits);
 qint64 presentationOffsetUs(const Media &media, const PlannedClip &clip, qint64 pts);
 qint64 decodeOffsetUs(const Media &media, const PlannedClip &clip, qsizetype ordinal);

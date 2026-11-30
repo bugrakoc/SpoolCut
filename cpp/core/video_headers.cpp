@@ -472,6 +472,43 @@ Box childBox(QFile &file, Box parent, QByteArrayView name)
     return found.front();
 }
 
+quint32 boxWord(QFile &file, Box box, qint64 offset)
+{
+    require(offset >= 0 && offset <= box.end - box.payload - 4 && file.seek(box.payload + offset),
+            u"incomplete ISO media box field"_s);
+    return unsignedAt(file.read(4), 0, 4);
+}
+
+bool hasUntrimmedFragmentEdits(QFile &file, Box track)
+{
+    const auto edits = childBoxes(file, track, "edts");
+    if (edits.empty())
+        return true;
+    if (edits.size() != 1)
+        return false;
+    const auto list = childBox(file, edits.front(), "elst");
+    // FFmpeg writes an open-ended, unit-rate edit starting at media time
+    // zero, optionally preceded by an empty edit for the leading offset.
+    const auto version = boxWord(file, list, 0);
+    const auto count = boxWord(file, list, 4);
+    if ((version != 0 && version != 0x01000000) || (count != 1 && count != 2))
+        return false;
+    const qint64 timeBytes = version == 0 ? 4 : 8;
+    const qint64 entrySize = 2 * timeBytes + 4;
+    for (quint32 i = 0; i < count; ++i) {
+        const auto offset = 8 + i * entrySize;
+        const bool empty = count == 2 && i == 0;
+        if (boxWord(file, list, offset + 2 * timeBytes) != 0x10000)
+            return false;
+        for (qint64 word = 0; word < timeBytes; word += 4) {
+            if ((!empty && boxWord(file, list, offset + word) != 0) ||
+                boxWord(file, list, offset + timeBytes + word) != (empty ? 0xffffffffu : 0))
+                return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 void inspectVideoHeaders(Media &media, VideoTiming &timing, const Cancel &cancel)
@@ -522,6 +559,86 @@ void verifyMovCoverArtClocks(const QString &path)
         require(unsignedAt(header, version == 0 ? 12 : 20, 4) > 0,
                 u"source media track has no explicit timescale"_s);
     }
+}
+
+std::vector<quint32> aacFragmentDurations(const QString &path, int rate, size_t packetCount, const Cancel &cancel)
+{
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), file.errorString());
+    const Box root{0, file.size()};
+    const auto fragments = childBoxes(file, root, "moof");
+    if (fragments.empty())
+        return {};
+    const auto movie = childBox(file, root, "moov");
+    quint32 trackId = 0;
+    for (const auto track : childBoxes(file, movie, "trak")) {
+        const auto media = childBox(file, track, "mdia");
+        if (boxWord(file, childBox(file, media, "hdlr"), 8) != 0x736f756e) // soun
+            continue;
+        const auto header = childBox(file, track, "tkhd");
+        const auto clock = childBox(file, media, "mdhd");
+        const auto clockVersion = boxWord(file, clock, 0) >> 24;
+        const auto headerVersion = boxWord(file, header, 0) >> 24;
+        if (trackId || clockVersion > 1 || headerVersion > 1 || !hasUntrimmedFragmentEdits(file, track))
+            return {};
+        if (boxWord(file, clock, clockVersion == 0 ? 12 : 20) != static_cast<quint32>(rate))
+            return {};
+        // Reject a hybrid file whose initialization segment contains samples.
+        const auto table = childBox(file, childBox(file, media, "minf"), "stbl");
+        if (boxWord(file, childBox(file, table, "stsz"), 8) != 0)
+            return {};
+        trackId = boxWord(file, header, headerVersion == 0 ? 12 : 20);
+        if (!trackId)
+            return {};
+    }
+    if (!trackId)
+        return {};
+    quint32 trackDefault = 0;
+    for (const auto defaults : childBoxes(file, childBox(file, movie, "mvex"), "trex")) {
+        if (boxWord(file, defaults, 4) == trackId)
+            trackDefault = boxWord(file, defaults, 12);
+    }
+    std::vector<quint32> durations;
+    durations.reserve(packetCount);
+    for (const auto fragment : fragments) {
+        checkCancelled(cancel);
+        for (const auto track : childBoxes(file, fragment, "traf")) {
+            const auto header = childBox(file, track, "tfhd");
+            if (boxWord(file, header, 4) != trackId)
+                continue;
+            const auto flags = boxWord(file, header, 0);
+            const auto defaultDuration = flags & 8
+                ? boxWord(file, header, 8 + ((flags & 1) ? 8 : 0) + ((flags & 2) ? 4 : 0))
+                : trackDefault;
+            for (const auto run : childBoxes(file, track, "trun")) {
+                const auto fields = boxWord(file, run, 0);
+                const auto count = boxWord(file, run, 4);
+                if (count == 0)
+                    continue;
+                if (count > packetCount - durations.size())
+                    return {};
+                const qint64 start = 8 + ((fields & 1) ? 4 : 0) + ((fields & 4) ? 4 : 0);
+                qint64 stride = 0;
+                for (const auto field : {0x100u, 0x200u, 0x400u, 0x800u}) {
+                    if (fields & field)
+                        stride += 4;
+                }
+                if (run.end - run.payload != start + count * stride)
+                    return {};
+                if (fields & 0x100) {
+                    for (quint32 i = 0; i < count; ++i) {
+                        checkCancelled(cancel);
+                        durations.push_back(boxWord(file, run, start + i * stride));
+                    }
+                } else {
+                    durations.insert(durations.end(), count, defaultDuration);
+                }
+            }
+        }
+    }
+    if (durations.size() != packetCount)
+        return {};
+    return durations;
 }
 
 QByteArray videoConfiguration(const Media &media, CodecLimits target)

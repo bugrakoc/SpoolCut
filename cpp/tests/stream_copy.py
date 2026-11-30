@@ -258,6 +258,70 @@ def aac_roundtrip(root, cli):
                 else:
                     os.environ["SPOOLCUT_FFPROBE"] = previous
 
+    if os.name != "nt":
+        aac_fragment_tail(root, cli, source, cuts)
+
+
+def aac_fragment_tail(root, cli, source, cuts):
+    probe_tool = os.environ.get("SPOOLCUT_FFPROBE") or shutil.which("ffprobe")
+    mux_tool = os.environ.get("SPOOLCUT_FFMPEG") or shutil.which("ffmpeg")
+    wrapper = root / "fragment-tail-tool"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "tool, args = Path(sys.argv[0]).name, sys.argv[1:]\n"
+        "name = Path(args[-1]).name\n"
+        "staged = name in ('output.mp4', 'output.mov')\n"
+        "if tool == 'tail-ffprobe':\n"
+        f"    executable = {probe_tool!r}\n"
+        "    if (staged or name.startswith('full tail ')) and '-show_packets' in args:\n"
+        "        data = json.loads(subprocess.check_output([executable, *args]))\n"
+        "        audio = [p for p in data['packets'] if p['stream_index'] == 1]\n"
+        "        for p in audio[-1:] if staged else audio:\n"
+        "            p.pop('duration', None)\n"
+        "        print(json.dumps(data))\n"
+        "        sys.exit(0)\n"
+        "else:\n"
+        f"    executable = {mux_tool!r}\n"
+        "    if staged and os.environ.get('SPOOLCUT_TEST_SHORT_TAIL'):\n"
+        "        audio = args.index('-bsf:a') + 1\n"
+        "        last = int(os.environ['SPOOLCUT_TEST_SHORT_TAIL']) - 1\n"
+        "        args[audio] = f\"setts=duration='if(eq(N,{last}),512,1024)'\"\n"
+        "os.execv(executable, [executable, *args])\n", encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    ffmpeg = root / "tail-ffmpeg"
+    ffprobe = root / "tail-ffprobe"
+    ffmpeg.symlink_to(wrapper.name)
+    ffprobe.symlink_to(wrapper.name)
+    project = root / "fragment tail.json"
+    for count, ranges in enumerate(((cuts[1:3],), (cuts[1:3], cuts[2:4])), 1):
+        save_project(project, {"a": source.name}, [clip("a", *bounds) for bounds in ranges])
+        plan = cli_json(cli, "plan", project)
+        audio_ranges = [entry["audio_packets"] for entry in plan["clips"]]
+        audio_count = sum(bounds["end"] - bounds["start"] for bounds in audio_ranges)
+        for extension in ("mp4", "mov"):
+            complete = root / f"full tail {count}.{extension}"
+            shortened = root / f"short tail {count}.{extension}"
+            with patch.dict(os.environ, SPOOLCUT_FFMPEG=str(ffmpeg), SPOOLCUT_FFPROBE=str(ffprobe)):
+                run(cli, "export", project, complete)
+                assert len(packets(complete, "a:0")) == audio_count
+                info = cli_json(cli, "inspect", complete)
+                reimport = root / "fragment tail reimport.json"
+                save_project(reimport, {"a": complete.name},
+                             [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
+                copied = root / f"copied tail {count}.{extension}"
+                run(cli, "export", reimport, copied)
+                for track in ("v:0", "a:0"):
+                    assert [p["data_hash"] for p in packets(complete, track)] == [
+                        p["data_hash"] for p in packets(copied, track)
+                    ]
+                with patch.dict(os.environ, SPOOLCUT_TEST_SHORT_TAIL=str(audio_count)):
+                    run(cli, "export", project, shortened,
+                        failure="verifying joined output: output trims the final AAC frame")
+                assert not shortened.exists() and not list(root.glob(".spoolcut-*"))
+
 
 def cover_art_roundtrip(root, cli):
     original = root / "cover source.mp4"

@@ -133,12 +133,20 @@ private slots:
                 information = action;
         }
         QVERIFY(information);
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const bool wayland = QGuiApplication::platformName().startsWith("wayland");
+        const bool focused = QTest::qWaitForWindowActive(&window, 3000);
+        // The headless Weston runner has no input seat or system clipboard.
+        QVERIFY(focused || wayland);
         auto *clipboard = QGuiApplication::clipboard();
         const QString sentinel("clipboard sentinel");
-        clipboard->setText(sentinel);
+        if (focused)
+            clipboard->setText(sentinel);
         const auto beforeCopy = clipboard->text();
-        // The headless Weston runner has no input seat or system clipboard.
-        QVERIFY(beforeCopy == sentinel || QGuiApplication::platformName().startsWith("wayland"));
+        if (focused)
+            QCOMPARE(beforeCopy, sentinel);
+        if (focused && wayland)
+            QVERIFY(clipboard->ownsClipboard());
         information->trigger();
         auto *dialog = window.findChild<QDialog *>();
         QVERIFY(dialog);
@@ -171,10 +179,9 @@ private slots:
             QVERIFY2(!text.contains(label + "Unknown"), qPrintable(text));
         }
         QCOMPARE(clipboard->text(), beforeCopy);
-        if (beforeCopy == sentinel) {
-            copy->click();
-            QCOMPARE(clipboard->text(), text);
-        }
+        copy->click();
+        if (focused)
+            QTRY_COMPARE(clipboard->text(), text);
         dialog->reject();
     }
 
@@ -793,21 +800,38 @@ private slots:
         QSignalSpy problems(&window, &Window::problem);
         QString details;
         const auto add = [&](QMessageBox::StandardButton choice) {
-            QTimer::singleShot(0, &window, [&, choice] {
-                auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-                if (dialog) {
-                    details = dialog->text() + dialog->detailedText();
-                    dialog->done(choice);
+            QTimer poll;
+            QElapsedTimer elapsed;
+            elapsed.start();
+            bool clicked = false;
+            connect(&poll, &QTimer::timeout, &window, [&] {
+                for (auto *dialog : window.findChildren<QMessageBox *>()) {
+                    if (!dialog->isVisible() || dialog->windowTitle() != "Change timeline FPS")
+                        continue;
+                    auto *button = dialog->button(choice);
+                    if (button && button->isVisible() && button->isEnabled()) {
+                        details = dialog->text() + dialog->detailedText();
+                        clicked = true;
+                        poll.stop();
+                        button->click();
+                        return;
+                    }
+                }
+                if (elapsed.hasExpired(3000)) {
+                    if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                        dialog->reject();
                 }
             });
+            poll.start(10);
             emit bin->itemDoubleClicked(bin->currentItem());
+            return clicked;
         };
-        add(QMessageBox::Cancel);
+        QVERIFY(add(QMessageBox::Cancel));
         QCOMPARE(window.clipCount(), size_t{2});
         QCOMPARE(fps->currentText(), QString("30 fps"));
         QVERIFY(details.contains("12.5 fps") && details.contains("outside the validated"));
         QVERIFY(details.contains("Clip 1") && details.contains("Clip 2"));
-        add(QMessageBox::Yes);
+        QVERIFY(add(QMessageBox::Yes));
         QCOMPARE(problems.size(), 0);
         QCOMPARE(window.clipCount(), size_t{3});
         QCOMPARE(fps->currentText(), QString("12.5 fps"));

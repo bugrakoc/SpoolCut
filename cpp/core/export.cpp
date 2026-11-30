@@ -35,17 +35,30 @@ QString selectPackets(const PacketRange &range)
     return u"noise=drop=lt(n\\,%1)+gte(n\\,%2)"_s.arg(range.start).arg(range.end);
 }
 
-void copySourcePackets(const Media &media, const QStringList &args, const Cancel &cancel)
+void copySourcePackets(const Media &media, const QStringList &args, const Cancel &cancel,
+                       bool setsAacFrameDuration = false)
 {
     const auto diagnostics = runTool(u"ffmpeg"_s, args, cancel, ToolOutput::Diagnostics);
     if (diagnostics.isEmpty())
         return;
     static const QRegularExpression coverArtWarning(
         uR"(\A\[(?:in#0|mov,mp4,m4a,3gp,3g2,mj2) @ [^\]\r\n]+\] stream 0, timescale not set\z)"_s);
+    static const QRegularExpression aacFrameSizeWarning(
+        uR"(\A\[mp4 @ [^\]\r\n]+\] track 1: codec frame size is not set\z)"_s);
     const auto message = QString::fromUtf8(diagnostics);
-    require(media.demuxer == u"mov"_s && coverArtWarning.match(message).hasMatch(),
-            message.first(std::min<qsizetype>(message.size(), 16'384)));
-    verifyMovCoverArtClocks(media.path);
+    bool coverArt = false;
+    for (const auto &line : message.split(QLatin1Char('\n'))) {
+        const auto warning = line.trimmed();
+        // The staging filter sets the frame duration even when FFmpeg
+        // cannot infer the frame size from the fragmented source header.
+        if (setsAacFrameDuration && aacFrameSizeWarning.match(warning).hasMatch())
+            continue;
+        require(media.demuxer == u"mov"_s && coverArtWarning.match(warning).hasMatch(),
+                message.first(std::min<qsizetype>(message.size(), 16'384)));
+        coverArt = true;
+    }
+    if (coverArt)
+        verifyMovCoverArtClocks(media.path);
 }
 
 void writePcm(const Media &media, const PlannedClip &clip, const QString &path,
@@ -162,7 +175,7 @@ void writeClip(const Media &media, const PlannedClip &clip, const QString &outpu
     args << u"-movflags"_s << u"+frag_keyframe+delay_moov+default_base_moof"_s << u"-use_editlist"_s << u"1"_s
          << u"-movie_timescale"_s << u"1000000"_s << u"-video_track_timescale"_s << QString::number(stagingVideoTimescale);
     copyOutput(args, clip.pcm ? u"mov"_s : u"mp4"_s, output);
-    copySourcePackets(media, args, cancel);
+    copySourcePackets(media, args, cancel, media.audio.has_value() && !clip.pcm);
     if (clip.pcm) {
         QFile pcm(pcmPath);
         require(pcm.remove(), pcm.errorString());
@@ -333,7 +346,16 @@ QString verify(const QString &path, const Prepared &prepared, const QString &mux
         if (!matroska && reference.audio) {
             const auto rate = reference.audioRate;
             const auto &lastAudio = *streams[1].back();
-            require(lastAudio.duration && compare(bases[1], *lastAudio.duration, {1, rate}, 1024) == 0,
+            // FFprobe can omit the last duration when there is no following
+            // fragment timestamp. In that case check the muxer's sample table.
+            bool fullFrame = false;
+            if (lastAudio.duration) {
+                fullFrame = compare(bases[1], *lastAudio.duration, {1, rate}, 1024) == 0;
+            } else {
+                const auto durations = aacFragmentDurations(path, rate, audioOffset, cancel);
+                fullFrame = !durations.empty() && durations.back() == 1024;
+            }
+            require(fullFrame,
                     u"output trims the final AAC frame"_s);
         }
         return durationError;
