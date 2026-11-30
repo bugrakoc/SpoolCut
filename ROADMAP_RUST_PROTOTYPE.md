@@ -1,0 +1,274 @@
+# SpoolCut — Slint prototype roadmap
+
+Status: preparation only; no prototype code implemented.
+Branch: `prototype/rust-slint`  
+Sibling: `prototype/rust-egui`
+
+
+## Purpose and boundaries
+
+This is a disposable feasibility experiment, not a migration decision or a release.
+Compare developer experience and GUI/media integration against the released
+C++20/Qt Widgets SpoolCut 0.6.0. The other Rust prototype must use the same
+functional scope, fixtures, measurements and gates. Preserve production behavior
+and keep main, tags, release workflows and public packages untouched.
+
+- Start from the shared baseline commit 2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6; also record the exact
+  released 0.6.0 binaries, their SHA-256 and tool versions for benchmarking.
+- Keep existing C++ sources, tests, assets and documentation intact as a reference.
+  Place experimental Cargo workspace under prototypes/slint/ with separate
+  target directory, package name, app ID, config and temporary project directory.
+  No Qt, C++ application code, webview or production C++ CLI dependency in
+  the prototype runtime. Existing CLI is an external test oracle only.
+- GPLv3 project; review dependency licenses, feature flags and bundled native
+  dependencies before distribution. No paid/proprietary-only dependency,
+  automatic telemetry, network access, automatic package installation or silent
+  updates. Obtain explicit approval for installing host dependencies.
+- Native Linux x86-64 (KDE Wayland) and Windows 11 x86-64 are mandatory.
+  macOS is future work, not a gate. No release, PR to main, merge or broad
+  media-engine rewrite without maintainer approval.
+- Stable Rust (2024 edition), pinned toolchain after compatibility checks,
+  Cargo.lock checked in, minimal dependencies. Prefer safe Rust; isolate and
+  document unsafe FFI, thread affinity, lifetimes and shutdown invariants.
+  No fabricated test results. Record unsupported items explicitly.
+
+
+## Framework-specific architecture and risk spikes
+
+- Rust application state/model is authoritative; .slint files define
+  presentation/layout and bindings. Use small typed callbacks and model
+  adapters (stable IDs), avoid duplicating edit state in UI properties.
+- Evaluate the winit backend with an OpenGL-capable renderer (e.g. FemtoVG
+  or another documented compatible backend) and Slint rendering notifier/
+  external texture integration. Confirm actual context access, renderer
+  compatibility, FBO ownership, texture borrowing/lifetime, alpha/orientation
+  and render-thread constraints from the pinned Slint API. Do not assume
+  external OpenGL textures work with every backend.
+- Spike a CPU-buffer-to-Slint Image path (e.g. owned/shared pixel buffer),
+  including libmpv software rendering. Select and test Slint CPU renderer
+  separately, with no GL context required. Investigate forced backend
+  selection and reliable startup fallback; if switching requires recreating
+  the window, preserve state and document the UX.
+- Timeline spike: compare custom Slint components/models and Rust-generated
+  drawing surface or other supported custom rendering approach. Measure
+  visible clip/keyframe virtualization, pointer capture/hit testing,
+  zoom and scroll, redraw cost. Avoid a per-frame full-model rebuild;
+  avoid large pixel buffer copies unless measured acceptable.
+- Check the GPLv3 licensing option of the exact Slint version and feature
+  set, dependencies and generated artifacts; record official license terms
+  and notices. Do not rely on a commercial license or assume all Slint
+  components share the same terms.
+- Primary decision risk: can the declarative UI support our interactive
+  timeline and libmpv GPU integration without excessive glue code, with
+  real CPU-only GUI fallback on the Windows VM and legacy Fedora?
+- References to verify during P0: https://docs.slint.dev/latest/docs/rust/slint/
+  and https://github.com/slint-ui/slint (external OpenGL texture examples,
+  renderer/backends documentation and licensing). Record pinned version
+  links in the report.
+
+## P0 — Baseline and reproducible environment
+
+- [ ] Inventory exact baseline Qt features, existing tests and project schema:
+  README.md, ROADMAP.md, docs/LOSSLESS_SPEED.md, docs/TESTING.md,
+  docs/MAINTAINER_TESTING.md, docs/COMPATIBILITY.md, docs/PACKAGING.md.
+- [ ] Inventory installed Rust/Cargo, FFmpeg/FFprobe and libmpv (API >= 2.3
+  where available; match baseline package versions for measurements).
+  Record OS, driver, display protocol, graphics capabilities, CPU, RAM,
+  monitor resolution/scaling, VM settings and available dependencies.
+- [ ] Check upstream documentation, crate maintenance, Windows linking,
+  licenses and transitive dependencies. Pin exact crate versions and
+  document chosen and rejected alternatives; do not silently downgrade
+  support or require newer hardware.
+- [ ] Make a minimal Cargo workspace with GUI binary, pure Rust model library,
+  libmpv adapter and tests (modules instead of crates where simpler).
+  cargo fmt --all --check, cargo clippy --all-targets --locked -- -D warnings,
+  cargo test --locked and cargo build --release --locked.
+- [ ] Record a shared fixture manifest: generated assets, generator commands
+  and checksums; use existing regression fixtures where possible. Test real
+  Sony/DJI footage locally only with permission, never commit private footage.
+  Document benchmark commands and baseline release hashes. Use independent
+  worktrees and avoid parallel builds/benchmarks on the 8 GB laptop.
+- [ ] Add branch-scoped CI/smoke checks if useful; do not change production
+  workflows, publish artifacts as official releases or create tags.
+  Report whether hosted CI can exercise GUI/rendering vs build only.
+
+Gate: reproducible builds on both platforms, initial dependency and license
+assessment, baseline measurement protocol agreed; stop if a hard blocker
+cannot be resolved without significant compromise.
+
+## P1 — Media preview (highest risk)
+
+- [ ] Implement libmpv client/render API adapter, use bundled or explicitly
+  configured libmpv, FFmpeg and FFprobe; log versions. Use an integrated
+  preview surface rather than a child video window.
+- [ ] Play/pause, seek and scrub, resize with correct aspect ratio, letterbox,
+  audio output and playback across two timeline instances. Handle EOF,
+  rapid seeks, source changes, missing files and closing while playing.
+- [ ] GPU path: libmpv OpenGL render context where compatible, with context
+  current on the correct thread, correctly sized FBO, DPI handling, texture
+  orientation/color, synchronization and repaint scheduling. Callbacks
+  notify the UI rather than block or invoke GUI operations from worker threads.
+- [ ] Independent CPU video path: libmpv software render API into owned,
+  bounded pixel buffers, display those frames using chosen GUI backend.
+  Report CPU decode vs hardware decode separately; baseline Qt uses CPU
+  decoding even with GPU presentation. Start CPU decode for fair comparison.
+- [ ] Force GPU/CPU preview explicitly; automatic fallback with meaningful
+  diagnostics on render-init failure. Test GUI rendering with no usable
+  hardware GPU independently of libmpv software video. Do not label software
+  video on a GPU-only UI a complete software fallback.
+- [ ] Diagnose backend, renderer, driver, decode mode and fallback reason
+  in an accessible/copyable System Information panel; no telemetry.
+  Clean shutdown, callback lifetime, no leaked render context or busy loop.
+
+Gate: real H.264 and HEVC playback and keyframe seeking on modern Fedora,
+legacy Fedora and Windows VM; GPU preview on supported hardware; software
+preview and usable GUI on all three. Report unavailable modes honestly.
+
+## P2 — Native desktop shell
+
+- [ ] Media bin, preview, toolbar, status area and gapless single timeline;
+  resizable panels, scrollbars, sensible initial window geometry, DPI scaling,
+  keyboard focus, native title bar/window controls and responsive resize.
+- [ ] Native file open/save dialogs (evaluate rfd with Linux XDG portal and
+  native Windows backend); external file drag/drop from Dolphin and Explorer
+  and internal bin-to-timeline drag/drop. Test Unicode/space paths and
+  multiple-file import, clipboard and shortcuts.
+- [ ] Media metadata: resolution, video/audio codecs, source nominal rate,
+  duration; visually distinct missing sources, actionable errors and relink
+  or remove; no modal freeze during probe. Accessibility: keyboard
+  traversal, readable labels, contrast, high DPI; note any regression.
+- [ ] GUI remains usable while background probe/export test tasks run;
+  cancellation, errors and shutdown cannot deadlock.
+
+Gate: same desktop workflow on both platforms, including native Wayland
+(not merely XWayland); document actual dialog integration and accessibility.
+
+## P3 — Editing/timeline feasibility
+
+- [ ] Pure Rust model with stable source and clip-instance IDs, integer source
+  PTS, rational time bases/rates, exclusive out points and checked arithmetic.
+  No float as authoritative timestamp; pixel coordinates are presentation.
+  Keep source cuts independent of clip instances and derived timeline offsets.
+- [ ] Use ffprobe and validated test fixture boundary data. Keyframe flags
+  alone are not proof of safe closed IDRs. For unsupported or unverified
+  inputs allow preview only or refuse edits; no claims of lossless export.
+- [ ] Proportional durations, time ruler and keyframe marks, playhead, scroll,
+  Ctrl+wheel zoom about pointer, Fit, selection, reorder, trim both edges
+  at safe boundaries, split, cut/copy/paste, undo/redo, Space and arrow keys.
+  Drag-to-scrub by frame vs click-to-nearest safe keyframe; keep gapless.
+- [ ] Two instances of same source; trim first without altering second's
+  source In/Out; preserve timeline offsets and selection, prevent off-by-one
+  errors under zoom/DPI. Clamp out-of-range input, handle missing clips,
+  cancel drag/undo transaction without partial changes.
+- [ ] Fixed nominal timeline FPS auto/manual and exact 0.4x–2x video-only
+  ratio for representative verified CFR/VFR fixtures; audio-backed at
+  native speed only. Preserve original cuts, scale timing by rational
+  arithmetic, show speed and native rate; refuse unsupported timing.
+  This tests GUI/model interaction, not full retiming compliance.
+- [ ] Read/write a supported subset of existing project JSON to separate
+  test copies, preserve relative paths and exact source PTS. Unknown or
+  unsupported projects must fail safely; never overwrite original projects.
+- [ ] Unit/property tests for rational conversions, boundary mapping,
+  selection/reorder/trim, undo/redo, repeated instances, empty timelines,
+  VFR intervals and rejected inputs. Differential checks against baseline
+  CLI inspect/plan for shared fixtures; document mismatches.
+
+Gate: comparable editing behavior for the defined subset, no incorrect
+source cut points or known silent timing errors.
+
+## P4 — Limited lossless integration demonstration
+
+- [ ] Timebox this step: use the same small allowlisted fixture set for
+  both prototypes. Implement minimal Rust process orchestration for FFmpeg/
+  FFprobe; demonstrate inspect, a safe native-speed H.264 video-only trim
+  and two-clip join in a compatible container with explicit stream copy.
+  The Qt CLI may generate expected results, never execute prototype exports.
+- [ ] Verify selected packet order, hashes, frame counts, decoded frames,
+  timing/duration, no encoders or filters that change media. Stage output,
+  preserve existing destinations, handle cancellation and clean up on error.
+  Refuse any case not proven safe. Keep exports disabled for unverified
+  source/codec/audio/retiming combinations. Label test UI experimental.
+- [ ] Do not port full AVC/HEVC level/tier promotion, AAC/PCM sample
+  handling, muxing, compatibility checker or advanced VFR compliance now.
+  These remain mandatory production parity gates *if* migration is approved.
+  Record estimated port size, risk and tests needed per module.
+
+Gate: demonstrably lossless limited export or report blocker; a successful
+demo is not evidence of complete 0.6.0 compatibility.
+
+## P5 — Packaging and comparable benchmarks
+
+- [ ] Make private test Linux AppImage (baseline distro/toolchain where
+  practical) and Windows portable ZIP, with bundled media libraries/tools
+  and separate prototype identifiers. No changes to production artifacts,
+  installers, launcher registration or default app associations.
+- [ ] Check clean machine launch without dev tools, relocation, dependency
+  discovery, XDG portal, DPI, renderer fallback, notices, source inventory
+  and GPLv3-compatible corresponding source/build recipes. Track package size
+  and native dependencies; no public release.
+- [ ] Run all three candidates on the same three systems, one at a time:
+  modern Fedora KDE Wayland / RTX 4070 Ti; legacy Fedora KDE 45 Wayland /
+  Intel HD 3000 OpenGL 3.3, i7-2630QM, 8 GB RAM (record actual GPU;
+  GT 540M/Nouveau optional); Windows 11 VM (record graphics configuration).
+  Use the same exact fixture files, viewport size, DPI, decode mode, audio
+  settings, power conditions and media tool versions where possible.
+- [ ] Fixtures: 1080p H.264/AAC; 4K HEVC Main/Main10 when supported;
+  video-only CFR and VFR/short-tail with two clips, repeated instances,
+  mixed MP4/MOV/MKV only where valid; missing/unsupported input.
+  Separate preview capability from supported edit/export cases.
+  Run common native-speed workflow, then retimed preview fixture.
+- [ ] Measure cold and warm startup to interactive window; idle and active
+  CPU (whole process tree, define % relative to one logical core), peak and
+  steady process-tree RAM (Linux RSS/PSS if available; Windows working
+  set/private bytes with explicit definitions), GPU utilization where
+  observable, playback dropped frames and A/V sync, seek latency from
+  command to displayed target frame, trim/zoom responsiveness, 60-second
+  playback and a 10-minute soak, clean/incremental build times, disk/package
+  size. Include FFmpeg children where relevant; avoid double-counting shared
+  memory and comparing platform-specific memory measures across OSes.
+- [ ] Use >=5 runs for startup/seek/build where practical, identical warm-up
+  and workloads, report median and range, p95 only with enough samples.
+  Save raw CSV/JSON, commands, logs, exact commits, versions and screenshots
+  where useful; record not-run/unsupported distinctly from failure.
+  CPU decode matching baseline mandatory; optional hardware decode separately.
+- [ ] Assess maintainability with app-owned LOC (separate Rust/UI/FFI/test
+  code), dependency count, unsafe blocks and review, code complexity,
+  build/setup steps, test coverage of core invariants, compiler errors
+  and ease of implementing one identical change (e.g. zoom anchoring fix).
+  Timebox tasks equally; record agent/toolchain versions and intervention
+  count; LOC and agent timings alone are not quality measures.
+
+## P6 — Decision and handoff
+
+- [ ] Produce docs/PROTOTYPE_REPORT.md on this branch with pass/fail matrix,
+  raw measurement paths, risks, known deviations, maintenance comparison,
+  production parity migration estimate, dependency/licensing findings and
+  recommendation. Compare against baseline and sibling using the same
+  functional scope. No invented scores for untested capabilities.
+- [ ] Hard gates: integrated preview, verified GPU path on supported hardware,
+  independent software video and usable software GUI, native desktop
+  workflows, correct editing semantics, no silent re-encoding, Linux and
+  Windows test packages, license feasibility. A platform-specific failure
+  or unsupported mode is a blocker pending maintainer review.
+- [ ] Proposed performance review triggers, not automatic pass/fail:
+  >20% slower median startup/seek, >25% higher steady CPU/RAM, repeatable
+  dropped frames or worse legacy/VM responsiveness than Qt. Treat noise,
+  unequal feature scope and measurement limitations explicitly. Any threshold
+  relaxation must be recorded and approved; no winner based solely on speed.
+- [ ] Maintainer chooses keep Qt, pursue one Rust candidate, or refine
+  prototypes. Do not merge either experimental branch automatically.
+  If approved, prepare a separate migration roadmap covering full media
+  parity, project compatibility, CI, packaging, regression tests and
+  cross-platform release validation. Until then production development continues.
+
+## Execution rules for coding agents
+
+Work milestone by milestone. Start with P0; prioritize P1 before polishing UI.
+Use a dedicated git worktree, verify branch and clean state before edits, and
+commit logical steps only to this branch. Update checkboxes with evidence
+(commit, test command, result, artifact path) rather than marking untested
+requirements done. Record blockers, decisions and deviations in the report.
+Do not install tools, change machine configuration, publish releases, merge,
+or alter production code without permission. Report results and seek a
+maintainer decision at the end of each gate; do not claim GUI/physical-machine
+tests from a headless environment.
