@@ -52,6 +52,7 @@ def generate(root, benchmark=False):
             "sine=frequency=880:sample_rate=48000:duration=65", *avc(24, 2), "-c:a", "aac",
         ])
         make("bench-4k-hevc-pcm.mov", hevc("3840x2160", 12))
+        make("bench-1080p-hevc-pcm.mov", hevc("1920x1080", 12))
     version = subprocess.check_output([ffmpeg, "-version"], text=True).splitlines()[0]
     (root / "manifest.json").write_text(json.dumps({"ffmpeg": version, "fixtures": records}, indent=2) + "\n")
 

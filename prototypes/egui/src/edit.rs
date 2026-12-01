@@ -61,7 +61,7 @@ impl Sequence {
     pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
         let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
         let speed = rate
-            .div(media.nominal.ok_or("Source rate is ambiguous")?)
+            .checked_div(media.nominal.ok_or("Source rate is ambiguous")?)
             .ok_or(RANGE_ERROR)?;
         if !(Time::new(2, 5).unwrap()..=Time::integer(2)).contains(&speed) {
             return Err("Playback ratio must be between 0.4× and 2×".into());
@@ -85,9 +85,9 @@ impl Sequence {
                 let speed = self.speed(sources, media)?;
                 let duration = media
                     .delta(clip.start, clip.end)
-                    .and_then(|time| time.div(speed))
+                    .and_then(|time| time.checked_div(speed))
                     .ok_or(RANGE_ERROR)?;
-                let end = cursor.add(duration).ok_or(RANGE_ERROR)?;
+                let end = cursor.checked_add(duration).ok_or(RANGE_ERROR)?;
                 let span = Span {
                     start: cursor,
                     end,
@@ -381,16 +381,16 @@ pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
 
 pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {
     position
-        .sub(span.start)?
-        .mul(span.speed)?
-        .div(media.base)?
+        .checked_sub(span.start)?
+        .checked_mul(span.speed)?
+        .checked_div(media.base)?
         .round()
         .checked_add(clip.start)
 }
 
 pub fn timeline_at(clip: &Clip, span: Span, media: &Media, pts: i64) -> Option<Time> {
     span.start
-        .add(media.delta(clip.start, pts)?.div(span.speed)?)
+        .checked_add(media.delta(clip.start, pts)?.checked_div(span.speed)?)
 }
 
 #[derive(Clone, Copy, Debug)]

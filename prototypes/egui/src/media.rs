@@ -33,7 +33,8 @@ impl Media {
         self.delta(self.start, self.end)
     }
     pub fn delta(&self, start: i64, end: i64) -> Option<Time> {
-        self.base.mul(Time::integer(end.checked_sub(start)?))
+        self.base
+            .checked_mul(Time::integer(end.checked_sub(start)?))
     }
     pub fn source_clock(&self, pts: i64) -> Option<Time> {
         self.delta(self.start, pts)
@@ -188,7 +189,9 @@ pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
         .unwrap_or(last);
     let nominal = nominal_rate(stream, &frames, base);
     let cfr = nominal.is_some_and(|rate| {
-        let step = Time::ONE.div(rate).and_then(|time| time.div(base));
+        let step = Time::ONE
+            .checked_div(rate)
+            .and_then(|time| time.checked_div(base));
         step.is_some_and(|step| {
             frames
                 .iter()
@@ -196,7 +199,7 @@ pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
                 .chain([end])
                 .enumerate()
                 .all(|(index, pts)| {
-                    step.mul(Time::integer(index as i64))
+                    step.checked_mul(Time::integer(index as i64))
                         .is_some_and(|expected| {
                             pts.checked_sub(start)
                                 .is_some_and(|delta| delta.abs_diff(expected.round()) <= 1)
@@ -247,7 +250,10 @@ fn nominal_rate(stream: &Stream, frames: &[i64], base: Time) -> Option<Time> {
         .filter_map(|text| text.as_ref()?.parse::<Time>().ok())
         .filter(|rate| *rate > Time::ZERO && *rate <= Time::integer(120))
         .find(|rate| {
-            let Some(ticks) = Time::ONE.div(*rate).and_then(|time| time.div(base)) else {
+            let Some(ticks) = Time::ONE
+                .checked_div(*rate)
+                .and_then(|time| time.checked_div(base))
+            else {
                 return false;
             };
             let intervals = frames.len().saturating_sub(1);

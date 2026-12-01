@@ -145,18 +145,19 @@ impl Preview {
                     }
                 }),
             };
-            if let Err(error) = result {
-                #[cfg(feature = "opengl")]
-                if matches!(self.output, Output::Gl(_)) && self.mode == Mode::Auto {
-                    self.shutdown(_frame.gl().map(|gl| &**gl));
-                    self.info
-                        .push_str(&format!(" | OpenGL draw failed ({error})"));
-                    self.init_software(ctx)?;
-                    ctx.request_repaint();
-                    return Ok(None);
-                }
-                return Err(error);
+            #[cfg(feature = "opengl")]
+            if let Err(error) = &result
+                && matches!(self.output, Output::Gl(_))
+                && self.mode == Mode::Auto
+            {
+                self.shutdown(_frame.gl().map(std::sync::Arc::as_ref));
+                self.info
+                    .push_str(&format!(" | OpenGL draw failed ({error})"));
+                self.init_software(ctx)?;
+                ctx.request_repaint();
+                return Ok(None);
             }
+            result?;
             self.force_draw = false;
             self.size = size;
             self.frames += 1;

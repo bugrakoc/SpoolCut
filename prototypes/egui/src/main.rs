@@ -72,7 +72,11 @@ fn start_software(args: &[OsString], fallback: bool) -> Result<()> {
         command.env("GLUTIN_WGL_OPENGL_DLL", driver);
     }
     if cfg!(target_os = "linux") {
-        command.env("LIBGL_ALWAYS_SOFTWARE", "1");
+        command
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env_remove("__EGL_VENDOR_LIBRARY_FILENAMES")
+            .env_remove("__GLX_VENDOR_LIBRARY_NAME")
+            .env_remove("MESA_LOADER_DRIVER_OVERRIDE");
     }
     if fallback && video()? == Mode::Auto {
         command.env("SPOOLCUT_EGUI_VIDEO", "software");

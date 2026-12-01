@@ -361,7 +361,7 @@ impl Session {
                         let clip = &self.edit.sequence.clips[index];
                         let media = self.edit.sources[&clip.source].media.as_ref()?;
                         let pts = time
-                            .div(media.base)?
+                            .checked_div(media.base)?
                             .round()
                             .checked_add(media.start)?
                             .clamp(clip.start, clip.end);

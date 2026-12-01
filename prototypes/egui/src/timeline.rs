@@ -53,9 +53,9 @@ impl Timeline {
         }
         s.spans.partition_point(|span| {
             span.end
-                .sub(span.start)
-                .and_then(|duration| duration.div(Time::integer(2)))
-                .and_then(|half| span.start.add(half))
+                .checked_sub(span.start)
+                .and_then(|duration| duration.checked_div(Time::integer(2)))
+                .and_then(|half| span.start.checked_add(half))
                 .is_some_and(|mid| mid <= time)
         })
     }
@@ -295,8 +295,8 @@ impl Timeline {
                         if let Some(pts) = self
                             .view
                             .time(x)
-                            .sub(self.view.time(drag.origin))
-                            .and_then(|delta| edge.add(delta))
+                            .checked_sub(self.view.time(drag.origin))
+                            .and_then(|delta| edge.checked_add(delta))
                             .and_then(|time| edit::pts_at(clip, span, media, time))
                         {
                             let result = s.edit.trim(index, left, pts);

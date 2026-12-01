@@ -38,7 +38,7 @@ impl Time {
         ))
     }
 
-    pub fn add(self, other: Self) -> Option<Self> {
+    pub fn checked_add(self, other: Self) -> Option<Self> {
         let (a, b, c, d) = (
             self.0 as i128,
             self.1 as i128,
@@ -48,7 +48,7 @@ impl Time {
         Self::reduced((a * d).checked_add(c * b)?, b * d)
     }
 
-    pub fn sub(self, other: Self) -> Option<Self> {
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
         let (a, b, c, d) = (
             self.0 as i128,
             self.1 as i128,
@@ -58,14 +58,14 @@ impl Time {
         Self::reduced((a * d).checked_sub(c * b)?, b * d)
     }
 
-    pub fn mul(self, other: Self) -> Option<Self> {
+    pub fn checked_mul(self, other: Self) -> Option<Self> {
         Self::reduced(
             self.0 as i128 * other.0 as i128,
             self.1 as i128 * other.1 as i128,
         )
     }
 
-    pub fn div(self, other: Self) -> Option<Self> {
+    pub fn checked_div(self, other: Self) -> Option<Self> {
         Self::reduced(
             self.0 as i128 * other.1 as i128,
             self.1 as i128 * other.0 as i128,
@@ -120,20 +120,20 @@ mod tests {
         #[test]
         fn exact_timestamp_roundtrip(pts in -1_000_000_000i64..1_000_000_000, scale in 1..200_000i64) {
             let base = Time::new(1, scale).unwrap();
-            let timestamp = base.mul(Time::integer(pts)).unwrap();
-            prop_assert_eq!(timestamp.div(base).unwrap().whole(), Some(pts));
-            prop_assert_eq!(timestamp.add(base).unwrap().sub(base), Some(timestamp));
+            let timestamp = base.checked_mul(Time::integer(pts)).unwrap();
+            prop_assert_eq!(timestamp.checked_div(base).unwrap().whole(), Some(pts));
+            prop_assert_eq!(timestamp.checked_add(base).unwrap().checked_sub(base), Some(timestamp));
         }
     }
 
     #[test]
     fn reduces_before_range_check() {
         let large = Time::integer(i64::MAX);
-        assert_eq!(large.add(Time::ONE), None);
+        assert_eq!(large.checked_add(Time::ONE), None);
         assert_eq!(
             Time::new(i64::MAX, 2)
                 .unwrap()
-                .mul(Time::new(2, i64::MAX).unwrap()),
+                .checked_mul(Time::new(2, i64::MAX).unwrap()),
             Some(Time::ONE)
         );
         assert_ne!("30000/1001".parse::<Time>().unwrap(), Time::integer(30));

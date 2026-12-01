@@ -62,12 +62,12 @@ fn selected(fragment: &Fragment, offset: Time, cancel: &AtomicBool) -> Result<Ve
 fn identity(packet: Packet, base: Time, start: i64, offset: Time) -> Result<PacketIdentity> {
     let timestamp = |pts: Option<i64>| -> Result<Time> {
         pts.and_then(|pts| pts.checked_sub(start))
-            .and_then(|pts| base.mul(Time::integer(pts)))
-            .and_then(|pts| pts.add(offset))
+            .and_then(|pts| base.checked_mul(Time::integer(pts)))
+            .and_then(|pts| pts.checked_add(offset))
             .ok_or("Missing or unrepresentable packet timestamp".into())
     };
     let duration = base
-        .mul(Time::integer(
+        .checked_mul(Time::integer(
             packet
                 .duration
                 .filter(|duration| *duration > 0)

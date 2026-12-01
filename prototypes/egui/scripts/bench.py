@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import signal
+import statistics
 import subprocess
 import time
 
@@ -55,6 +56,31 @@ class X11:
             raise RuntimeError("Cannot sample the editor window")
         try:
             return tuple(self.x11.XGetPixel(image, x, y) for x in range(20, 460, 37) for y in range(10, 250, 27))
+        finally:
+            self.x11.XDestroyImage(image)
+
+    def video_bounds(self, window, width, height):
+        # Approximate the colored 16:9 image on the first testsrc2 frame.
+        # The black letterbox and neutral desktop chrome are excluded.
+        left, top = 300, 80
+        bottom = min(height - 120, 590)
+        image = self.x11.XGetImage(
+            self.display, window, left, top, width - left, bottom - top, C.c_ulong(-1), 2,
+        )
+        if not image:
+            return ()
+        try:
+            counts_x, counts_y = {}, {}
+            for y in range(0, bottom - top, 4):
+                for x in range(0, width - left, 4):
+                    pixel = self.x11.XGetPixel(image, x, y)
+                    r, g, b = (pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255
+                    if max(r, g, b) - min(r, g, b) >= 70:
+                        counts_x[x] = counts_x.get(x, 0) + 1
+                        counts_y[y] = counts_y.get(y, 0) + 1
+            xs = [x for x, n in counts_x.items() if n >= 6]
+            ys = [y for y, n in counts_y.items() if n >= 12]
+            return (left + min(xs), top + min(ys), max(xs) - min(xs) + 4, max(ys) - min(ys) + 4) if xs and ys else ()
         finally:
             self.x11.XDestroyImage(image)
 
@@ -151,8 +177,11 @@ def compare(args):
     env = os.environ.copy()
     env.pop("WAYLAND_DISPLAY", None)
     env["QT_QPA_PLATFORM"] = "xcb"
-    env["SPOOLCUT_QT_PREVIEW"] = env["SPOOLCUT_SLINT_VIDEO"] = args.renderer
+    env["SPOOLCUT_QT_PREVIEW"] = env["SPOOLCUT_SLINT_VIDEO"] = env["SPOOLCUT_EGUI_VIDEO"] = args.renderer
     env["SPOOLCUT_SLINT_GUI"] = "software" if args.renderer == "software" else "opengl"
+    env["SPOOLCUT_EGUI_GUI"] = "opengl"  # root process owns the window under test
+    env.update(SPOOLCUT_QT_TEST_AUDIO_NULL="1", SPOOLCUT_SLINT_MUTE="1", SPOOLCUT_EGUI_MUTE="1")
+    env.update(LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS=str(args.mesa_threads))
     env.pop("APPIMAGE", None)
     env.pop("APPDIR", None)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
@@ -165,15 +194,22 @@ def compare(args):
         "renderer": args.renderer, "display": env.get("DISPLAY"), "decode": "cpu",
         "run_count": args.runs, "play_seconds": args.play_seconds,
         "candidate": str(args.prototype), "baseline": str(args.baseline),
+        "slint": str(args.slint), "slint_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+        "audio": "null output for all three candidates", "mesa_threads": args.mesa_threads,
         "start_condition": "first X11 visible window with the expected PID and title",
         "first_run_cache": "OS caches uncontrolled",
-        "playback_geometry": "1100x675 outer application client, preview sizes differ",
+        "client_sizes": {"qt": args.qt_size, "slint": args.slint_size, "egui": args.egui_size},
         "playback_check": "sampled differences in a small common preview patch",
     }
     (args.output / "conditions.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     rows = []
-    for label, executable in (("qt-0.6.0", args.baseline.resolve()), ("rust-slint", args.prototype.resolve())):
-        for run in range(args.runs + 1):
+    candidates = (
+        ("qt-0.6.0", args.baseline.resolve(), args.qt_size),
+        ("rust-slint", args.slint.resolve(), args.slint_size),
+        ("rust-egui", args.prototype.resolve(), args.egui_size),
+    )
+    for label, executable, size in candidates:
+        for run in range(args.runs + 1 if args.runs else 0):
             with (args.output / f"{label}-startup-{run}.log").open("w") as log:
                 process, start = launch(executable, env, log)
                 try:
@@ -183,18 +219,23 @@ def compare(args):
                 finally:
                     terminate(process)
         with (args.output / f"{label}-playback.log").open("w") as log:
-            process, start = launch(executable, env, log, [fixture])
+            target = args.project.resolve() if args.project else fixture
+            playback_env = env.copy()
+            if label == "qt-0.6.0" and args.qt_telemetry:
+                playback_env["LD_PRELOAD"] = str(args.qt_telemetry.resolve())
+            process, start = launch(executable, playback_env, log, [target])
 
             def emit(**row):
                 rows.append({"candidate": label, "run": 0, **row})
 
             try:
                 window = x.window(process)
-                x.command("windowsize", window, 1100, 675, check=True)
+                x.command("windowsize", window, *size, check=True)
                 picture = wait_for_picture(x, window, timeout=40.0)
                 if picture is None:
                     raise RuntimeError("No video picture after import")
                 emit(phase="first_preview", milliseconds=round((time.monotonic() - start) * 1000, 4))
+                emit(phase="video_bounds", detail=" ".join(map(str, x.video_bounds(window, *size))))
                 sample_phase(x, window, process, args.idle_seconds, "idle_loaded", emit)
                 x.key(window, "space")
                 if wait_for_picture(x, window, still=picture, timeout=6.0) is None:
@@ -204,6 +245,24 @@ def compare(args):
                 emit(phase="error", detail=str(error))
             finally:
                 terminate(process)
+    summary = {}
+    for label, _, _ in candidates:
+        phases = {}
+        for phase in ("startup", "first_preview", "idle_loaded", "playback"):
+            data = [row for row in rows if row["candidate"] == label and row["phase"] == phase]
+            measures = {}
+            for metric in ("milliseconds", "cpu_pct_one_core", "rss_kib", "pss_kib"):
+                values = [row[metric] for row in data if row.get(metric) is not None]
+                if phase == "startup" and values:
+                    measures["first_observed_ms"] = values.pop(0)
+                if values:
+                    measures[metric] = {"median": statistics.median(values), "range": [min(values), max(values)]}
+            if phase == "playback":
+                measures["changed_preview"] = sum(row.get("changed_preview", False) for row in data)
+                measures["samples"] = len(data)
+            phases[phase] = measures
+        summary[label] = phases
+    (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     fields = ("candidate", "run", "phase", "milliseconds", "seconds", "cpu_pct_one_core",
               "rss_kib", "pss_kib", "changed_preview", "detail")
     with (args.output / "measurements.csv").open("w", newline="") as result:
@@ -214,7 +273,14 @@ def compare(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prototype", type=Path, required=True)
+    parser.add_argument("--prototype", type=Path, required=True, help="egui editor launcher")
+    parser.add_argument("--slint", type=Path, required=True, help="exact Slint distribution AppRun")
+    parser.add_argument("--project", type=Path, help="open a shared project instead of the bare fixture")
+    parser.add_argument("--qt-telemetry", type=Path, help="optional Qt-only libmpv counter interposer")
+    for editor in ("qt", "slint", "egui"):
+        parser.add_argument(f"--{editor}-size", nargs=2, type=int, default=(1100, 675),
+                            metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--mesa-threads", type=int, default=2)
     parser.add_argument("--baseline", type=Path, required=True, help="AppRun from the extracted 0.6.0 release")
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

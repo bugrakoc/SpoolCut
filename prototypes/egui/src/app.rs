@@ -92,12 +92,11 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
 
 pub type Outcome = Rc<RefCell<Option<Result<()>>>>;
 
-#[derive(Clone, Copy)]
 enum Dialog {
     Import,
     Open,
     Save,
-    Relink,
+    Relink(String),
     Export,
 }
 
@@ -324,12 +323,10 @@ impl Editor {
                         .map(|()| Response::Message(format!("Saved {}", path.display())))
                 });
             }
-            Dialog::Relink => {
-                if let Some(id) = self.session.selected_source.clone() {
-                    self.start_task("Checking replacement…", false, move |cancel| {
-                        inspect_source(&path, cancel).map(|source| Response::Relinked(id, source))
-                    });
-                }
+            Dialog::Relink(id) => {
+                self.start_task("Checking replacement…", false, move |cancel| {
+                    inspect_source(&path, cancel).map(|source| Response::Relinked(id, source))
+                });
             }
             Dialog::Export => {
                 let edit = self.snapshot();
@@ -360,7 +357,7 @@ impl Editor {
                     .save_file()
                     .into_iter()
                     .collect(),
-                Dialog::Relink => media()
+                Dialog::Relink(_) => media()
                     .set_title("Relink Media")
                     .pick_file()
                     .into_iter()
@@ -660,8 +657,10 @@ impl Editor {
                 if ui.button("Add to Timeline").clicked() {
                     self.add_selected(self.session.edit.sequence.clips.len());
                 }
-            } else if ui.button("Relink…").clicked() {
-                self.dialog(Dialog::Relink);
+            } else if ui.button("Relink…").clicked()
+                && let Some(id) = self.session.selected_source.clone()
+            {
+                self.dialog(Dialog::Relink(id));
             }
         }
     }
@@ -836,6 +835,7 @@ impl eframe::App for Editor {
             let mut text = format!(
                 "{TITLE} {}\nWindow backend: {}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
                 env!("CARGO_PKG_VERSION"),
+                self.backend,
                 self.preview.info,
                 self.preview.player.version,
                 process::tool("ffmpeg").display(),
@@ -908,7 +908,7 @@ pub fn filename(path: &Path) -> String {
 
 pub fn clock(time: Time) -> String {
     let millis = time
-        .mul(Time::integer(1000))
+        .checked_mul(Time::integer(1000))
         .unwrap_or(Time::ZERO)
         .round()
         .max(0);
