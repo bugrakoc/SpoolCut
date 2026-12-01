@@ -16,16 +16,15 @@ from bench import X11, launch, terminate, wait_for_picture
 def playhead_time(x11, window):
     # The fitted 4-second project fills the ruler of the 1100 x 675 client.
     track_left, track_width = 8, 1084
-    screenshot = x11.x11.XGetImage(x11.display, window, 0, 511, 1100, 65, C.c_ulong(-1), 2)
+    screenshot = x11.x11.XGetImage(x11.display, window, 0, 539, 1100, 1, C.c_ulong(-1), 2)
     if not screenshot:
         raise RuntimeError("Cannot read the timeline playhead")
     try:
-        # The solid red playhead cap appears for multiple consecutive pixels.
-        for y in range(65):
-            points = [x for x in range(1100)
-                      if x11.x11.XGetPixel(screenshot, x, y) & 0xffffff == 0xf5866f]
-            if len(points) >= 5 and points[-1] - points[0] < 12:
-                return 4 * ((points[0] + points[-1]) / 2 - track_left) / track_width
+        # The solid red cap is clipped at the left edge at timeline zero.
+        points = [x for x in range(1100)
+                  if x11.x11.XGetPixel(screenshot, x, 0) & 0xffffff == 0xf5866f]
+        if len(points) >= 3 and points[-1] - points[0] < 12:
+            return 4 * ((points[0] + points[-1]) / 2 - track_left) / track_width
     finally:
         x11.x11.XDestroyImage(screenshot)
     raise RuntimeError("Timeline playhead is not visible")
@@ -65,7 +64,7 @@ def check(app, fixture, scratch, xdotool):
             samples = []
             # The join is at 1.6 s. At 1.2 s and 2.0 s the two instances
             # display the same source frame. Use distinct source times.
-            for target in (0.55, 1.2, 2.25, 2.9, 3.55):
+            for target in (0.55, 1.10, 2.48, 2.96, 3.55):
                 time.sleep(max(0.0, started + target - time.monotonic()))
                 if process.poll() is not None:
                     raise RuntimeError(f"Packaged editor exited after Space: {process.returncode}")
@@ -73,9 +72,18 @@ def check(app, fixture, scratch, xdotool):
                 frame = x11.pixels(window)
                 sample = {"elapsed_seconds": round(time.monotonic() - started, 3),
                           "timeline_seconds": round(position, 3), "changed_preview": frame != prior}
+                previous = samples[-1] if samples else None
                 samples.append(sample)
-                if abs(position - target) > 0.3 or (position < 1.6) != (target < 1.6) or frame == prior:
+                before_join = target < 1.6
+                if (position < 1.6) != before_join or frame == prior:
                     raise RuntimeError(f"Retimed preview did not reach its expected clip: {samples}")
+                if previous is None and abs(position - sample["elapsed_seconds"]) > 0.2:
+                    raise RuntimeError(f"Space did not advance playback promptly: {samples}")
+                if previous and (previous["timeline_seconds"] < 1.6) == before_join:
+                    media_elapsed = position - previous["timeline_seconds"]
+                    wall_elapsed = sample["elapsed_seconds"] - previous["elapsed_seconds"]
+                    if abs(media_elapsed - wall_elapsed) > 0.17:
+                        raise RuntimeError(f"Rate changed within an edited clip: {samples}")
                 prior = frame
             print(json.dumps({"event": "packaged_x11_keyboard_and_vfr_passed", "samples": samples}))
         except Exception:
