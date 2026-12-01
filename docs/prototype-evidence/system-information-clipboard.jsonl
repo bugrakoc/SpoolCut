@@ -1,0 +1,1 @@
+{"event": "system_information_native_clipboard_passed", "expected_fields": ["Window backend: winit \u00b7 X11", "Slint software GUI", "libmpv software video", "libmpv API: 2.5", "Video decoding: CPU (hwdec=no)", "FFmpeg:", "FFprobe:"]}

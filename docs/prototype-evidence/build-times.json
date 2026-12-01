@@ -1,0 +1,66 @@
+{
+  "clean_configured_qt": {
+    "wall_seconds": 68.36,
+    "maximum_process_rss_kib": 533636
+  },
+  "early_clean_rust": {
+    "wall_seconds": 620.43,
+    "maximum_process_rss_kib": 1121928
+  },
+  "rust_single_module_rebuild": {
+    "wall_seconds": 22.95,
+    "maximum_process_rss_kib": 704764
+  },
+  "rust_no_change": [
+    {
+      "wall_seconds": 0.77,
+      "maximum_process_rss_kib": 103208
+    },
+    {
+      "wall_seconds": 0.6,
+      "maximum_process_rss_kib": 103320
+    },
+    {
+      "wall_seconds": 0.6,
+      "maximum_process_rss_kib": 103524
+    },
+    {
+      "wall_seconds": 0.6,
+      "maximum_process_rss_kib": 103372
+    },
+    {
+      "wall_seconds": 0.6,
+      "maximum_process_rss_kib": 103412
+    }
+  ],
+  "qt_no_change": [
+    {
+      "wall_seconds": 0.03,
+      "maximum_process_rss_kib": 18324
+    },
+    {
+      "wall_seconds": 0.03,
+      "maximum_process_rss_kib": 18388
+    },
+    {
+      "wall_seconds": 0.03,
+      "maximum_process_rss_kib": 18428
+    },
+    {
+      "wall_seconds": 0.03,
+      "maximum_process_rss_kib": 18036
+    },
+    {
+      "wall_seconds": 0.03,
+      "maximum_process_rss_kib": 18380
+    }
+  ],
+  "qt_preview_touch_rebuild": {
+    "wall_seconds": 7.78,
+    "maximum_process_rss_kib": 371776
+  },
+  "rust_preview_touch_rebuild": {
+    "wall_seconds": 23.64,
+    "maximum_process_rss_kib": 706044
+  }
+}

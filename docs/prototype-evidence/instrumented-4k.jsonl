@@ -1,0 +1,6 @@
+{"data":{"backend":"Wayland","decode":"cpu","mpv_api":"2.5 (<prototype>/work/baseline/squashfs-root/lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (Mesa Intel(R) HD Graphics 3000 (SNB GT2) / OpenGL ES 3.0 Mesa 26.2.7) | libmpv OpenGL video","time_ms":1324},"event":"renderer"}
+{"data":{"elapsed_ms":1141,"viewport":[771.0,353.0]},"event":"idle_start"}
+{"data":{},"event":"probe_start"}
+{"data":{"requested_seconds":9.0},"event":"play_start"}
+{"data":{"elapsed_ms":9010,"frame_submissions":91,"libmpv_frame_drop_count":112.0,"max_sampled_avsync_seconds":0.043378631591791894,"position_seconds":8.291666666666666},"event":"play_end"}
+{"data":{"seek_to_render_callback_ms":[259,235,226,297,241]},"event":"benchmark_passed"}

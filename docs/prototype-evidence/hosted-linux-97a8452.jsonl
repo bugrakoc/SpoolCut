@@ -1,0 +1,20 @@
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_839c1ae4dc4b3809802aec5a6908cd94/bin/../lib/libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":99},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":73,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint software GUI | libmpv software video","seeks_and_resizes":12},"event":"smoke_passed"}
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/spoolcut-x11-keyboard-z_lz_bjc/squashfs-root/bin/../lib/libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":105},"event":"renderer"}
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":785},"event":"renderer"}
+{"data":{"colors":667,"fixture":"avc","height":675,"lower_red":91,"upper_red":0,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":"hevc: preview orientation or letterbox is wrong (29, 30)","event":"validation_failed"}
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv software video","time_ms":459},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":70,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv software video","seeks_and_resizes":12},"event":"smoke_passed"}
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":95},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":71,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint software GUI | libmpv software video","seeks_and_resizes":12},"event":"smoke_passed"}

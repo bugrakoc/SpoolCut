@@ -1,0 +1,12 @@
+{
+  "source_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+  "zip_crc": "passed",
+  "bytes": 84780301,
+  "dlls": 140,
+  "native_packages": 114,
+  "rust_crates": 271,
+  "ffmpeg_config": [
+    "configuration:",
+    "    --prefix=/ucrt64"
+  ]
+}

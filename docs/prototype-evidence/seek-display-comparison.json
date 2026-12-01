@@ -1,0 +1,34 @@
+{
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "condition": "Next safe keyframe in a paused 65-second project, 1100x675 client, CPU decode and software rendering, null audio",
+  "resolution": "10 ms polling, X11 key delivery and pixel sampling included",
+  "qt": {
+    "samples_ms": [
+      55.06,
+      56.47,
+      49.89,
+      49.71,
+      53.59
+    ],
+    "median_ms": 53.59,
+    "range_ms": [
+      49.71,
+      56.47
+    ]
+  },
+  "slint": {
+    "samples_ms": [
+      43.78,
+      42.26,
+      50.68,
+      39.78,
+      42.09
+    ],
+    "median_ms": 42.26,
+    "range_ms": [
+      39.78,
+      50.68
+    ]
+  }
+}

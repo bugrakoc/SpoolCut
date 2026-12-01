@@ -1,0 +1,25 @@
+{
+  "duration_us": 4000000,
+  "timeline_fps": {
+    "denominator": 1,
+    "numerator": 30
+  },
+  "clips": [
+    {
+      "source": "fixture",
+      "in_pts": 0,
+      "out_pts": 48000,
+      "playback_ratio": "5/4",
+      "timeline_start_us": 0,
+      "duration_us": 1600000
+    },
+    {
+      "source": "fixture",
+      "in_pts": 24000,
+      "out_pts": 96000,
+      "playback_ratio": "5/4",
+      "timeline_start_us": 1600000,
+      "duration_us": 2400000
+    }
+  ]
+}

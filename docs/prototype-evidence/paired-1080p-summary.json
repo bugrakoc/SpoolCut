@@ -1,0 +1,100 @@
+{
+  "qt-0.6.0": {
+    "first_picture_ms": 1068.895,
+    "first_process_startup_ms": 331.6402,
+    "idle_cpu_pct_of_one_core": {
+      "maximum": 2.833,
+      "median": 1.903,
+      "minimum": 0.0,
+      "samples": 8
+    },
+    "idle_pss_kib": {
+      "maximum": 177941.0,
+      "median": 177941.0,
+      "minimum": 177941.0,
+      "samples": 8
+    },
+    "idle_rss_kib": {
+      "maximum": 182968.0,
+      "median": 182968.0,
+      "minimum": 182968.0,
+      "samples": 8
+    },
+    "peak_sampled_rss_kib": 205240,
+    "playback_pixel_samples": 57,
+    "playback_pixel_samples_changed": 57,
+    "playback_steady_cpu_pct_of_one_core": {
+      "maximum": 166.826,
+      "median": 158.062,
+      "minimum": 130.002,
+      "samples": 55
+    },
+    "playback_steady_pss_kib": {
+      "maximum": 200317.0,
+      "median": 200317.0,
+      "minimum": 200311.0,
+      "samples": 55
+    },
+    "playback_steady_rss_kib": {
+      "maximum": 205240.0,
+      "median": 205240.0,
+      "minimum": 205240.0,
+      "samples": 55
+    },
+    "warm_startup_ms": {
+      "maximum": 257.687,
+      "median": 254.561,
+      "minimum": 252.329,
+      "samples": 5
+    }
+  },
+  "rust-slint": {
+    "first_picture_ms": 766.8979,
+    "first_process_startup_ms": 255.5182,
+    "idle_cpu_pct_of_one_core": {
+      "maximum": 1.901,
+      "median": 0.945,
+      "minimum": 0.0,
+      "samples": 8
+    },
+    "idle_pss_kib": {
+      "maximum": 162275.0,
+      "median": 162275.0,
+      "minimum": 162275.0,
+      "samples": 8
+    },
+    "idle_rss_kib": {
+      "maximum": 167576.0,
+      "median": 167576.0,
+      "minimum": 167576.0,
+      "samples": 8
+    },
+    "peak_sampled_rss_kib": 187288,
+    "playback_pixel_samples": 58,
+    "playback_pixel_samples_changed": 58,
+    "playback_steady_cpu_pct_of_one_core": {
+      "maximum": 148.086,
+      "median": 140.329,
+      "minimum": 125.059,
+      "samples": 56
+    },
+    "playback_steady_pss_kib": {
+      "maximum": 181935.0,
+      "median": 181819.0,
+      "minimum": 177667.0,
+      "samples": 56
+    },
+    "playback_steady_rss_kib": {
+      "maximum": 187288.0,
+      "median": 187032.0,
+      "minimum": 182808.0,
+      "samples": 56
+    },
+    "warm_startup_ms": {
+      "maximum": 258.741,
+      "median": 258.347,
+      "minimum": 254.756,
+      "samples": 5
+    }
+  }
+}

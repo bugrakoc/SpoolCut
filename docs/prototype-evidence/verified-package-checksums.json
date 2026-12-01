@@ -1,0 +1,26 @@
+[
+  {
+    "artifact": "Linux AppImage",
+    "local_path": "prototypes/slint/dist/757196c/linux/SpoolCut-Rust-Slint-Prototype-Linux-x86_64.AppImage",
+    "bytes": 103201272,
+    "sha256": "877d4e23052338e91e6bcd156ee04ed9cc651885895d93cef21bbee2946f9ab5"
+  },
+  {
+    "artifact": "Linux corresponding sources",
+    "local_path": "prototypes/slint/dist/757196c/linux/sources/SpoolCut-Rust-Slint-Prototype-Linux-sources.tar.zst",
+    "bytes": 784026100,
+    "sha256": "c0d5ef6f6e91e367f0a520b8276fc2c9abdc57e89a3a0e40e7b9d07d520921ca"
+  },
+  {
+    "artifact": "Windows portable ZIP",
+    "local_path": "prototypes/slint/dist/757196c/windows/SpoolCut-Rust-Slint-Prototype-Windows-x86_64.zip",
+    "bytes": 84780301,
+    "sha256": "d1659f49addaae84268261ed7e7b88b8d242ca1c4afd78424e5e7f1216a32d5c"
+  },
+  {
+    "artifact": "Windows corresponding sources",
+    "local_path": "prototypes/slint/dist/757196c/windows/sources/SpoolCut-Rust-Slint-Prototype-Windows-sources.tar.zst",
+    "bytes": 1468906172,
+    "sha256": "bbc328cc61c2db09ea3c2f73cb8c902653490ede50e90e3743d33486237078e4"
+  }
+]

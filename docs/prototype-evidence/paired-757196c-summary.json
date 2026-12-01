@@ -1,0 +1,100 @@
+{
+  "qt-0.6.0": {
+    "first_process_startup_ms": 1188.56,
+    "first_picture_ms": 1147.6717,
+    "warm_startup_ms": {
+      "minimum": 259.6552,
+      "median": 260.9196,
+      "maximum": 284.0902,
+      "samples": 5
+    },
+    "idle_cpu_pct_of_one_core": {
+      "minimum": 0.9578,
+      "median": 0.9662,
+      "maximum": 1.9191,
+      "samples": 8
+    },
+    "idle_pss_kib": {
+      "minimum": 178084.0,
+      "median": 178085.0,
+      "maximum": 178089.0,
+      "samples": 8
+    },
+    "idle_rss_kib": {
+      "minimum": 183176.0,
+      "median": 183176.0,
+      "maximum": 183176.0,
+      "samples": 8
+    },
+    "playback_steady_cpu_pct_of_one_core": {
+      "minimum": 68.028,
+      "median": 109.2108,
+      "maximum": 131.593,
+      "samples": 56
+    },
+    "playback_steady_pss_kib": {
+      "minimum": 199405.0,
+      "median": 199409.0,
+      "maximum": 199433.0,
+      "samples": 56
+    },
+    "playback_steady_rss_kib": {
+      "minimum": 204424.0,
+      "median": 204424.0,
+      "maximum": 204424.0,
+      "samples": 56
+    },
+    "peak_sampled_rss_kib": 204424,
+    "playback_pixel_samples": 58,
+    "playback_pixel_samples_changed": 58
+  },
+  "rust-slint": {
+    "first_process_startup_ms": 262.7207,
+    "first_picture_ms": 778.8412,
+    "warm_startup_ms": {
+      "minimum": 260.4828,
+      "median": 264.005,
+      "maximum": 286.3586,
+      "samples": 5
+    },
+    "idle_cpu_pct_of_one_core": {
+      "minimum": 0.0,
+      "median": 0.4814,
+      "maximum": 1.9173,
+      "samples": 8
+    },
+    "idle_pss_kib": {
+      "minimum": 162479.0,
+      "median": 162479.0,
+      "maximum": 162483.0,
+      "samples": 8
+    },
+    "idle_rss_kib": {
+      "minimum": 167844.0,
+      "median": 167844.0,
+      "maximum": 167844.0,
+      "samples": 8
+    },
+    "playback_steady_cpu_pct_of_one_core": {
+      "minimum": 68.9462,
+      "median": 97.18950000000001,
+      "maximum": 107.8979,
+      "samples": 56
+    },
+    "playback_steady_pss_kib": {
+      "minimum": 178939.0,
+      "median": 178960.0,
+      "maximum": 181523.0,
+      "samples": 56
+    },
+    "playback_steady_rss_kib": {
+      "minimum": 184228.0,
+      "median": 184228.0,
+      "maximum": 186916.0,
+      "samples": 56
+    },
+    "peak_sampled_rss_kib": 186916,
+    "playback_pixel_samples": 58,
+    "playback_pixel_samples_changed": 58
+  }
+}

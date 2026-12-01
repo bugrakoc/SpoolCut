@@ -1,0 +1,2 @@
+{"data":"Error creating OpenGL display (Ok(DisplayHandle(Wayland(WaylandDisplayHandle { display: <context> })))) with glutin: provided display handle is not supported","event":"gui_fallback"}
+{"data":{"backend":"Wayland","decode":"cpu","mpv_api":"2.5 (<prototype>/work/baseline/squashfs-root/lib/libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":239},"event":"renderer"}

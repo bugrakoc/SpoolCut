@@ -1,0 +1,8 @@
+AppImage source revision 757196c4f4fc5f36b8ac8af3cc886180dc25b220
+Two allowlisted AVC sources, 24000–72000 and 0–48000 source PTS at time base 1/24000
+Verified 96 copied packets and decoded frames, 4.000s
+export-a.mp4: OK
+export-b.mp4: OK
+Verified output SHA-256 6b4aa1797fd9b9b90948432943730ae1d82c9f66046082bfe34076b129b99d95
+Same destination refused and preserved
+SpoolCut prototype: Destination already exists

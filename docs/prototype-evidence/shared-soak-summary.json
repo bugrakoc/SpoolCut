@@ -1,0 +1,51 @@
+{
+  "qt_baseline": "2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6",
+  "slint_candidate": "495aff840006f3b1961d6aa833b4d85b53fb3048",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "display": "Xvfb 1280x800x24; editor window 1100x675",
+  "video_decode": "CPU",
+  "gui_and_video_renderers": "software",
+  "audio_output": "libmpv null",
+  "results": {
+    "qt": {
+      "playback_seconds": 600.00014,
+      "samples": 570,
+      "changed_preview_samples": 570,
+      "cpu_pct_one_core": {
+        "median": 156.52945,
+        "min": 114.5836,
+        "max": 167.8491
+      },
+      "rss_kib": {
+        "median": 263416.0,
+        "min": 204796.0,
+        "max": 282616.0
+      },
+      "pss_kib": {
+        "median": 258681.0,
+        "min": 200065.0,
+        "max": 277557.0
+      }
+    },
+    "slint": {
+      "playback_seconds": 600.00021,
+      "samples": 571,
+      "changed_preview_samples": 571,
+      "cpu_pct_one_core": {
+        "median": 147.2133,
+        "min": 56.0376,
+        "max": 156.0152
+      },
+      "rss_kib": {
+        "median": 237636.0,
+        "min": 185708.0,
+        "max": 267516.0
+      },
+      "pss_kib": {
+        "median": 232316.0,
+        "min": 180404.0,
+        "max": 262192.0
+      }
+    }
+  }
+}

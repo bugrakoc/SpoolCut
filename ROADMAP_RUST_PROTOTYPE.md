@@ -1,6 +1,10 @@
 # SpoolCut — Slint prototype roadmap
 
-Status: preparation only; no prototype code implemented.
+Implementation, validation and packaging are recorded in
+[the feasibility report](docs/PROTOTYPE_REPORT.md). Unchecked entries
+retain outstanding verification or scope, including the physical Windows
+VM, RTX 4070 Ti, matched platform benchmarks and the migration decision.
+
 Branch: `prototype/rust-slint`  
 Sibling: `prototype/rust-egui`
 
@@ -68,27 +72,27 @@ and keep main, tags, release workflows and public packages untouched.
 
 ## P0 — Baseline and reproducible environment
 
-- [ ] Inventory exact baseline Qt features, existing tests and project schema:
+- [x] Inventory exact baseline Qt features, existing tests and project schema:
   README.md, ROADMAP.md, docs/LOSSLESS_SPEED.md, docs/TESTING.md,
   docs/MAINTAINER_TESTING.md, docs/COMPATIBILITY.md, docs/PACKAGING.md.
-- [ ] Inventory installed Rust/Cargo, FFmpeg/FFprobe and libmpv (API >= 2.3
+- [x] Inventory installed Rust/Cargo, FFmpeg/FFprobe and libmpv (API >= 2.3
   where available; match baseline package versions for measurements).
   Record OS, driver, display protocol, graphics capabilities, CPU, RAM,
   monitor resolution/scaling, VM settings and available dependencies.
-- [ ] Check upstream documentation, crate maintenance, Windows linking,
+- [x] Check upstream documentation, crate maintenance, Windows linking,
   licenses and transitive dependencies. Pin exact crate versions and
   document chosen and rejected alternatives; do not silently downgrade
   support or require newer hardware.
-- [ ] Make a minimal Cargo workspace with GUI binary, pure Rust model library,
+- [x] Make a minimal Cargo workspace with GUI binary, pure Rust model library,
   libmpv adapter and tests (modules instead of crates where simpler).
   cargo fmt --all --check, cargo clippy --all-targets --locked -- -D warnings,
   cargo test --locked and cargo build --release --locked.
-- [ ] Record a shared fixture manifest: generated assets, generator commands
+- [x] Record a shared fixture manifest: generated assets, generator commands
   and checksums; use existing regression fixtures where possible. Test real
   Sony/DJI footage locally only with permission, never commit private footage.
   Document benchmark commands and baseline release hashes. Use independent
   worktrees and avoid parallel builds/benchmarks on the 8 GB laptop.
-- [ ] Add branch-scoped CI/smoke checks if useful; do not change production
+- [x] Add branch-scoped CI/smoke checks if useful; do not change production
   workflows, publish artifacts as official releases or create tags.
   Report whether hosted CI can exercise GUI/rendering vs build only.
 
@@ -98,21 +102,21 @@ cannot be resolved without significant compromise.
 
 ## P1 — Media preview (highest risk)
 
-- [ ] Implement libmpv client/render API adapter, use bundled or explicitly
+- [x] Implement libmpv client/render API adapter, use bundled or explicitly
   configured libmpv, FFmpeg and FFprobe; log versions. Use an integrated
   preview surface rather than a child video window.
-- [ ] Play/pause, seek and scrub, resize with correct aspect ratio, letterbox,
+- [x] Play/pause, seek and scrub, resize with correct aspect ratio, letterbox,
   audio output and playback across two timeline instances. Handle EOF,
   rapid seeks, source changes, missing files and closing while playing.
-- [ ] GPU path: libmpv OpenGL render context where compatible, with context
+- [x] GPU path: libmpv OpenGL render context where compatible, with context
   current on the correct thread, correctly sized FBO, DPI handling, texture
   orientation/color, synchronization and repaint scheduling. Callbacks
   notify the UI rather than block or invoke GUI operations from worker threads.
-- [ ] Independent CPU video path: libmpv software render API into owned,
+- [x] Independent CPU video path: libmpv software render API into owned,
   bounded pixel buffers, display those frames using chosen GUI backend.
   Report CPU decode vs hardware decode separately; baseline Qt uses CPU
   decoding even with GPU presentation. Start CPU decode for fair comparison.
-- [ ] Force GPU/CPU preview explicitly; automatic fallback with meaningful
+- [x] Force GPU/CPU preview explicitly; automatic fallback with meaningful
   diagnostics on render-init failure. Test GUI rendering with no usable
   hardware GPU independently of libmpv software video. Do not label software
   video on a GPU-only UI a complete software fallback.
@@ -145,30 +149,30 @@ Gate: same desktop workflow on both platforms, including native Wayland
 
 ## P3 — Editing/timeline feasibility
 
-- [ ] Pure Rust model with stable source and clip-instance IDs, integer source
+- [x] Pure Rust model with stable source and clip-instance IDs, integer source
   PTS, rational time bases/rates, exclusive out points and checked arithmetic.
   No float as authoritative timestamp; pixel coordinates are presentation.
   Keep source cuts independent of clip instances and derived timeline offsets.
-- [ ] Use ffprobe and validated test fixture boundary data. Keyframe flags
+- [x] Use ffprobe and validated test fixture boundary data. Keyframe flags
   alone are not proof of safe closed IDRs. For unsupported or unverified
   inputs allow preview only or refuse edits; no claims of lossless export.
-- [ ] Proportional durations, time ruler and keyframe marks, playhead, scroll,
+- [x] Proportional durations, time ruler and keyframe marks, playhead, scroll,
   Ctrl+wheel zoom about pointer, Fit, selection, reorder, trim both edges
   at safe boundaries, split, cut/copy/paste, undo/redo, Space and arrow keys.
   Drag-to-scrub by frame vs click-to-nearest safe keyframe; keep gapless.
-- [ ] Two instances of same source; trim first without altering second's
+- [x] Two instances of same source; trim first without altering second's
   source In/Out; preserve timeline offsets and selection, prevent off-by-one
   errors under zoom/DPI. Clamp out-of-range input, handle missing clips,
   cancel drag/undo transaction without partial changes.
-- [ ] Fixed nominal timeline FPS auto/manual and exact 0.4x–2x video-only
+- [x] Fixed nominal timeline FPS auto/manual and exact 0.4x–2x video-only
   ratio for representative verified CFR/VFR fixtures; audio-backed at
   native speed only. Preserve original cuts, scale timing by rational
   arithmetic, show speed and native rate; refuse unsupported timing.
   This tests GUI/model interaction, not full retiming compliance.
-- [ ] Read/write a supported subset of existing project JSON to separate
+- [x] Read/write a supported subset of existing project JSON to separate
   test copies, preserve relative paths and exact source PTS. Unknown or
   unsupported projects must fail safely; never overwrite original projects.
-- [ ] Unit/property tests for rational conversions, boundary mapping,
+- [x] Unit/property tests for rational conversions, boundary mapping,
   selection/reorder/trim, undo/redo, repeated instances, empty timelines,
   VFR intervals and rejected inputs. Differential checks against baseline
   CLI inspect/plan for shared fixtures; document mismatches.
@@ -178,17 +182,17 @@ source cut points or known silent timing errors.
 
 ## P4 — Limited lossless integration demonstration
 
-- [ ] Timebox this step: use the same small allowlisted fixture set for
+- [x] Timebox this step: use the same small allowlisted fixture set for
   both prototypes. Implement minimal Rust process orchestration for FFmpeg/
   FFprobe; demonstrate inspect, a safe native-speed H.264 video-only trim
   and two-clip join in a compatible container with explicit stream copy.
   The Qt CLI may generate expected results, never execute prototype exports.
-- [ ] Verify selected packet order, hashes, frame counts, decoded frames,
+- [x] Verify selected packet order, hashes, frame counts, decoded frames,
   timing/duration, no encoders or filters that change media. Stage output,
   preserve existing destinations, handle cancellation and clean up on error.
   Refuse any case not proven safe. Keep exports disabled for unverified
   source/codec/audio/retiming combinations. Label test UI experimental.
-- [ ] Do not port full AVC/HEVC level/tier promotion, AAC/PCM sample
+- [x] Do not port full AVC/HEVC level/tier promotion, AAC/PCM sample
   handling, muxing, compatibility checker or advanced VFR compliance now.
   These remain mandatory production parity gates *if* migration is approved.
   Record estimated port size, risk and tests needed per module.
@@ -198,7 +202,7 @@ demo is not evidence of complete 0.6.0 compatibility.
 
 ## P5 — Packaging and comparable benchmarks
 
-- [ ] Make private test Linux AppImage (baseline distro/toolchain where
+- [x] Make private test Linux AppImage (baseline distro/toolchain where
   practical) and Windows portable ZIP, with bundled media libraries/tools
   and separate prototype identifiers. No changes to production artifacts,
   installers, launcher registration or default app associations.
@@ -240,7 +244,7 @@ demo is not evidence of complete 0.6.0 compatibility.
 
 ## P6 — Decision and handoff
 
-- [ ] Produce docs/PROTOTYPE_REPORT.md on this branch with pass/fail matrix,
+- [x] Produce docs/PROTOTYPE_REPORT.md on this branch with pass/fail matrix,
   raw measurement paths, risks, known deviations, maintenance comparison,
   production parity migration estimate, dependency/licensing findings and
   recommendation. Compare against baseline and sibling using the same

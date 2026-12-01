@@ -1,0 +1,220 @@
+SpoolCut-Rust-Slint-Prototype-Linux-x86_64.AppImage	-	-
+bin/ffmpeg	2.34	libc.so.6, libm.so.6
+bin/ffprobe	2.34	libc.so.6, libm.so.6
+bin/spoolcut-slint-prototype	2.39	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libFLAC.so.14	2.34	libc.so.6, libm.so.6
+lib/libOpenCL.so.1	2.34	ld-linux-x86-64.so.2, libc.so.6
+lib/libSDL2-2.0.so.0	2.38	libc.so.6, libdrm.so.2, libgbm.so.1, libm.so.6, libwayland-client.so.0, libwayland-cursor.so.0, libwayland-egl.so.1
+lib/libSvtAv1Enc.so.2	2.34	libc.so.6, libm.so.6
+lib/libX11-xcb.so.1	-	-
+lib/libX11.so.6	2.38	libc.so.6
+lib/libXau.so.6	2.33	libc.so.6
+lib/libXcursor.so.1	2.38	libc.so.6
+lib/libXdmcp.so.6	2.36	libc.so.6
+lib/libXext.so.6	2.14	libc.so.6
+lib/libXfixes.so.3	2.14	libc.so.6
+lib/libXi.so.6	2.14	libc.so.6
+lib/libXpresent.so.1	2.4	libc.so.6
+lib/libXrandr.so.2	2.14	libc.so.6
+lib/libXrender.so.1	2.14	libc.so.6
+lib/libXss.so.1	2.4	libc.so.6
+lib/libXv.so.1	2.14	libc.so.6
+lib/libacl.so.1	2.38	libc.so.6
+lib/libaom.so.3	2.34	libc.so.6, libm.so.6
+lib/libarchive.so.13	2.38	libc.so.6
+lib/libasound.so.2	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libass.so.9	2.38	libc.so.6, libm.so.6
+lib/libasyncns.so.0	2.34	libc.so.6
+lib/libatomic.so.1	2.14	libc.so.6
+lib/libavc1394.so.0	2.14	libc.so.6
+lib/libavcodec.so.61	2.35	libc.so.6, libm.so.6
+lib/libavdevice.so.61	2.34	libGL.so.1, libc.so.6, libdrm.so.2
+lib/libavfilter.so.10	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libavformat.so.61	2.35	libc.so.6, libm.so.6
+lib/libavutil.so.59	2.35	libc.so.6, libdrm.so.2, libm.so.6
+lib/libblas.so.3	2.4	libc.so.6, libm.so.6
+lib/libblkid.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libbluray.so.2	2.34	libc.so.6
+lib/libbrotlicommon.so.1	2.2.5	libc.so.6
+lib/libbrotlidec.so.1	2.14	libc.so.6
+lib/libbrotlienc.so.1	2.29	libc.so.6, libm.so.6
+lib/libbs2b.so.0	2.29	libc.so.6, libm.so.6
+lib/libbsd.so.0	2.38	libc.so.6
+lib/libbz2.so.1.0	2.4	libc.so.6
+lib/libcaca.so.0	2.34	libc.so.6
+lib/libcairo-gobject.so.2	-	-
+lib/libcairo.so.2	2.38	libc.so.6, libm.so.6
+lib/libcap.so.2	2.38	libc.so.6
+lib/libcdio.so.19	2.33	libc.so.6
+lib/libcdio_cdda.so.2	2.33	libc.so.6, libm.so.6
+lib/libcdio_paranoia.so.2	2.14	libc.so.6
+lib/libchromaprint.so.1	2.29	libc.so.6, libm.so.6
+lib/libcjson.so.1	2.14	libc.so.6
+lib/libcodec2.so.1.2	2.32	libc.so.6, libm.so.6
+lib/libcom_err.so.2	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libcrypto.so.3	2.38	libc.so.6
+lib/libdatrie.so.1	2.14	libc.so.6
+lib/libdav1d.so.7	2.34	libc.so.6
+lib/libdb-5.3.so	2.38	libc.so.6
+lib/libdbus-1.so.3	2.38	libc.so.6
+lib/libdc1394.so.25	2.34	libc.so.6, libm.so.6
+lib/libdecor-0.so.0	2.38	libc.so.6, libwayland-client.so.0
+lib/libdisplay-info.so.2	2.27	libc.so.6, libm.so.6
+lib/libdvdnav.so.4	2.4	libc.so.6
+lib/libdvdread.so.8	2.34	libc.so.6
+lib/libexpat.so.1	2.36	libc.so.6
+lib/libffi.so.8	2.27	libc.so.6
+lib/libfftw3.so.3	2.29	libc.so.6, libm.so.6
+lib/libflite.so.1	2.38	libc.so.6, libm.so.6
+lib/libflite_cmu_us_awb.so.1	-	-
+lib/libflite_cmu_us_kal.so.1	-	-
+lib/libflite_cmu_us_kal16.so.1	-	-
+lib/libflite_cmu_us_rms.so.1	-	-
+lib/libflite_cmu_us_slt.so.1	-	-
+lib/libflite_cmulex.so.1	2.4	libc.so.6
+lib/libflite_usenglish.so.1	2.4	libc.so.6
+lib/libfontconfig.so.1	2.38	libc.so.6
+lib/libfreetype.so.6	2.33	libc.so.6
+lib/libfribidi.so.0	2.4	libc.so.6
+lib/libgcc_s.so.1	2.35	ld-linux-x86-64.so.2, libc.so.6
+lib/libgdk_pixbuf-2.0.so.0	2.14	libc.so.6, libm.so.6
+lib/libgfortran.so.5	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libgio-2.0.so.0	2.38	libc.so.6
+lib/libglib-2.0.so.0	2.38	libc.so.6, libm.so.6
+lib/libgme.so.0	2.38	libc.so.6, libm.so.6
+lib/libgmodule-2.0.so.0	2.34	libc.so.6
+lib/libgmp.so.10	2.38	libc.so.6
+lib/libgnutls.so.30	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libgobject-2.0.so.0	2.14	libc.so.6
+lib/libgomp.so.1	2.38	libc.so.6
+lib/libgraphite2.so.3	2.14	libc.so.6
+lib/libgsm.so.1	2.4	libc.so.6
+lib/libgssapi_krb5.so.2	2.38	libc.so.6
+lib/libharfbuzz.so.0	2.38	libc.so.6, libm.so.6
+lib/libhogweed.so.6	2.14	libc.so.6
+lib/libhwy.so.1	2.14	libc.so.6
+lib/libidn2.so.0	2.14	libc.so.6
+lib/libiec61883.so.0	2.4	libc.so.6
+lib/libjack.so.0	2.34	libc.so.6, libm.so.6
+lib/libjpeg.so.62	2.14	ld-linux-x86-64.so.2, libc.so.6
+lib/libjxl.so.0.11	2.38	libc.so.6, libm.so.6
+lib/libjxl_cms.so.0.11	2.29	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libjxl_threads.so.0.11	2.4	libc.so.6
+lib/libk5crypto.so.3	2.38	libc.so.6
+lib/libkeyutils.so.1	2.14	libc.so.6
+lib/libkrb5.so.3	2.38	libc.so.6, libresolv.so.2
+lib/libkrb5support.so.0	2.38	libc.so.6
+lib/liblapack.so.3	2.29	libc.so.6, libm.so.6
+lib/liblcms2.so.2	2.29	libc.so.6, libm.so.6
+lib/liblilv-0.so.0	2.34	libc.so.6
+lib/liblua5.2.so.0	2.38	libc.so.6, libm.so.6
+lib/liblz4.so.1	2.14	libc.so.6
+lib/liblzma.so.5	2.34	libc.so.6
+lib/libmbedcrypto.so.16	2.25	libc.so.6
+lib/libmd.so.0	2.33	libc.so.6
+lib/libmount.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libmp3lame.so.0	2.38	libc.so.6, libm.so.6
+lib/libmpg123.so.0	2.33	libc.so.6, libm.so.6
+lib/libmpv.so.2	2.38	libEGL.so.1, libc.so.6, libdrm.so.2, libgbm.so.1, libm.so.6, libvulkan.so.1, libwayland-client.so.0, libwayland-cursor.so.0, libwayland-egl.so.1
+lib/libmujs.so.3	2.38	libc.so.6, libm.so.6
+lib/libmysofa.so.1	2.38	libc.so.6, libm.so.6
+lib/libncursesw.so.6	2.34	libc.so.6
+lib/libnettle.so.8	2.17	libc.so.6
+lib/libnorm.so.1	2.38	libc.so.6, libm.so.6
+lib/libnuma.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libogg.so.0	2.14	libc.so.6
+lib/libopenal.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libopenjp2.so.7	2.34	libc.so.6, libm.so.6
+lib/libopenmpt.so.0	2.32	libc.so.6, libm.so.6
+lib/libopus.so.0	2.29	libc.so.6, libm.so.6
+lib/libp11-kit.so.0	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libpango-1.0.so.0	2.38	libc.so.6, libm.so.6
+lib/libpangocairo-1.0.so.0	2.4	libc.so.6, libm.so.6
+lib/libpangoft2-1.0.so.0	2.38	libc.so.6
+lib/libpcre2-8.so.0	2.14	libc.so.6
+lib/libpgm-5.3.so.0	2.29	libc.so.6, libm.so.6
+lib/libpipewire-0.3.so.0	2.38	libc.so.6
+lib/libpixman-1.so.0	2.29	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libplacebo.so.349	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6, libvulkan.so.1
+lib/libpng16.so.16	2.29	libc.so.6, libm.so.6
+lib/libpocketsphinx.so.3	2.29	libc.so.6, libm.so.6
+lib/libpostproc.so.58	2.14	libc.so.6
+lib/libpulse.so.0	2.34	libc.so.6, libm.so.6
+lib/libpulsecommon-17.0.so	2.38	libc.so.6, libm.so.6
+lib/librabbitmq.so.4	2.17	libc.so.6
+lib/librav1e.so.0.7	2.34	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libraw1394.so.11	2.14	libc.so.6
+lib/librist.so.4	2.38	libc.so.6
+lib/librom1394.so.0	2.29	libc.so.6, libm.so.6
+lib/librsvg-2.so.2	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/librubberband.so.2	2.34	libc.so.6, libm.so.6
+lib/libsamplerate.so.0	2.14	libc.so.6, libm.so.6
+lib/libselinux.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libserd-0.so.0	2.29	libc.so.6, libm.so.6
+lib/libsharpyuv.so.0	2.29	libc.so.6, libm.so.6
+lib/libshine.so.3	2.29	libc.so.6, libm.so.6
+lib/libsixel.so.1	2.33	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libslang.so.2	2.38	libc.so.6, libm.so.6
+lib/libsnappy.so.1	2.14	libc.so.6
+lib/libsndfile.so.1	2.38	libc.so.6, libm.so.6
+lib/libsndio.so.7	2.38	libc.so.6
+lib/libsodium.so.23	2.33	ld-linux-x86-64.so.2, libc.so.6
+lib/libsord-0.so.0	2.14	libc.so.6
+lib/libsoxr.so.0	2.29	libc.so.6, libm.so.6
+lib/libspeex.so.1	2.29	libc.so.6, libm.so.6
+lib/libsphinxbase.so.3	2.34	libc.so.6, libm.so.6
+lib/libsratom-0.so.0	2.14	libc.so.6
+lib/libsrt-gnutls.so.1.5	2.38	libc.so.6, libm.so.6
+lib/libssh.so.4	2.34	ld-linux-x86-64.so.2, libc.so.6
+lib/libssl.so.3	2.34	libc.so.6
+lib/libstdc++.so.6	2.38	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libswresample.so.5	2.29	libc.so.6, libm.so.6
+lib/libswscale.so.8	2.34	libc.so.6, libm.so.6
+lib/libsystemd.so.0	2.39	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libtasn1.so.6	2.38	libc.so.6
+lib/libthai.so.0	2.14	libc.so.6
+lib/libtheoradec.so.1	2.14	libc.so.6
+lib/libtheoraenc.so.1	2.14	libc.so.6
+lib/libtinfo.so.6	2.33	libc.so.6
+lib/libtwolame.so.0	2.29	libc.so.6, libm.so.6
+lib/libuchardet.so.0	2.14	libc.so.6
+lib/libudev.so.1	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libudfread.so.0	2.14	libc.so.6
+lib/libunibreak.so.6	2.4	libc.so.6
+lib/libunistring.so.5	2.34	libc.so.6
+lib/libusb-1.0.so.0	2.38	ld-linux-x86-64.so.2, libc.so.6
+lib/libva-drm.so.2	2.34	libc.so.6, libdrm.so.2
+lib/libva-wayland.so.2	2.33	libc.so.6, libdrm.so.2, libwayland-client.so.0
+lib/libva-x11.so.2	2.33	libc.so.6, libdrm.so.2
+lib/libva.so.2	2.38	libc.so.6
+lib/libvdpau.so.1	2.38	libc.so.6
+lib/libvidstab.so.1.1	2.29	libc.so.6, libm.so.6
+lib/libvorbis.so.0	2.29	libc.so.6, libm.so.6
+lib/libvorbisenc.so.2	2.4	libc.so.6
+lib/libvorbisfile.so.3	2.14	libc.so.6
+lib/libvpl.so.2	2.38	libc.so.6
+lib/libvpx.so.9	2.34	libc.so.6, libm.so.6
+lib/libwebp.so.7	2.34	libc.so.6, libm.so.6
+lib/libwebpmux.so.3	2.29	libc.so.6, libm.so.6
+lib/libx264.so.164	2.38	libc.so.6, libm.so.6
+lib/libx265.so.215	2.38	libc.so.6, libm.so.6
+lib/libxcb-dri3.so.0	2.4	libc.so.6
+lib/libxcb-render.so.0	2.14	libc.so.6
+lib/libxcb-shape.so.0	2.4	libc.so.6
+lib/libxcb-shm.so.0	2.4	libc.so.6
+lib/libxcb-xfixes.so.0	2.4	libc.so.6
+lib/libxcb-xkb.so.1	2.14	libc.so.6
+lib/libxcb.so.1	2.38	libc.so.6
+lib/libxkbcommon-x11.so.0	2.17	libc.so.6
+lib/libxkbcommon.so.0	2.38	libc.so.6
+lib/libxml2.so.2	2.38	libc.so.6, libm.so.6
+lib/libxvidcore.so.4	2.34	libc.so.6, libm.so.6
+lib/libxxhash.so.0	2.14	libc.so.6
+lib/libz.so.1	2.14	libc.so.6
+lib/libzimg.so.2	2.32	ld-linux-x86-64.so.2, libc.so.6, libm.so.6
+lib/libzix-0.so.0	2.34	libc.so.6
+lib/libzmq.so.5	2.38	libc.so.6
+lib/libzstd.so.1	2.34	libc.so.6
+lib/libzvbi.so.0	2.38	libc.so.6, libm.so.6
+Minimum glibc by symbol versions: 2.39
+External ELF dependencies: ld-linux-x86-64.so.2, libEGL.so.1, libGL.so.1, libc.so.6, libdrm.so.2, libgbm.so.1, libm.so.6, libresolv.so.2, libvulkan.so.1, libwayland-client.so.0, libwayland-cursor.so.0, libwayland-egl.so.1

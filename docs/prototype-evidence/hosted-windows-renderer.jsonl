@@ -1,0 +1,5 @@
+{"data":{"backend":"Win32","decode":"cpu","mpv_api":"2.6 (D:\\a\\SpoolCut\\SpoolCut\\dist-rust-slint\\Relocated ü\\SpoolCut-Rust-Slint-Prototype\\bin\\libmpv-2.dll)","renderer":"Slint software GUI | libmpv software video","time_ms":1207},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1496,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":71,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint software GUI | libmpv software video","seeks_and_resizes":12},"event":"smoke_passed"}

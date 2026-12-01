@@ -1,0 +1,5 @@
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (<prototype>/work/baseline/squashfs-root/lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 23.1.5, 256 bits) / OpenGL ES 3.2 Mesa 26.2.7) | libmpv software video","time_ms":533},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":77,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 23.1.5, 256 bits) / OpenGL ES 3.2 Mesa 26.2.7) | libmpv software video","seeks_and_resizes":12},"event":"smoke_passed"}

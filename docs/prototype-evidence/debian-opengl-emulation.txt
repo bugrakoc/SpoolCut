@@ -1,0 +1,31 @@
+Rootless Debian 13 runtime, AppImage revision 495aff840006f3b1961d6aa833b4d85b53fb3048
+Xvfb X11, LIBGL_ALWAYS_SOFTWARE=1, forced OpenGL Slint GUI and libmpv video
+The distribution candidate keeps the same Rust code and media tools.
+
+Standard reproduction trials
+Trial 1
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":2440},"event":"renderer"}
+{"data":"No new playback or rendered frame after repeated seeks/resizes (restart 3 → 3, frame 18 → 31, status: Imported 1 source(s).)","event":"validation_failed"}
+driver-trial-failed
+Trial 2
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":836},"event":"renderer"}
+{"data":"avc: preview contained only 2 distinct colors","event":"validation_failed"}
+driver-trial-failed
+Trial 3
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":580},"event":"renderer"}
+{"data":"avc: preview contained only 2 distinct colors","event":"validation_failed"}
+driver-trial-failed
+
+Mesa context diagnostics and environment variants
+Trial normal
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":2357},"event":"renderer"}
+{"data":"No new playback or rendered frame after repeated seeks/resizes (restart 3 → 3, frame 17 → 30, status: Imported 1 source(s).)","event":"validation_failed"}
+diagnostic-trial-failed
+Trial single_thread
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":760},"event":"renderer"}
+{"data":"avc: preview orientation or letterbox is wrong (5, 10)","event":"validation_failed"}
+diagnostic-trial-failed
+Trial gl_es_30
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_231cfd75cda3d7d791fd0f9cbbce2b0c/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.0 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":572},"event":"renderer"}
+{"data":"No new playback or rendered frame after repeated seeks/resizes (restart 3 → 3, frame 16 → 29, status: Imported 1 source(s).)","event":"validation_failed"}
+diagnostic-trial-failed
