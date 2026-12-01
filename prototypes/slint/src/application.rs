@@ -1276,7 +1276,20 @@ impl App {
                     if self.active.as_ref().is_some_and(|active| active.loaded)
                         && self.queued_load.is_none()
                     {
-                        ui.set_has_frame(true);
+                        let has_video = self
+                            .preview
+                            .borrow()
+                            .player
+                            .number(c"video-params/w")
+                            .is_some();
+                        if has_video {
+                            ui.set_has_frame(true);
+                        } else {
+                            let message = "libmpv did not activate a video decoder for this source. Use a codec-enabled libmpv bundle.";
+                            event("no_video_decoder", &serde_json::json!(message));
+                            self.stop();
+                            self.status(message);
+                        }
                     }
                 }
                 Notice::End(entry) => {

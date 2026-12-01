@@ -208,6 +208,13 @@ impl Player {
                 (player.api.option)(handle.as_ptr(), name.as_ptr(), value.as_ptr())
             })?;
         }
+        // Smoke tests exercise decoding and the audio clock on hosted
+        // workers that have no playback device.
+        if mute {
+            player.api.check(unsafe {
+                (player.api.option)(handle.as_ptr(), c"ao".as_ptr(), c"null".as_ptr())
+            })?;
+        }
         player
             .api
             .check(unsafe { (player.api.init)(handle.as_ptr()) })?;

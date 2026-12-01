@@ -1,7 +1,6 @@
 //! Native-window smoke tests and machine-readable benchmark hooks.
 
 use crate::{
-    Action,
     application::{App, event},
     process::Result,
     timing::Time,
@@ -118,6 +117,12 @@ impl Validation {
                 self.phase(1);
             }
             1 if !ui.get_busy() && ui.get_has_frame() => {
+                if let Err(error) = check_pixels(app, "avc") {
+                    if self.phase_start.elapsed() < Duration::from_secs(4) {
+                        return None;
+                    }
+                    return Some(Err(error));
+                }
                 app.add(0);
                 app.add(1);
                 if app.spans.len() != 2 {
@@ -163,6 +168,17 @@ impl Validation {
                 self.phase(3);
             }
             3 if app.transitions > 0 && app.position > Time::new(9, 4).unwrap() => {
+                let rate = app
+                    .preview
+                    .borrow()
+                    .player
+                    .number(c"audio-params/samplerate");
+                if rate != Some(48000.0) {
+                    return Some(Err(format!(
+                        "AAC audio clock expected 48 kHz, got {rate:?}"
+                    )));
+                }
+                event("aac_audio_clock", &serde_json::json!({"sample_rate": rate}));
                 app.toggle();
                 self.baseline_restarts = app.playback_restarts;
                 self.baseline_frames = app.preview.borrow().frames;
@@ -188,38 +204,65 @@ impl Validation {
                         ui.get_status()
                     )));
                 }
-                let weak = app.ui.clone();
-                slint::Timer::single_shot(Duration::ZERO, move || {
-                    if let Some(ui) = weak.upgrade() {
-                        for _ in 0..2 {
-                            ui.invoke_action(Action::Remove);
-                        }
+                while let Some(clip) = app.edit.sequence.clips.first() {
+                    app.edit.select(Some(clip.id));
+                    if let Err(error) = app.edit.remove() {
+                        return Some(Err(error));
                     }
-                });
+                }
+                app.changed(Ok(()));
                 app.import(vec![dir.join("hevc-pcm.mov")]);
                 self.phase(5);
             }
             5 if !ui.get_busy() && ui.get_has_frame() => {
+                if !ui.get_source_info().contains("HEVC")
+                    || !ui.get_source_info().contains("pcm_s24le")
+                {
+                    return Some(Err(format!(
+                        "HEVC/PCM media is not active: {}",
+                        ui.get_source_info()
+                    )));
+                }
                 app.toggle();
                 self.baseline_frames = app.preview.borrow().frames;
                 self.phase(6);
             }
-            6 if self.phase_start.elapsed() >= Duration::from_millis(400) => {
-                if !app.playing || app.preview.borrow().frames <= self.baseline_frames {
-                    return Some(Err("HEVC/PCM playback did not advance".into()));
-                }
+            6 if app.playing
+                && app.position >= Time::new(1, 4).unwrap()
+                && app.preview.borrow().frames > self.baseline_frames =>
+            {
                 if let Err(error) = check_pixels(app, "hevc") {
                     return Some(Err(error));
                 }
+                let rate = app
+                    .preview
+                    .borrow()
+                    .player
+                    .number(c"audio-params/samplerate");
+                if rate != Some(48000.0) {
+                    return Some(Err(format!(
+                        "PCM audio clock expected 48 kHz, got {rate:?}"
+                    )));
+                }
                 event(
                     "smoke_passed",
-                    &serde_json::json!({
+                    &serde_json::json!({ "pcm_audio_clock_hz": rate,
                         "clip_transitions": app.transitions, "seeks_and_resizes": self.seeks.len(),
                         "frames_submitted": app.preview.borrow().frames, "playback_restarts": app.playback_restarts,
                         "renderer": app.preview.borrow().graphics
                     }),
                 );
                 return Some(Ok(()));
+            }
+            6 if self.phase_start.elapsed() >= Duration::from_secs(7) => {
+                return Some(Err(format!(
+                    "HEVC/PCM did not advance (playing {}, position {}s, frames {} → {}, status: {})",
+                    app.playing,
+                    app.position.seconds(),
+                    self.baseline_frames,
+                    app.preview.borrow().frames,
+                    ui.get_status()
+                )));
             }
             _ => {}
         }

@@ -16,3 +16,13 @@
 - P5. Branch workflow includes Linux and Windows builds, relocated native
   smoke, runtime dependencies and corresponding source. Hosted artifacts
   are pending. Benchmarks must run sequentially after local builds complete.
+- Native Fedora system libmpv can show AVC through OpenH264 and lacks the
+  HEVC decoder. Reused the released Debian 0.6.0 media stack without
+  installing host packages. With that stack, native KDE Wayland software
+  and the separate KWin virtual Wayland Intel OpenGL output passed both
+  codec and 48 kHz audio-clock smoke checks. Physical VGA DPMS-off lacked
+  GL frame callbacks. An intentional EGL initialization failure selected
+  the software GUI automatically.
+- The first hosted Linux run exposed audio-device assumptions. The
+  strengthened smoke verifies that the HEVC/PCM fixture is active and
+  uses libmpv's null device on systems without an audio endpoint.
