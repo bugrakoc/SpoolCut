@@ -1,0 +1,158 @@
+name: Rust Slint prototype
+
+on:
+  push:
+    branches: [prototype/rust-slint]
+    paths: ['prototypes/slint/**', '.github/workflows/rust-slint-prototype.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - name: Prepare the Debian build container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
+            ffmpeg libmpv-dev libfontconfig1-dev libegl1 libgl1-mesa-dri \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libdbus-1-3 \
+            fonts-dejavu-core x11-utils xvfb xauth squashfs-tools xz-utils zstd
+          sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
+            > /etc/apt/sources.list.d/debian-source.sources
+          apt-get update
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        working-directory: prototypes/slint
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsS https://sh.rustup.rs -o /tmp/rustup-install
+          sh /tmp/rustup-install -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
+      - name: Check Rust and build the release candidate
+        working-directory: prototypes/slint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo test --no-default-features --locked
+          cargo build --release --locked
+          python3 scripts/fixtures.py fixtures
+      - name: Exercise independent renderers on X11
+        working-directory: prototypes/slint
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=opengl \
+            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
+          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=software \
+            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
+          SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software \
+            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
+      - name: Create and smoke-test the relocated AppImage
+        run: |
+          python3 prototypes/slint/scripts/package.py prototypes/slint/target/release/spoolcut-slint-prototype dist-rust-slint
+          (cd dist-rust-slint && sha256sum -c *.sha256)
+          mkdir -p 'dist-rust-slint/Relocated ü'
+          cp dist-rust-slint/*.AppImage 'dist-rust-slint/Relocated ü/prototype.AppImage'
+          SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software xvfb-run -a \
+            'dist-rust-slint/Relocated ü/prototype.AppImage' --appimage-extract-and-run \
+            --smoke "$PWD/prototypes/slint/fixtures"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoolCut-Rust-Slint-Prototype-Linux-x86_64
+          path: |
+            dist-rust-slint/*.AppImage
+            dist-rust-slint/*.AppImage.sha256
+            dist-rust-slint/*-ABI.txt
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoolCut-Rust-Slint-Prototype-Linux-sources
+          path: dist-rust-slint/*.tar.zst*
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git gnupg tar zstd
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-python
+      - name: Locate MSYS2 media tools
+        shell: msys2 {0}
+        run: |
+          cygpath -w "$MINGW_PREFIX" > msys-prefix.txt
+      - name: Check Rust and build the MSVC release candidate
+        working-directory: prototypes/slint
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $native = (Get-Content ../../msys-prefix.txt).Trim()
+          $env:PATH = "$native\bin;$env:PATH"
+          rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          python scripts/fixtures.py fixtures
+      - name: Create the portable ZIP and corresponding source
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python prototypes/slint/scripts/package.py \
+            prototypes/slint/target/release/spoolcut-slint-prototype.exe dist-rust-slint \
+            --msys2-prefix "$(cygpath -m "$MINGW_PREFIX")"
+          (cd dist-rust-slint && sha256sum -c *.sha256)
+      - name: Smoke-test the relocated app with system PATH
+        shell: pwsh
+        run: |
+          $package = (Get-ChildItem dist-rust-slint/*.zip).FullName
+          Expand-Archive -LiteralPath $package -DestinationPath 'dist-rust-slint/Relocated ü'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:SPOOLCUT_SLINT_GUI = 'software'
+          $env:SPOOLCUT_SLINT_VIDEO = 'software'
+          $exe = (Get-ChildItem 'dist-rust-slint/Relocated ü' -Recurse -Filter SpoolCut-Slint-Prototype.exe).FullName
+          $fixtures = (Resolve-Path 'prototypes/slint/fixtures').Path
+          $params = @{FilePath = $exe; ArgumentList = @('--smoke', ('"{0}"' -f $fixtures)); PassThru = $true; Wait = $true; RedirectStandardOutput = 'dist-rust-slint/stdout.txt'; RedirectStandardError = 'dist-rust-slint/stderr.txt'}
+          $process = Start-Process @params
+          Get-Content dist-rust-slint/stderr.txt
+          exit $process.ExitCode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoolCut-Rust-Slint-Prototype-Windows-x86_64
+          path: |
+            dist-rust-slint/*.zip
+            dist-rust-slint/*.zip.sha256
+            dist-rust-slint/stderr.txt
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoolCut-Rust-Slint-Prototype-Windows-sources
+          path: dist-rust-slint/*.tar.zst*
+          compression-level: 0
+          if-no-files-found: error
