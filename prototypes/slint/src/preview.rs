@@ -379,7 +379,7 @@ mod gl {
                         texture.0,
                         size.into(),
                     )
-                    .origin(slint::BorrowedOpenGLTextureOrigin::BottomLeft)
+                    .origin(slint::BorrowedOpenGLTextureOrigin::TopLeft)
                     .build()
                 }))
             }

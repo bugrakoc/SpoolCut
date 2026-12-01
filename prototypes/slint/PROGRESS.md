@@ -26,3 +26,12 @@
 - The first hosted Linux run exposed audio-device assumptions. The
   strengthened smoke verifies that the HEVC/PCM fixture is active and
   uses libmpv's null device on systems without an audio endpoint.
+- Visual comparison of captured GPU and CPU frames caught a vertically
+  inverted borrowed texture. The candidate now uses the verified Slint
+  texture origin. The smoke test checks the synthetic timestamp's
+  orientation as well as frame color, geometry, audio clocks and joins.
+- The first Windows build and Rust tests passed. ZIP assembly failed
+  on pre-1980 timestamps in reproducible upstream notice files. The
+  packaging recipe now clamps ZIP timestamps while preserving notice bytes.
+- Raw benchmark data and the final handoff live under
+  `docs/prototype-evidence/` and `docs/PROTOTYPE_REPORT.md`.

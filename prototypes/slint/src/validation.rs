@@ -368,6 +368,35 @@ fn check_pixels(app: &App, name: &str) -> Result<()> {
             palette.len()
         ));
     }
+    // Both testsrc2 fixtures have a dark timestamp in the upper-left
+    // of the red bar and a bright lower-left. Sample inside the letterbox.
+    let area_width = ui.get_preview_width() * scale;
+    let area_height = ui.get_preview_height() * scale;
+    let video_height = area_height.min(area_width / (16.0 / 9.0));
+    let video_width = video_height * (16.0 / 9.0);
+    let video_left = ui.get_preview_left() * scale + (area_width - video_width) / 2.0;
+    let video_top = ui.get_preview_top() * scale + (area_height - video_height) / 2.0;
+    let red_sample = |relative_y: f32| -> u32 {
+        let mut sum = 0;
+        for shift_x in -2..=2 {
+            for shift_y in -2..=2 {
+                let x = (video_left + video_width * (0.1 + shift_x as f32 * 0.02)) as usize;
+                let y = (video_top + video_height * (relative_y + shift_y as f32 * 0.02)) as usize;
+                sum += snapshot
+                    .as_slice()
+                    .get(y * width + x)
+                    .map_or(0, |pixel| u32::from(pixel.r));
+            }
+        }
+        sum / 25
+    };
+    let upper_red = red_sample(0.1);
+    let lower_red = red_sample(0.9);
+    if lower_red <= upper_red + 35 {
+        return Err(format!(
+            "{name}: preview orientation or letterbox is wrong ({upper_red}, {lower_red})"
+        ));
+    }
     if let Some(dir) = std::env::var_os("SPOOLCUT_SLINT_SCREENSHOTS") {
         use std::io::{BufWriter, Write};
         let path = Path::new(&dir).join(format!("{name}.ppm"));
@@ -389,7 +418,7 @@ fn check_pixels(app: &App, name: &str) -> Result<()> {
     }
     event(
         "snapshot",
-        &serde_json::json!({ "fixture": name, "colors": palette.len(), "width": snapshot.width(), "height": snapshot.height() }),
+        &serde_json::json!({ "fixture": name, "colors": palette.len(), "upper_red": upper_red, "lower_red": lower_red, "width": snapshot.width(), "height": snapshot.height() }),
     );
     Ok(())
 }
