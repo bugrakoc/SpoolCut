@@ -1,0 +1,176 @@
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+pub fn tool(name: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os(format!("SPOOLCUT_EGUI_{}", name.to_ascii_uppercase())) {
+        return path.into();
+    }
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        for dir in [parent.to_owned(), parent.join("../bin")] {
+            let candidate = dir.join(&filename);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    filename.into()
+}
+
+pub fn local_input(path: &Path) -> Result<String> {
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if !path.is_file() {
+        return Err(format!("Expected a local media file: {}", path.display()));
+    }
+    let path = path.to_str().ok_or("The path is not valid UTF-8")?;
+    // Canonicalize uses UNC verbatim syntax on Windows. Keep this syntax for
+    // native filesystem code but give the media tools an ordinary Win32 path.
+    #[cfg(windows)]
+    let path = {
+        let normalized = path.strip_prefix(r"\\?\").unwrap_or(path);
+        if normalized.starts_with(r"\\") || normalized.starts_with(r"UNC\") {
+            return Err(
+                "Network share paths are outside this prototype's local media scope".into(),
+            );
+        }
+        normalized
+    };
+    Ok(path.into())
+}
+
+pub fn run(
+    mut command: Command,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    max_output: u64,
+) -> Result<Vec<u8>> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Operation cancelled".into());
+    }
+    // Files avoid a deadlock when a child fills stdout or stderr, and let us
+    // bound memory even if a malformed input produces huge diagnostics.
+    let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let mut errors = tempfile::tempfile().map_err(|e| e.to_string())?;
+    command
+        .stdin(Stdio::null())
+        .stdout(output.try_clone().map_err(|e| e.to_string())?)
+        .stderr(errors.try_clone().map_err(|e| e.to_string())?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{:?}: {e}", command.get_program()))?;
+    let start = Instant::now();
+    let status = loop {
+        let checked = child.try_wait();
+        if let Ok(Some(status)) = checked {
+            break status;
+        }
+        let cancelled = cancel.load(Ordering::Relaxed);
+        if checked.is_err()
+            || cancelled
+            || start.elapsed() > timeout
+            || output.metadata().is_ok_and(|m| m.len() > max_output)
+            || errors.metadata().is_ok_and(|m| m.len() > 1_000_000)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(if cancelled {
+                "Operation cancelled"
+            } else {
+                "Media tool exceeded its time or output limit"
+            }
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    if !status.success() {
+        errors.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let mut message = Vec::new();
+        errors
+            .take(4096)
+            .read_to_end(&mut message)
+            .map_err(|e| e.to_string())?;
+        return Err(format!(
+            "{:?} ({status}): {}",
+            command.get_program(),
+            String::from_utf8_lossy(&message).trim()
+        ));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Operation cancelled".into());
+    }
+    if output.metadata().map_err(|e| e.to_string())?.len() > max_output {
+        return Err("Media tool output exceeds limit".into());
+    }
+    output.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    output.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// Limit the demuxer explicitly. Never hand off unrecognized playlists,
+/// references, pseudo-protocols or arbitrary paths to automatic detection.
+pub fn media_format(path: &Path) -> Result<&'static str> {
+    if !path.is_file() {
+        return Err(format!("Expected a local media file: {}", path.display()));
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut header = [0; 12];
+    file.read_exact(&mut header)
+        .map_err(|_| "Truncated media header")?;
+    if &header[4..8] == b"ftyp" {
+        Ok("mov")
+    } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Ok("matroska")
+    } else {
+        Err("Only local MP4, MOV and Matroska media with recognized headers are supported".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_stops_an_active_media_tool() {
+        let flag = AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                flag.store(true, Ordering::Relaxed);
+            });
+            let mut command = Command::new(tool("ffmpeg"));
+            command.args([
+                "-v",
+                "error",
+                "-re",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=16x16:r=5",
+                "-t",
+                "30",
+                "-f",
+                "null",
+                "-",
+            ]);
+            let result = run(command, &flag, Duration::from_secs(5), 100_000);
+            assert_eq!(result.unwrap_err(), "Operation cancelled");
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+}

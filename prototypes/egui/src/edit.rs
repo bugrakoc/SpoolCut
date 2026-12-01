@@ -1,0 +1,564 @@
+use crate::{media::Media, process::Result, timing::Time};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+const RANGE_ERROR: &str = "The time cannot be represented exactly";
+const HISTORY_LIMIT: usize = 100;
+
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub path: PathBuf,
+    pub media: Option<Arc<Media>>,
+    pub problem: Option<String>,
+}
+
+impl Source {
+    pub fn available(&self) -> Result<&Media> {
+        if !self.path.is_file() {
+            return Err(format!("Missing media: {}", self.path.display()));
+        }
+        self.media.as_deref().ok_or_else(|| {
+            self.problem
+                .clone()
+                .unwrap_or_else(|| "Media unavailable".into())
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub id: u64,
+    pub source: String,
+    pub start: i64,
+    pub end: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Sequence {
+    pub clips: Vec<Clip>,
+    pub manual_rate: Option<Time>,
+    pub automatic_rate: Option<Time>,
+    pub selected: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub start: Time,
+    pub end: Time,
+    pub speed: Time,
+}
+
+impl Sequence {
+    pub fn rate(&self, sources: &BTreeMap<String, Source>) -> Option<Time> {
+        self.manual_rate.or(self.automatic_rate).or_else(|| {
+            sources
+                .get(&self.clips.first()?.source)?
+                .media
+                .as_ref()?
+                .nominal
+        })
+    }
+
+    pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
+        let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
+        let speed = rate
+            .div(media.nominal.ok_or("Source rate is ambiguous")?)
+            .ok_or(RANGE_ERROR)?;
+        if !(Time::new(2, 5).unwrap()..=Time::integer(2)).contains(&speed) {
+            return Err("Playback ratio must be between 0.4× and 2×".into());
+        }
+        if speed != Time::ONE && media.audio.is_some() {
+            return Err("Audio-backed footage requires its native frame rate".into());
+        }
+        Ok(speed)
+    }
+
+    pub fn spans(&self, sources: &BTreeMap<String, Source>) -> Result<Vec<Span>> {
+        let mut cursor = Time::ZERO;
+        self.clips
+            .iter()
+            .map(|clip| {
+                let media = sources
+                    .get(&clip.source)
+                    .and_then(|s| s.media.as_deref())
+                    .ok_or_else(|| format!("Timeline source {} is unavailable", clip.source))?;
+                validate_cut(clip, media)?;
+                let speed = self.speed(sources, media)?;
+                let duration = media
+                    .delta(clip.start, clip.end)
+                    .and_then(|time| time.div(speed))
+                    .ok_or(RANGE_ERROR)?;
+                let end = cursor.add(duration).ok_or(RANGE_ERROR)?;
+                let span = Span {
+                    start: cursor,
+                    end,
+                    speed,
+                };
+                cursor = end;
+                Ok(span)
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Edit {
+    pub sources: BTreeMap<String, Source>,
+    pub sequence: Sequence,
+    pub clipboard: Option<Clip>,
+    past: Vec<Sequence>,
+    future: Vec<Sequence>,
+    next_id: u64,
+}
+
+impl Edit {
+    pub fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    pub fn import(&mut self, source: Source) -> String {
+        if let Some((id, _)) = self
+            .sources
+            .iter()
+            .find(|(_, item)| item.path == source.path)
+        {
+            return id.clone();
+        }
+        let mut id = format!("source-{}", self.id());
+        while self.sources.contains_key(&id) {
+            id = format!("source-{}", self.id());
+        }
+        self.sources.insert(id.clone(), source);
+        id
+    }
+
+    pub fn select(&mut self, id: Option<u64>) {
+        self.sequence.selected =
+            id.filter(|id| self.sequence.clips.iter().any(|clip| clip.id == *id));
+    }
+
+    pub fn selected(&self) -> Result<&Clip> {
+        self.sequence
+            .clips
+            .iter()
+            .find(|clip| Some(clip.id) == self.sequence.selected)
+            .ok_or("Select a clip first".into())
+    }
+
+    fn finish(&mut self, next: Sequence) {
+        if self.past.len() == HISTORY_LIMIT {
+            self.past.remove(0);
+        }
+        self.past.push(std::mem::replace(&mut self.sequence, next));
+        self.future.clear();
+    }
+
+    fn commit(&mut self, next: Sequence) -> Result<()> {
+        next.spans(&self.sources)?;
+        self.finish(next);
+        Ok(())
+    }
+
+    pub fn insert(&mut self, source: &str, index: usize) -> Result<()> {
+        let media = self
+            .sources
+            .get(source)
+            .ok_or("Select a source")?
+            .available()?;
+        let (start, end) = (media.start, media.end);
+        let clip = Clip {
+            id: self.id(),
+            source: source.into(),
+            start,
+            end,
+        };
+        self.insert_clip(clip, index)
+    }
+
+    fn insert_clip(&mut self, clip: Clip, index: usize) -> Result<()> {
+        self.sources
+            .get(&clip.source)
+            .ok_or("Unknown clip source")?
+            .available()?;
+        let mut next = self.sequence.clone();
+        next.selected = Some(clip.id);
+        if next.clips.is_empty() {
+            next.automatic_rate = self.sources[&clip.source].available()?.nominal;
+        }
+        next.clips.insert(index.min(next.clips.len()), clip);
+        self.commit(next)
+    }
+
+    pub fn copy(&mut self) -> Result<()> {
+        self.clipboard = Some(self.selected()?.clone());
+        Ok(())
+    }
+
+    pub fn cut(&mut self) -> Result<()> {
+        self.copy()?;
+        self.remove()
+    }
+
+    pub fn remove(&mut self) -> Result<()> {
+        let id = self.selected()?.id;
+        let mut next = self.sequence.clone();
+        next.clips.retain(|clip| clip.id != id);
+        next.selected = None;
+        if next.clips.is_empty() {
+            next.automatic_rate = None;
+        }
+        // Removing a missing clip must remain possible even if another
+        // unresolved clip is still on the timeline.
+        self.finish(next);
+        Ok(())
+    }
+
+    pub fn paste(&mut self, index: usize) -> Result<()> {
+        let mut clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
+        clip.id = self.id();
+        self.insert_clip(clip, index)
+    }
+
+    pub fn reorder(&mut self, index: usize, insertion: usize) -> Result<()> {
+        let mut next = self.sequence.clone();
+        if index >= next.clips.len() {
+            return Err("Clip no longer exists".into());
+        }
+        let target = insertion
+            .saturating_sub(usize::from(insertion > index))
+            .min(next.clips.len() - 1);
+        if target != index {
+            let clip = next.clips.remove(index);
+            next.selected = Some(clip.id);
+            next.clips.insert(target, clip);
+            self.commit(next)?;
+        }
+        Ok(())
+    }
+
+    pub fn trim(&mut self, index: usize, left: bool, target: i64) -> Result<()> {
+        let mut next = self.sequence.clone();
+        let clip = next.clips.get_mut(index).ok_or("Clip no longer exists")?;
+        let media = self.sources[&clip.source].available()?;
+        let point = nearest(
+            media.boundaries.iter().copied().filter(|pts| {
+                if left {
+                    *pts < clip.end
+                } else {
+                    *pts > clip.start
+                }
+            }),
+            target,
+        )
+        .ok_or("No safe trim boundary")?;
+        if (if left { clip.start } else { clip.end }) != point {
+            if left {
+                clip.start = point;
+            } else {
+                clip.end = point;
+            }
+            next.selected = Some(clip.id);
+            self.commit(next)?;
+        }
+        Ok(())
+    }
+
+    pub fn split(&mut self, index: usize, target: i64) -> Result<()> {
+        let mut next = self.sequence.clone();
+        let clip = next.clips.get_mut(index).ok_or("No clip at the playhead")?;
+        let media = self.sources[&clip.source].available()?;
+        let point = nearest(
+            media
+                .boundaries
+                .iter()
+                .copied()
+                .filter(|pts| *pts > clip.start && *pts < clip.end),
+            target,
+        )
+        .ok_or("No safe boundary inside the clip")?;
+        let mut right = clip.clone();
+        clip.end = point;
+        right.id = self.id();
+        right.start = point;
+        next.selected = Some(right.id);
+        next.clips.insert(index + 1, right);
+        self.commit(next)
+    }
+
+    pub fn set_rate(&mut self, rate: Option<Time>) -> Result<()> {
+        if self.sequence.manual_rate == rate {
+            return Ok(());
+        }
+        if rate.is_some_and(|rate| !(Time::ONE..=Time::integer(120)).contains(&rate)) {
+            return Err("Timeline rate must be between 1 and 120 fps".into());
+        }
+        let mut next = self.sequence.clone();
+        next.manual_rate = rate;
+        if rate.is_none() {
+            next.automatic_rate = next
+                .clips
+                .first()
+                .and_then(|clip| self.sources[&clip.source].media.as_ref()?.nominal);
+        }
+        self.commit(next)
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(past) = self.past.pop() {
+            self.future
+                .push(std::mem::replace(&mut self.sequence, past));
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(future) = self.future.pop() {
+            self.past
+                .push(std::mem::replace(&mut self.sequence, future));
+        }
+    }
+
+    pub fn relink(&mut self, id: &str, source: Source) -> Result<()> {
+        let media = source.available()?;
+        let prior = self.sources.get(id).ok_or("Source no longer exists")?;
+        if let Some(old) = &prior.media
+            && (old.base != media.base || old.nominal != media.nominal)
+        {
+            return Err("The replacement has a different time base or nominal rate".into());
+        }
+        for sequence in std::iter::once(&self.sequence)
+            .chain(&self.past)
+            .chain(&self.future)
+        {
+            for clip in sequence.clips.iter().filter(|clip| clip.source == id) {
+                validate_cut(clip, media)?;
+            }
+        }
+        if let Some(clip) = &self.clipboard
+            && clip.source == id
+        {
+            validate_cut(clip, media)?;
+        }
+        let mut updated = self.sources.clone();
+        updated.insert(id.into(), source);
+        for sequence in std::iter::once(&self.sequence)
+            .chain(&self.past)
+            .chain(&self.future)
+        {
+            if sequence
+                .clips
+                .iter()
+                .all(|clip| updated[&clip.source].media.is_some())
+            {
+                sequence.spans(&updated)?;
+            }
+        }
+        self.sources = updated;
+        Ok(())
+    }
+}
+
+pub fn nearest(points: impl IntoIterator<Item = i64>, target: i64) -> Option<i64> {
+    points
+        .into_iter()
+        .min_by_key(|point| (point.abs_diff(target), *point))
+}
+
+pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
+    if let Some(reason) = &media.preview_only {
+        return Err(reason.clone());
+    }
+    if clip.start >= clip.end
+        || media.boundaries.binary_search(&clip.start).is_err()
+        || media.boundaries.binary_search(&clip.end).is_err()
+    {
+        return Err(
+            "Clip cuts must be ordered, verified closed-IDR boundaries or the exclusive source end"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {
+    position
+        .sub(span.start)?
+        .mul(span.speed)?
+        .div(media.base)?
+        .round()
+        .checked_add(clip.start)
+}
+
+pub fn timeline_at(clip: &Clip, span: Span, media: &Media, pts: i64) -> Option<Time> {
+    span.start
+        .add(media.delta(clip.start, pts)?.div(span.speed)?)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub scale: f64,
+    pub scroll: f64,
+    pub width: f64,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            scale: 100.0,
+            scroll: 0.0,
+            width: 640.0,
+        }
+    }
+}
+
+impl View {
+    pub fn x(self, time: Time) -> f64 {
+        time.seconds() * self.scale - self.scroll
+    }
+
+    pub fn time(self, x: f64) -> Time {
+        Time::new(
+            (((x + self.scroll) / self.scale) * 1_000_000.0).round() as i64,
+            1_000_000,
+        )
+        .unwrap()
+    }
+
+    pub fn clamp(&mut self, duration: Time) {
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (self.scale * duration.seconds() - self.width).max(0.0));
+    }
+
+    pub fn zoom(&mut self, factor: f64, anchor: f64, duration: Time) {
+        let time = (self.scroll + anchor) / self.scale;
+        self.scale = (self.scale * factor).clamp(0.05, 8000.0);
+        self.scroll = time * self.scale - anchor;
+        self.clamp(duration);
+    }
+
+    pub fn fit(&mut self, duration: Time) {
+        self.scroll = 0.0;
+        self.scale = (self.width / duration.seconds().max(0.01)).clamp(0.05, 8000.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> (Edit, String) {
+        let mut edit = Edit::default();
+        let id = edit.import(Source {
+            path: std::env::current_exe().unwrap(),
+            problem: None,
+            media: Some(Arc::new(Media {
+                width: 192,
+                height: 108,
+                codec: "h264".into(),
+                audio: None,
+                nominal: Time::new(24, 1),
+                base: Time::new(1, 24).unwrap(),
+                start: 0,
+                end: 99,
+                frames: (0..96).collect(),
+                boundaries: vec![0, 24, 48, 72, 99],
+                cfr: false,
+                preview_only: None,
+            })),
+        });
+        (edit, id)
+    }
+
+    #[test]
+    fn earlier_trim_preserves_repeated_instance_markers() {
+        let (mut edit, id) = example();
+        edit.insert(&id, 0).unwrap();
+        edit.insert(&id, 1).unwrap();
+        edit.trim(1, true, 24).unwrap();
+        let second = edit.sequence.clips[1].clone();
+        edit.trim(0, false, 52).unwrap();
+        assert_eq!(edit.sequence.clips[1], second);
+        let spans = edit.sequence.spans(&edit.sources).unwrap();
+        assert_eq!(spans[1].start, Time::integer(2));
+        assert_eq!(
+            pts_at(
+                &second,
+                spans[1],
+                edit.sources[&id].available().unwrap(),
+                spans[1].start
+            ),
+            Some(24)
+        );
+        edit.undo();
+        assert_eq!(edit.sequence.clips[0].end, 99);
+        edit.redo();
+        assert_eq!(edit.sequence.clips[0].end, 48);
+        assert_eq!(edit.sequence.clips[1], second);
+    }
+
+    #[test]
+    fn retimed_vfr_preserves_exact_intervals_and_selection() {
+        let (mut edit, id) = example();
+        edit.insert(&id, 0).unwrap();
+        edit.split(0, 49).unwrap();
+        let right = edit.selected().unwrap().id;
+        edit.set_rate(Some(Time::integer(30))).unwrap();
+        let spans = edit.sequence.spans(&edit.sources).unwrap();
+        assert_eq!(spans[1].start, Time::new(8, 5).unwrap());
+        assert_eq!(spans[1].end, Time::new(33, 10).unwrap());
+        edit.reorder(1, 0).unwrap();
+        assert_eq!(edit.sequence.clips[0].id, right);
+        edit.cut().unwrap();
+        edit.paste(0).unwrap();
+        assert_ne!(edit.sequence.clips[0].id, right);
+        assert_eq!(edit.sequence.clips[0].start, 48);
+    }
+
+    #[test]
+    fn auto_rate_stays_fixed_and_resets_when_cleared() {
+        let (mut edit, id) = example();
+        let mut other = edit.sources[&id].clone();
+        let media = Arc::make_mut(other.media.as_mut().unwrap());
+        media.nominal = Some(Time::integer(30));
+        edit.sources.insert("other".into(), other);
+        edit.insert(&id, 0).unwrap();
+        edit.insert("other", 0).unwrap();
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+        assert_eq!(
+            edit.sequence.spans(&edit.sources).unwrap()[0].speed,
+            Time::new(4, 5).unwrap()
+        );
+        edit.remove().unwrap();
+        edit.select(Some(edit.sequence.clips[0].id));
+        edit.remove().unwrap();
+        assert!(edit.sequence.rate(&edit.sources).is_none());
+        assert!(edit.sequence.spans(&edit.sources).unwrap().is_empty());
+    }
+
+    #[test]
+    fn audio_retime_and_missing_relink_fail_without_mutating_cuts() {
+        let (mut edit, id) = example();
+        let source = edit.sources.get_mut(&id).unwrap();
+        Arc::make_mut(source.media.as_mut().unwrap()).audio = Some("aac".into());
+        edit.insert(&id, 0).unwrap();
+        let selection = edit.selected().unwrap().clone();
+        assert!(edit.set_rate(Some(Time::integer(30))).is_err());
+        let mut missing = edit.sources[&id].clone();
+        missing.path = missing.path.with_file_name("missing-mov-test.mov");
+        assert!(edit.relink(&id, missing).is_err());
+        assert_eq!(edit.selected().unwrap(), &selection);
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+    }
+
+    #[test]
+    fn zoom_keeps_anchor_when_not_clamped() {
+        let mut view = View {
+            scroll: 400.0,
+            ..View::default()
+        };
+        let time = view.time(250.0);
+        view.zoom(2.0, 250.0, Time::integer(20));
+        assert_eq!(view.time(250.0), time);
+        assert_eq!(view.x(time), 250.0);
+    }
+}
