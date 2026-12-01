@@ -244,7 +244,9 @@ def windows(executable, dist, scratch, revision, prefix):
     native.verify_sources(msys, native_sources, sorted(filenames))
     ffmpeg_configuration(bin_dir / "ffmpeg.exe", bundle, sources)
     package = dist / f"{NAME}-Windows-x86_64.zip"
-    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+    # Several reproducible upstream notice files have epoch mtimes.
+    # Preserve the file bytes and clamp only ZIP's DOS date field.
+    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
         for path in sorted(bundle.rglob("*")):
             if path.is_file():
                 archive.write(path, path.relative_to(scratch))
