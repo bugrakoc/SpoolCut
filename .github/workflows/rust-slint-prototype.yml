@@ -38,6 +38,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustup" toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
       - name: Check Rust and build the release candidate
+        id: linux_build
         working-directory: prototypes/slint
         run: |
           cargo fmt --all --check
@@ -47,17 +48,6 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           python3 scripts/verify-fixtures.py target/release/spoolcut-slint-prototype fixtures
-      - name: Exercise independent renderers on X11
-        working-directory: prototypes/slint
-        env:
-          LIBGL_ALWAYS_SOFTWARE: 1
-        run: |
-          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=opengl \
-            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
-          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=software \
-            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
-          SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software \
-            xvfb-run -a target/release/spoolcut-slint-prototype --smoke fixtures
       - name: Create and smoke-test the relocated AppImage
         run: |
           python3 prototypes/slint/scripts/package.py prototypes/slint/target/release/spoolcut-slint-prototype dist-rust-slint
@@ -82,6 +72,21 @@ jobs:
           path: dist-rust-slint/*.tar.zst*
           compression-level: 0
           if-no-files-found: error
+      - name: Exercise independent renderers on X11
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' }}
+        working-directory: prototypes/slint
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          LP_NUM_THREADS: 2
+        run: |
+          status=0
+          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=opengl \
+            xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1
+          SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=software \
+            xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1
+          SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software \
+            xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1
+          exit "$status"
 
   windows:
     runs-on: windows-2025
