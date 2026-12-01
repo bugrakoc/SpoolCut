@@ -163,9 +163,14 @@ def linux(executable, dist, scratch, revision):
 
     mpv = Path(output("pkg-config", "--variable=libdir", "mpv")) / "libmpv.so.2"
     ffmpeg, ffprobe = Path("/usr/bin/ffmpeg"), Path("/usr/bin/ffprobe")
-    files = {mpv.resolve(), ffmpeg, ffprobe}
-    for source in (executable, mpv, ffmpeg, ffprobe):
-        native.copy(source, app / ("lib" if source == mpv else "bin") / source.name)
+    # Winit loads the X11 keyboard companion dynamically. Bundle it with
+    # the core library already pulled in by libmpv's dependency closure.
+    # The companion accesses keymap internals of the corresponding core.
+    xkb_x11 = native.LIB / "libxkbcommon-x11.so.0"
+    runtime_libraries = (mpv, xkb_x11)
+    files = {*(lib.resolve() for lib in runtime_libraries), ffmpeg, ffprobe}
+    for source in (executable, ffmpeg, ffprobe, *runtime_libraries):
+        native.copy(source, app / ("lib" if source in runtime_libraries else "bin") / source.name)
         dependencies = output("ldd", source)
         if "not found" in dependencies:
             raise RuntimeError(f"Unresolved dependencies for {source}\n{dependencies}")

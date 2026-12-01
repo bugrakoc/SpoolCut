@@ -35,3 +35,9 @@
   packaging recipe now clamps ZIP timestamps while preserving notice bytes.
 - Raw benchmark data and the final handoff live under
   `docs/prototype-evidence/` and `docs/PROTOTYPE_REPORT.md`.
+- Packaged Fedora X11 keyboard testing exposed a crash while entering Space.
+  The backtrace identified a mixed keyboard stack. Winit loaded Fedora's
+  libxkbcommon-x11 against the AppImage's Debian libxkbcommon core. Adding
+  the matching Debian X11 and XCB keyboard libraries to the extracted
+  AppDir fixed the crash. The relocated package workflow now sends a real
+  X11 Space key and verifies ongoing playback through a retimed VFR join.

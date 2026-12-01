@@ -23,7 +23,7 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
             ffmpeg libmpv-dev libfontconfig1-dev libegl1 libgl1-mesa-dri \
             libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libdbus-1-3 \
-            fonts-dejavu-core x11-utils xvfb xauth squashfs-tools xz-utils zstd
+            fonts-dejavu-core x11-utils xvfb xauth xdotool squashfs-tools xz-utils zstd
           sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
             > /etc/apt/sources.list.d/debian-source.sources
           apt-get update
@@ -58,6 +58,8 @@ jobs:
           SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software xvfb-run -a \
             'dist-rust-slint/Relocated ü/prototype.AppImage' --appimage-extract-and-run \
             --smoke "$PWD/prototypes/slint/fixtures"
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 prototypes/slint/scripts/verify-package-keyboard.py \
+            'dist-rust-slint/Relocated ü/prototype.AppImage' "$PWD/prototypes/slint/fixtures"
       - uses: actions/upload-artifact@v4
         with:
           name: SpoolCut-Rust-Slint-Prototype-Linux-x86_64
