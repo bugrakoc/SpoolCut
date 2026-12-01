@@ -58,8 +58,6 @@ jobs:
           SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software xvfb-run -a \
             'dist-rust-slint/Relocated ü/prototype.AppImage' --appimage-extract-and-run \
             --smoke "$PWD/prototypes/slint/fixtures"
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 prototypes/slint/scripts/verify-package-keyboard.py \
-            'dist-rust-slint/Relocated ü/prototype.AppImage' "$PWD/prototypes/slint/fixtures"
       - uses: actions/upload-artifact@v4
         with:
           name: SpoolCut-Rust-Slint-Prototype-Linux-x86_64
@@ -75,6 +73,10 @@ jobs:
           path: dist-rust-slint/*.tar.zst*
           compression-level: 0
           if-no-files-found: error
+      - name: Verify native keyboard input and VFR playback from the AppImage
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 prototypes/slint/scripts/verify-package-keyboard.py \
+            'dist-rust-slint/Relocated ü/prototype.AppImage' "$PWD/prototypes/slint/fixtures"
       - name: Exercise independent renderers on X11
         if: ${{ !cancelled() && steps.linux_build.outcome == 'success' }}
         working-directory: prototypes/slint
