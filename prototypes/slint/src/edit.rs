@@ -36,6 +36,7 @@ pub struct Clip {
 pub struct Sequence {
     pub clips: Vec<Clip>,
     pub manual_rate: Option<Time>,
+    pub automatic_rate: Option<Time>,
     pub selected: Option<u64>,
 }
 
@@ -48,7 +49,7 @@ pub struct Span {
 
 impl Sequence {
     pub fn rate(&self, sources: &BTreeMap<String, Source>) -> Option<Time> {
-        self.manual_rate.or_else(|| {
+        self.manual_rate.or(self.automatic_rate).or_else(|| {
             sources
                 .get(&self.clips.first()?.source)?
                 .media
@@ -181,6 +182,9 @@ impl Edit {
             .available()?;
         let mut next = self.sequence.clone();
         next.selected = Some(clip.id);
+        if next.clips.is_empty() {
+            next.automatic_rate = self.sources[&clip.source].available()?.nominal;
+        }
         next.clips.insert(index.min(next.clips.len()), clip);
         self.commit(next)
     }
@@ -200,6 +204,9 @@ impl Edit {
         let mut next = self.sequence.clone();
         next.clips.retain(|clip| clip.id != id);
         next.selected = None;
+        if next.clips.is_empty() {
+            next.automatic_rate = None;
+        }
         // Removing a missing clip must remain possible even if another
         // unresolved clip is still on the timeline.
         self.finish(next);
@@ -285,10 +292,15 @@ impl Edit {
         if rate.is_some_and(|rate| !(Time::ONE..=Time::integer(120)).contains(&rate)) {
             return Err("Timeline rate must be between 1 and 120 fps".into());
         }
-        self.commit(Sequence {
-            manual_rate: rate,
-            ..self.sequence.clone()
-        })
+        let mut next = self.sequence.clone();
+        next.manual_rate = rate;
+        if rate.is_none() {
+            next.automatic_rate = next
+                .clips
+                .first()
+                .and_then(|clip| self.sources[&clip.source].media.as_ref()?.nominal);
+        }
+        self.commit(next)
     }
 
     pub fn undo(&mut self) {
@@ -326,7 +338,21 @@ impl Edit {
         {
             validate_cut(clip, media)?;
         }
-        self.sources.insert(id.into(), source);
+        let mut updated = self.sources.clone();
+        updated.insert(id.into(), source);
+        for sequence in std::iter::once(&self.sequence)
+            .chain(&self.past)
+            .chain(&self.future)
+        {
+            if sequence
+                .clips
+                .iter()
+                .all(|clip| updated[&clip.source].media.is_some())
+            {
+                sequence.spans(&updated)?;
+            }
+        }
+        self.sources = updated;
         Ok(())
     }
 }
@@ -486,6 +512,42 @@ mod tests {
         edit.paste(0).unwrap();
         assert_ne!(edit.sequence.clips[0].id, right);
         assert_eq!(edit.sequence.clips[0].start, 48);
+    }
+
+    #[test]
+    fn auto_rate_stays_fixed_and_resets_when_cleared() {
+        let (mut edit, id) = example();
+        let mut other = edit.sources[&id].clone();
+        let media = Arc::make_mut(other.media.as_mut().unwrap());
+        media.nominal = Some(Time::integer(30));
+        edit.sources.insert("other".into(), other);
+        edit.insert(&id, 0).unwrap();
+        edit.insert("other", 0).unwrap();
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+        assert_eq!(
+            edit.sequence.spans(&edit.sources).unwrap()[0].speed,
+            Time::new(4, 5).unwrap()
+        );
+        edit.remove().unwrap();
+        edit.select(Some(edit.sequence.clips[0].id));
+        edit.remove().unwrap();
+        assert!(edit.sequence.rate(&edit.sources).is_none());
+        assert!(edit.sequence.spans(&edit.sources).unwrap().is_empty());
+    }
+
+    #[test]
+    fn audio_retime_and_missing_relink_fail_without_mutating_cuts() {
+        let (mut edit, id) = example();
+        let source = edit.sources.get_mut(&id).unwrap();
+        Arc::make_mut(source.media.as_mut().unwrap()).audio = Some("aac".into());
+        edit.insert(&id, 0).unwrap();
+        let selection = edit.selected().unwrap().clone();
+        assert!(edit.set_rate(Some(Time::integer(30))).is_err());
+        let mut missing = edit.sources[&id].clone();
+        missing.path = missing.path.with_file_name("missing-mov-test.mov");
+        assert!(edit.relink(&id, missing).is_err());
+        assert_eq!(edit.selected().unwrap(), &selection);
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
     }
 
     #[test]

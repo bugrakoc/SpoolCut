@@ -65,10 +65,12 @@ def rust_sources(bundle, sources, target):
         if not license or ("LicenseRef" in license and "GPL-3.0-only" not in license):
             raise RuntimeError(f"Crate license requires resolution: {directory.name}: {license}")
         inventory.append(f"{package['name']}\t{package['version']}\t{license}")
-        for file in directory.iterdir():
-            if file.is_file() and file.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "OFL", "UNLICENSE", "COPYRIGHT")):
-                destination = notices / directory.name / file.name
-                destination.parent.mkdir(exist_ok=True)
+        markers = ("LICENSE", "COPYING", "NOTICE", "OFL", "UNLICENSE", "COPYRIGHT")
+        for file in directory.rglob("*"):
+            relative = file.relative_to(directory)
+            if file.is_file() and any(part.upper().startswith(markers) for part in relative.parts):
+                destination = notices / directory.name / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file, destination)
     (bundle / "Rust-crates.tsv").write_text("\n".join(inventory) + "\n", encoding="utf-8")
     shutil.copy2(bundle / "Rust-crates.tsv", sources)

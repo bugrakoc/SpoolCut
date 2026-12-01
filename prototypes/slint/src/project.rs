@@ -73,7 +73,6 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
     let data = std::fs::read(&path).map_err(|e| e.to_string())?;
     let project: Document = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     let mut edit = Edit::default();
-    let mut expected_auto: Option<Time> = None;
     if let Some(fps) = project.timeline_fps {
         let rate = fps.rate.as_deref().map(str::parse).transpose()?;
         if rate.is_some_and(|rate| !(Time::ONE..=Time::integer(120)).contains(&rate)) {
@@ -81,7 +80,7 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
         }
         match fps.mode.as_str() {
             "manual" if rate.is_some() => edit.sequence.manual_rate = rate,
-            "auto" => expected_auto = rate,
+            "auto" => edit.sequence.automatic_rate = rate,
             _ => return Err("Unsupported project FPS mode".into()),
         }
     }
@@ -125,11 +124,8 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
         }
         edit.sequence.clips.push(clip);
     }
-    if let Some(rate) = expected_auto
-        && let Some(actual) = edit.sequence.rate(&edit.sources)
-        && rate != actual
-    {
-        return Err("Stored automatic FPS disagrees with source metadata".into());
+    if edit.sequence.clips.is_empty() && edit.sequence.automatic_rate.is_some() {
+        return Err("Empty timelines cannot store an assigned automatic FPS".into());
     }
     if edit
         .sequence

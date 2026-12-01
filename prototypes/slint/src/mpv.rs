@@ -51,6 +51,7 @@ struct Event {
 struct EndFile {
     reason: c_int,
     error: c_int,
+    entry: i64,
 }
 
 struct Api {
@@ -119,9 +120,11 @@ impl Api {
 }
 
 pub enum Notice {
+    Started(i64),
     Loaded,
     Restarted,
-    End,
+    End(i64),
+    LoadError(String),
     Error(String),
 }
 
@@ -334,6 +337,10 @@ impl Player {
     }
 
     pub fn command(&self, arguments: &[&str]) -> Result<(), String> {
+        self.command_with_id(0, arguments)
+    }
+
+    fn command_with_id(&self, id: u64, arguments: &[&str]) -> Result<(), String> {
         let strings = arguments
             .iter()
             .map(|arg| CString::new(*arg))
@@ -343,7 +350,7 @@ impl Player {
         args.push(std::ptr::null());
         // The asynchronous client command copies arguments before returning.
         self.api
-            .check(unsafe { (self.api.command)(self.handle.as_ptr(), 0, args.as_ptr()) })
+            .check(unsafe { (self.api.command)(self.handle.as_ptr(), id, args.as_ptr()) })
     }
 
     pub fn load(
@@ -363,7 +370,7 @@ impl Player {
         if let Some(end) = end {
             options.push_str(&format!(",end={end:.9}"));
         }
-        self.command(&["loadfile", &path, "replace", "-1", &options])
+        self.command_with_id(1, &["loadfile", &path, "replace", "-1", &options])
     }
 
     pub fn seek(&self, time: f64) -> Result<(), String> {
@@ -405,16 +412,22 @@ impl Player {
             let event = unsafe { &*(self.api.wait)(self.handle.as_ptr(), 0.0) };
             match event.id {
                 0 => break,
+                5 if event.reply == 1 && event.error < 0 => {
+                    notices.push(Notice::LoadError(self.api.check(event.error).unwrap_err()))
+                }
                 4 | 5 if event.error < 0 => {
                     notices.push(Notice::Error(self.api.check(event.error).unwrap_err()))
+                }
+                6 if !event.data.is_null() => {
+                    notices.push(Notice::Started(unsafe { *event.data.cast::<i64>() }));
                 }
                 7 if !event.data.is_null() => {
                     let end = unsafe { &*event.data.cast::<EndFile>() };
                     if end.reason == 0 {
-                        notices.push(Notice::End);
+                        notices.push(Notice::End(end.entry));
                     }
                     if end.reason == 4 {
-                        notices.push(Notice::Error(
+                        notices.push(Notice::LoadError(
                             self.api
                                 .check(end.error)
                                 .err()
@@ -438,9 +451,11 @@ impl Drop for Player {
     }
 }
 
-#[repr(align(64))]
+#[repr(C, align(64))]
 #[derive(Clone, Copy)]
-struct AlignedRow([u8; 64]);
+struct AlignedRow {
+    _bytes: [u8; 64],
+}
 
 #[derive(Default)]
 pub struct SoftwareFrame {
@@ -456,8 +471,9 @@ impl SoftwareFrame {
     ) -> Result<slint::Image, String> {
         let stride = (width as usize * 4).next_multiple_of(64);
         let len = stride * height as usize;
-        self.storage.resize(len / 64, AlignedRow([0; 64]));
-        let pointer = self.storage[0].0.as_mut_ptr();
+        self.storage
+            .resize(len / 64, AlignedRow { _bytes: [0; 64] });
+        let pointer = self.storage.as_mut_ptr().cast::<u8>();
         let mut dimensions = [width as c_int, height as c_int];
         let mut stride = stride;
         let mut no_block = 0;

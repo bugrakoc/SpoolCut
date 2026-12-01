@@ -31,7 +31,15 @@ pub fn local_input(path: &Path) -> Result<String> {
     // Canonicalize uses UNC verbatim syntax on Windows. Keep this syntax for
     // native filesystem code but give the media tools an ordinary Win32 path.
     #[cfg(windows)]
-    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let path = {
+        let normalized = path.strip_prefix(r"\\?\").unwrap_or(path);
+        if normalized.starts_with(r"\\") || normalized.starts_with(r"UNC\") {
+            return Err(
+                "Network share paths are outside this prototype's local media scope".into(),
+            );
+        }
+        normalized
+    };
     Ok(path.into())
 }
 
@@ -112,6 +120,9 @@ pub fn run(
 /// Limit the demuxer explicitly. Never hand off unrecognized playlists,
 /// references, pseudo-protocols or arbitrary paths to automatic detection.
 pub fn media_format(path: &Path) -> Result<&'static str> {
+    if !path.is_file() {
+        return Err(format!("Expected a local media file: {}", path.display()));
+    }
     let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut header = [0; 12];
     file.read_exact(&mut header)
@@ -122,5 +133,40 @@ pub fn media_format(path: &Path) -> Result<&'static str> {
         Ok("matroska")
     } else {
         Err("Only local MP4, MOV and Matroska media with recognized headers are supported".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_stops_an_active_media_tool() {
+        let flag = AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                flag.store(true, Ordering::Relaxed);
+            });
+            let mut command = Command::new(tool("ffmpeg"));
+            command.args([
+                "-v",
+                "error",
+                "-re",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=16x16:r=5",
+                "-t",
+                "30",
+                "-f",
+                "null",
+                "-",
+            ]);
+            let result = run(command, &flag, Duration::from_secs(5), 100_000);
+            assert_eq!(result.unwrap_err(), "Operation cancelled");
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

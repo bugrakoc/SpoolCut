@@ -46,6 +46,7 @@ jobs:
           cargo test --no-default-features --locked
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
+          python3 scripts/verify-fixtures.py target/release/spoolcut-slint-prototype fixtures
       - name: Exercise independent renderers on X11
         working-directory: prototypes/slint
         env:

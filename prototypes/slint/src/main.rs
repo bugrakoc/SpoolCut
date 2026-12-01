@@ -91,9 +91,8 @@ fn run_gui(run: Run, gui: Gui, video: VideoMode) -> process::Result<bool> {
         move || {
             let mut app = app.borrow_mut();
             app.tick();
-            if let Some(validation) = &mut validation
-                && let Some(result) = validation.tick(&mut app)
-            {
+            if let Some(result) = validation.as_mut().and_then(|check| check.tick(&mut app)) {
+                validation = None;
                 if let Err(error) = result {
                     event("validation_failed", &serde_json::json!(error));
                     passed.set(false);

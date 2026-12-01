@@ -74,6 +74,16 @@ struct Active {
     source: String,
     clip: Option<u64>,
     loaded: bool,
+    entry: Option<i64>,
+    seek_after_load: Option<Time>,
+}
+
+struct Load {
+    path: PathBuf,
+    source: (String, Option<u64>),
+    start: Time,
+    end: Option<Time>,
+    speed: Time,
 }
 
 pub struct App {
@@ -88,6 +98,8 @@ pub struct App {
     pub ui: Weak<Editor>,
     selected_source: Option<String>,
     active: Option<Active>,
+    loading: bool,
+    queued_load: Option<Load>,
     view: View,
     gesture: Option<Gesture>,
     task: Option<Task>,
@@ -117,6 +129,8 @@ impl App {
             metrics: PlaybackMetrics::default(),
             selected_source: None,
             active: None,
+            loading: false,
+            queued_load: None,
             view: View::default(),
             gesture: None,
             task: None,
@@ -165,6 +179,7 @@ impl App {
                 let rate = rate.parse::<Time>().ok();
                 let result = app.edit.set_rate(rate);
                 app.changed(result);
+                app.show_rate();
             }
         });
         ui.on_gesture({
@@ -508,6 +523,9 @@ impl App {
                 self.redraw();
                 self.view.fit(self.duration());
                 self.geometry();
+                if !self.spans.is_empty() {
+                    self.seek(Time::ZERO, false);
+                }
                 self.status("Project opened.");
             }
             Ok(Response::Relinked(id, source)) => {
@@ -697,6 +715,24 @@ impl App {
                 .and_then(|s| s.available().ok())
                 .is_some_and(|m| m.preview_only.is_none()),
         );
+        self.show_rate();
+        self.geometry();
+    }
+
+    fn show_rate(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let manual = self.edit.sequence.manual_rate;
+        ui.set_rate_choice(
+            manual
+                .and_then(|rate| {
+                    RATES
+                        .iter()
+                        .position(|text| text.parse::<Time>().ok() == Some(rate))
+                })
+                .unwrap_or(0) as i32,
+        );
         let rate = self.edit.sequence.rate(&self.edit.sources);
         let kind = if self.edit.sequence.manual_rate.is_some() {
             "Fixed"
@@ -707,7 +743,6 @@ impl App {
             || "Auto FPS".into(),
             |rate| format!("{kind} {:.3} fps", rate.seconds()).into(),
         ));
-        self.geometry();
     }
 
     fn display_position(&self) {
@@ -757,6 +792,7 @@ impl App {
     }
 
     pub fn changed(&mut self, result: Result<()>) {
+        self.gesture = None;
         match result {
             Ok(()) => {
                 self.stop();
@@ -1018,6 +1054,7 @@ impl App {
             Ok(media) => media,
             Err(error) => {
                 self.stop();
+                self.redraw();
                 self.status(error);
                 return;
             }
@@ -1039,21 +1076,27 @@ impl App {
             return;
         };
         let (id, source_id, path) = (clip.id, clip.source.clone(), source.path.clone());
-        let same_clip = self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.clip == Some(id) && active.loaded);
+        let same_clip = self.queued_load.is_none()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.clip == Some(id));
         let result = if same_clip {
-            self.preview.borrow().player.seek(start.seconds())
+            let active = self.active.as_mut().unwrap();
+            if active.loaded {
+                self.preview.borrow().player.seek(start.seconds())
+            } else {
+                active.seek_after_load = Some(start);
+                Ok(())
+            }
         } else {
-            self.load(
-                &path,
-                (source_id, Some(id)),
+            self.load(Load {
+                path,
+                source: (source_id, Some(id)),
                 start,
-                Some(end),
-                span.speed,
-                self.playing,
-            )
+                end: Some(end),
+                speed: span.speed,
+            })
         };
         if let Err(error) = result {
             self.stop();
@@ -1064,32 +1107,57 @@ impl App {
         }
     }
 
-    fn load(
-        &mut self,
-        path: &Path,
-        (source, clip): (String, Option<u64>),
-        start: Time,
-        end: Option<Time>,
-        speed: Time,
-        playing: bool,
-    ) -> Result<()> {
+    fn load(&mut self, request: Load) -> Result<()> {
+        if self.loading {
+            self.queued_load = Some(request);
+            return Ok(());
+        }
         let preview = self.preview.borrow();
         if !preview.ready() {
             return Err(preview.graphics.clone());
         }
         preview.player.load(
-            path,
-            start.seconds(),
-            end.map(Time::seconds),
-            speed.seconds(),
-            !playing,
+            &request.path,
+            request.start.seconds(),
+            request.end.map(Time::seconds),
+            request.speed.seconds(),
+            !self.playing,
         )?;
         self.active = Some(Active {
-            source,
-            clip,
+            source: request.source.0,
+            clip: request.source.1,
             loaded: false,
+            entry: None,
+            seek_after_load: None,
         });
+        self.loading = true;
         Ok(())
+    }
+
+    fn finish_load(&mut self, result: Result<()>) {
+        self.loading = false;
+        if let Some(next) = self.queued_load.take() {
+            if let Err(error) = self.load(next) {
+                self.stop();
+                self.status(error);
+            }
+            return;
+        }
+        if let Err(error) = result {
+            self.stop();
+            self.status(error);
+            return;
+        }
+        let player = self.preview.borrow();
+        if let Some(active) = &mut self.active {
+            active.loaded = true;
+            if let Some(time) = active.seek_after_load.take() {
+                let _ = player.player.seek(time.seconds());
+            }
+            let _ = player.player.pause(!self.playing);
+        } else {
+            let _ = player.player.command(&["stop"]);
+        }
     }
 
     fn preview_source(&mut self, playing: bool) -> Result<()> {
@@ -1099,8 +1167,14 @@ impl App {
             .ok_or("Select media to preview")?;
         let source = &self.edit.sources[&id];
         source.available()?;
-        let path = source.path.clone();
-        self.load(&path, (id, None), Time::ZERO, None, Time::ONE, playing)?;
+        self.playing = playing;
+        self.load(Load {
+            path: source.path.clone(),
+            source: (id, None),
+            start: Time::ZERO,
+            end: None,
+            speed: Time::ONE,
+        })?;
         self.position = Time::ZERO;
         self.display_position();
         Ok(())
@@ -1118,6 +1192,7 @@ impl App {
             }
             self.seek(self.position, false);
             if self.playing
+                && !self.loading
                 && let Err(error) = self.preview.borrow().player.pause(false)
             {
                 self.status(error);
@@ -1151,7 +1226,8 @@ impl App {
 
     fn stop(&mut self) {
         self.pause();
-        if self.active.take().is_some() {
+        self.queued_load = None;
+        if self.active.take().is_some() && !self.loading {
             let _ = self.preview.borrow().player.command(&["stop"]);
         }
         if let Some(ui) = self.ui.upgrade() {
@@ -1166,7 +1242,7 @@ impl App {
         self.finish_task();
         if self.first_ready.is_none() {
             let preview = self.preview.borrow();
-            if preview.ready() {
+            if preview.ready() && display_backend(&ui) != "window pending" {
                 self.first_ready = Some(self.started.elapsed());
                 event(
                     "renderer",
@@ -1180,24 +1256,41 @@ impl App {
             }
         }
         let events = self.preview.borrow().player.events();
+        if !self.playing && events.is_empty() {
+            return;
+        }
         for notice in events {
             match notice {
-                Notice::Loaded => {
+                Notice::Started(entry) => {
                     if let Some(active) = &mut self.active {
-                        active.loaded = true;
+                        active.entry = Some(entry);
                     }
+                }
+                Notice::Loaded => self.finish_load(Ok(())),
+                Notice::LoadError(error) => {
+                    event("player_load_error", &serde_json::json!(error));
+                    self.finish_load(Err(error));
                 }
                 Notice::Restarted => {
                     self.playback_restarts += 1;
-                    if self.active.is_some() {
+                    if self.active.as_ref().is_some_and(|active| active.loaded)
+                        && self.queued_load.is_none()
+                    {
                         ui.set_has_frame(true);
                     }
                 }
-                Notice::End => self.advance(),
+                Notice::End(entry) => {
+                    if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.entry == Some(entry))
+                    {
+                        self.advance();
+                    }
+                }
                 Notice::Error(error) => {
                     event("player_error", &serde_json::json!(error));
-                    self.playing = false;
-                    self.active = None;
+                    self.stop();
                     self.status(error);
                 }
             }

@@ -68,6 +68,7 @@ export component Editor inherits Window {
     in property <string> total: "00:00.000";
     in property <string> source-info;
     in property <string> fps: "Auto FPS";
+    in-out property <int> rate-choice;
     in property <string> diagnostics;
     in property <bool> playing;
     in property <bool> busy;
@@ -207,6 +208,7 @@ export component Editor inherits Window {
             Text { text: root.fps; color: #c2d1ea; vertical-alignment: center; }
             ComboBox {
                 width: 100px;
+                current-index <=> root.rate-choice;
                 model: ["Auto", "23.976", "24", "25", "29.97", "30", "50", "59.94", "60", "120"];
                 selected => { root.set-fps(self.current-index); }
                 accessible-label: "Timeline frame rate";

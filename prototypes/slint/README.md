@@ -61,3 +61,25 @@ source are collected in separate artifacts. Keep matching sources and
 checksums with redistributed binaries. Slint is used under its GPLv3
 option. System graphics, display and portal dependencies remain
 external on Linux.
+
+## Comparing candidates
+
+Generate the shared fixtures with `scripts/fixtures.py fixtures --benchmark`.
+Use `scripts/verify-fixtures.py` to compare the same media against the
+released 0.6.0 CLI. The three software settings for a comparable idle and
+playback run are a single isolated Linux X11 display, CPU decode in both
+applications and software video in both applications.
+
+```sh
+python3 scripts/bench.py --baseline /path/to/extracted-0.6.0/AppRun \
+  --prototype target/release/spoolcut-slint-prototype \
+  --fixture fixtures/bench-1080p-avc-aac.mp4 --output work/comparison
+```
+
+The system needs xdotool and an X11 display. Run candidates sequentially
+with the same file. The harness records process-tree RSS, proportional
+memory, CPU relative to one logical core, startup to a mapped window and
+changes in a preview pixel sample. The first process launch does not
+control OS page cache state. The prototype's `--benchmark FILE 60 5`
+additionally records renderer startup, sampled libmpv A/V sync and drop
+counts, and five seek-to-render callback latencies.

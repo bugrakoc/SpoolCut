@@ -42,8 +42,9 @@ def generate(root, benchmark=False):
     make("avc-aac.mp4", [*video("320x180", 24, 4), "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4",
                         *avc(24, 2), "-c:a", "aac"])
     make("hevc-pcm.mov", hevc("320x180", 4))
-    make("short-tail.mp4", ["-i", "cfr-avc.mp4", "-c", "copy", "-bsf:v",
-                           "setts=duration=if(eq(N\\,95)\\,500\\,DURATION)", "-video_track_timescale", "24000"])
+    short_source = Path(__file__).resolve().parents[1] / "tests/media/export-a.mp4"
+    make("short-tail.mp4", ["-i", str(short_source), "-c", "copy", "-bsf:v",
+                           "setts=duration=if(eq(N\\,71)\\,500\\,DURATION)", "-video_track_timescale", "24000"])
     make("avc-aac.mkv", ["-i", "avc-aac.mp4", "-c", "copy"])
     if benchmark:
         make("bench-1080p-avc-aac.mp4", [
