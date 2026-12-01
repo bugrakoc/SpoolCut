@@ -42,6 +42,17 @@ def checksums(*paths):
         path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
 
 
+def tree_files(root):
+    """Yield files and stable relative paths on Linux and MSYS2."""
+    base = root.as_posix().replace(chr(92), "/")
+    for directory, children, filenames in os.walk(base):
+        children.sort()
+        relative = os.path.relpath(directory.replace(chr(92), "/"), base).replace(chr(92), "/")
+        for name in sorted(filenames):
+            path = Path(relative) / name
+            yield root / path, path
+
+
 def rust_sources(bundle, sources, target):
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo.exe")
     vendor = sources / "vendor"
@@ -66,8 +77,7 @@ def rust_sources(bundle, sources, target):
             raise RuntimeError(f"Crate license requires resolution: {directory.name}: {license}")
         inventory.append(f"{package['name']}\t{package['version']}\t{license}")
         markers = ("LICENSE", "COPYING", "NOTICE", "OFL", "UNLICENSE", "COPYRIGHT")
-        for file in directory.rglob("*"):
-            relative = file.relative_to(directory)
+        for file, relative in tree_files(directory):
             if file.is_file() and any(part.upper().startswith(markers) for part in relative.parts):
                 destination = notices / directory.name / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -247,9 +257,9 @@ def windows(executable, dist, scratch, revision, prefix):
     # Several reproducible upstream notice files have epoch mtimes.
     # Preserve the file bytes and clamp only ZIP's DOS date field.
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
-        for path in sorted(bundle.rglob("*")):
+        for path, relative in tree_files(bundle):
             if path.is_file():
-                archive.write(path, path.relative_to(scratch))
+                archive.write(path, (Path(bundle.name) / relative).as_posix())
     source = dist / (sources.name + ".tar.zst")
     run(msys / "usr/bin/tar.exe", "--force-local", "--zstd", "-cf", source.as_posix(), "-C", scratch.as_posix(), sources.name)
     checksums(package, source)
