@@ -1,0 +1,63 @@
+# SpoolCut Rust + Slint Prototype
+
+This GPLv3 experimental editor evaluates a native Slint timeline and
+libmpv preview. The app ID is `io.github.bugrakoc.SpoolCut.SlintPrototype`.
+It uses the same project JSON fields as SpoolCut 0.6.0 for a verified subset.
+Save Copy always creates a new project.
+
+Launch the AppImage, or extract the Windows ZIP and open
+`bin/SpoolCut-Slint-Prototype.exe` with the included DLLs. Import a local
+H.264 or HEVC MP4/MOV, select it in the bin and click Add to timeline.
+Drag a clip edge to trim or drag its body to reorder it. Click the ruler
+to snap to a verified keyframe, or drag to scrub by frame. Ctrl+wheel
+zooms around the pointer. Use Space to play, arrows for safe boundaries,
+S to split, and Ctrl+X/C/V and Ctrl+Z/Shift+Z for clipboard and history.
+
+MKV and unverified timing import for preview when supported. Inspect
+preview limitations and current renderer under System Information.
+Export Demo accepts only the two samples in `tests/media`, one or two
+clips at native speed, and a new MP4 destination. See the
+[feasibility report](../../docs/PROTOTYPE_REPORT.md) for the evidence.
+
+## Build and test
+
+From `prototypes/slint`, use the checked-in Rust toolchain with Cargo.
+The prototype loads libmpv dynamically (API 2.3 or newer). On Linux it
+uses adjacent or system libmpv. On Windows use the adjacent UCRT64 DLLs.
+FFmpeg and FFprobe are selected from alongside the executable or PATH.
+Explicit overrides are `SPOOLCUT_SLINT_MPV`, `SPOOLCUT_SLINT_FFMPEG`
+and `SPOOLCUT_SLINT_FFPROBE`.
+
+```sh
+export CARGO_BUILD_JOBS=2
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo build --release --locked
+cargo test --no-default-features --locked
+python3 scripts/fixtures.py fixtures
+target/release/spoolcut-slint-prototype --smoke fixtures
+SPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software \
+  target/release/spoolcut-slint-prototype --smoke fixtures
+```
+
+The export tests require media tools with an AVC decoder. Fixture
+generation also needs x264 and x265. FFmpeg version and all generator
+commands and file hashes are written to the manifest. Use
+`scripts/export-fixtures.py` with the bundled Debian FFmpeg from SpoolCut
+0.6.0 to regenerate the two checked-in demo samples.
+
+Set `SPOOLCUT_SLINT_GUI=auto|opengl|software` and
+`SPOOLCUT_SLINT_VIDEO=auto|opengl|software` independently. OpenGL video
+requires the OpenGL GUI in this build. Use `--no-default-features` for
+a build with the software renderer alone. Both modes use CPU decoding.
+A graphical session is required for `--smoke` and `--benchmark`.
+
+## Distribution
+
+The branch workflow builds Debian 13 AppImage and MSVC Windows ZIP
+packages, then tests relocation. Runtime dependencies and corresponding
+source are collected in separate artifacts. Keep matching sources and
+checksums with redistributed binaries. Slint is used under its GPLv3
+option. System graphics, display and portal dependencies remain
+external on Linux.

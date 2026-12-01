@@ -1,0 +1,296 @@
+import { ComboBox, ScrollView, Slider, TextEdit } from "std-widgets.slint";
+
+export enum Action {
+    import-media, open-project, save-project, export-demo, cancel, add, relink,
+    play, previous, next, undo, redo, split, cut, copy, paste, remove,
+    zoom-in, zoom-out, fit, info, dismiss-info,
+}
+
+export struct BinEntry { name: string, detail: string, selected: bool, missing: bool }
+export struct ClipCard { left: length, extent: length, name: string, cuts: string, selected: bool, missing: bool }
+export struct Tick { left: length, label: string }
+
+component Control inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> accent: false;
+    callback activated();
+    height: 30px;
+    min-width: max(32px, caption.preferred-width + 22px);
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: keyboard.has-focus ? #f2c26d : #3b465c;
+    background: !root.enabled ? #232b3b : pointer.pressed ? #46546e :
+        pointer.has-hover ? #3b4961 : root.accent ? #365993 : #29354b;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.activated(); } }
+    forward-focus: keyboard;
+    caption := Text {
+        text: root.label;
+        color: root.enabled ? #eaf0fc : #9aabc3;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.activated(); return accept; }
+            return reject;
+        }
+    }
+    pointer := TouchArea { enabled: root.enabled; clicked => { keyboard.focus(); root.activated(); } }
+}
+
+export component Editor inherits Window {
+    title: "SpoolCut Rust + Slint Prototype";
+    icon: @image-url("../../../assets/io.github.bugrakoc.SpoolCut.png");
+    preferred-width: 1100px;
+    preferred-height: 675px;
+    min-width: 820px;
+    min-height: 500px;
+    background: #181f2d;
+    default-font-size: 14px;
+
+    in-out property <image> frame;
+    out property <length> preview-width: preview.width;
+    out property <length> preview-height: preview.height;
+    out property <length> preview-left: preview.absolute-position.x;
+    out property <length> preview-top: preview.absolute-position.y;
+    out property <length> track-width: track.width;
+    out property <length> track-left: track.absolute-position.x;
+    out property <length> track-top: track.absolute-position.y;
+    in property <string> renderer: "Initializing preview";
+    in property <string> status: "Import MP4, MOV or MKV media to start.";
+    in property <string> clock: "00:00.000";
+    in property <string> total: "00:00.000";
+    in property <string> source-info;
+    in property <string> fps: "Auto FPS";
+    in property <string> diagnostics;
+    in property <bool> playing;
+    in property <bool> busy;
+    in property <bool> show-info;
+    in property <bool> has-frame;
+    in property <bool> can-add;
+    in property <bool> has-source;
+    in property <bool> has-clips;
+    in property <length> playhead: -1px;
+    in property <float> scrollbar;
+    in property <[BinEntry]> sources;
+    in property <[ClipCard]> clips;
+    in property <[Tick]> ticks;
+    in property <[length]> boundaries;
+    private property <length> bin-width: 300px;
+    private property <length> timeline-height: 180px;
+
+    callback action(Action);
+    callback preview-update();
+    callback geometry-changed();
+    callback source-selected(int, bool);
+    callback source-dropped(int, length);
+    callback gesture(int, int, length);
+    callback wheel(length, float, bool);
+    callback pan(float);
+    callback set-fps(int);
+
+    changed track-width => { root.geometry-changed(); }
+    changed preview-width => { root.geometry-changed(); }
+    changed preview-height => { root.geometry-changed(); }
+
+    Rectangle {
+        x: 0; y: 0; width: parent.width; height: 49px;
+        background: #202a3b;
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 7px;
+            Image { source: root.icon; width: 25px; height: 25px; }
+            Text { text: "SpoolCut"; color: #eef3ff; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+            Rectangle { width: 10px; }
+            Control { label: "Import…"; accent: true; activated => { root.action(Action.import-media); } }
+            Control { label: "Open project…"; activated => { root.action(Action.open-project); } }
+            Control { label: "Save copy…"; activated => { root.action(Action.save-project); } }
+            Rectangle { horizontal-stretch: 1; }
+            Control { label: root.busy ? "Cancel operation" : "Export demo…"; enabled: root.busy || root.has-clips; activated => { root.action(root.busy ? Action.cancel : Action.export-demo); } }
+            Control { label: "System Information"; activated => { root.action(Action.info); } }
+        }
+    }
+
+    bin := Rectangle {
+        x: 10px; y: 58px; width: min(root.bin-width, root.width - 350px); height: preview.height;
+        background: #202a3b;
+        border-width: 1px; border-radius: 5px; border-color: #334158;
+        Text { x: 12px; y: 9px; text: "Media bin"; color: #eaf0fc; font-weight: 700; }
+        ScrollView {
+            x: 1px; y: 34px; width: parent.width - 2px; height: parent.height - 79px;
+            content-height: root.sources.length * 61px;
+            for source[index] in root.sources : Rectangle {
+                y: index * 61px; height: 59px; width: parent.width;
+                background: source.selected ? #334c74 : row.has-hover ? #2c3a51 : #242f42;
+                border-width: 1px; border-color: source.selected ? #5f82b7 : #303d54;
+                accessible-role: button;
+                accessible-label: source.name + ": " + source.detail;
+                accessible-action-default => { root.source-selected(index, false); }
+                Text { x: 9px; y: 6px; width: parent.width - 19px; text: source.name; color: source.missing ? #ffb7a4 : #eef3ff; overflow: elide; }
+                Text { x: 9px; y: 27px; width: parent.width - 19px; height: 28px; font-size: 11px; wrap: word-wrap; text: source.detail; color: #c4d0e2; overflow: elide; }
+                row := TouchArea {
+                    clicked => { root.source-selected(index, false); }
+                    double-clicked => { root.source-selected(index, true); }
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up
+                            && self.absolute-position.y + self.mouse-y > track.absolute-position.y
+                            && self.absolute-position.y + self.mouse-y < track.absolute-position.y + track.height) {
+                            root.source-dropped(index, self.absolute-position.x + self.mouse-x - track.absolute-position.x);
+                        }
+                    }
+                }
+            }
+        }
+        if root.sources.length == 0 : Text {
+            x: 12px; y: 40px; width: parent.width - 24px;
+            text: "Drop media files here or use Import."; wrap: word-wrap; color: #b5c3db;
+        }
+        HorizontalLayout {
+            x: 9px; y: parent.height - 38px; width: parent.width - 18px; height: 30px; spacing: 6px;
+            Control { label: "Add to timeline"; enabled: root.can-add; activated => { root.action(Action.add); } }
+            Control { label: "Relink…"; enabled: root.has-source; activated => { root.action(Action.relink); } }
+        }
+    }
+    Rectangle {
+        x: bin.x + bin.width; y: bin.y; width: 9px; height: bin.height;
+        TouchArea {
+            mouse-cursor: col-resize;
+            moved => { if (self.pressed) { root.bin-width = clamp(root.bin-width + self.mouse-x - self.pressed-x, 220px, root.width - 350px); } }
+        }
+    }
+    preview := Rectangle {
+        x: bin.x + bin.width + 9px; y: bin.y; width: root.width - self.x - 10px;
+        height: root.height - root.timeline-height - 142px;
+        background: #0e131e;
+        border-radius: 5px;
+        clip: true;
+        if root.has-frame : Image { source: root.frame; image-fit: contain; }
+        if !root.has-frame : Text {
+            text: "Preview"; color: #9caeca;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        x: preview.x; y: preview.y + preview.height + 7px; width: preview.width; height: 30px; spacing: 6px;
+        Control { label: "‹"; activated => { root.action(Action.previous); } }
+        Control { label: root.playing ? "Pause" : "Play"; accent: true; activated => { root.action(Action.play); } }
+        Control { label: "›"; activated => { root.action(Action.next); } }
+        Text { text: root.clock + " / " + root.total; color: #dce6fa; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        Text { text: root.source-info; color: #c2d1ea; font-size: 12px; vertical-alignment: center; overflow: elide; }
+    }
+    Rectangle {
+        y: root.height - root.timeline-height - 43px; height: 9px; width: root.width;
+        TouchArea {
+            mouse-cursor: row-resize;
+            moved => { if (self.pressed) { root.timeline-height = clamp(root.timeline-height - (self.mouse-y - self.pressed-y), 150px, root.height - 300px); } }
+        }
+    }
+    timeline := Rectangle {
+        x: 10px; y: root.height - root.timeline-height - 34px; width: root.width - 20px; height: root.timeline-height;
+        background: #202a3b; border-width: 1px; border-radius: 5px; border-color: #394760;
+        HorizontalLayout {
+            x: 8px; y: 6px; width: parent.width - 16px; height: 30px; spacing: 6px;
+            Text { text: "Timeline"; color: #eaf0fc; font-weight: 700; vertical-alignment: center; }
+            Control { label: "Undo"; activated => { root.action(Action.undo); } }
+            Control { label: "Redo"; activated => { root.action(Action.redo); } }
+            Control { label: "Split"; enabled: root.has-clips; activated => { root.action(Action.split); } }
+            Control { label: "Cut"; enabled: root.has-clips; activated => { root.action(Action.cut); } }
+            Control { label: "Copy"; enabled: root.has-clips; activated => { root.action(Action.copy); } }
+            Control { label: "Paste"; activated => { root.action(Action.paste); } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.fps; color: #c2d1ea; vertical-alignment: center; }
+            ComboBox {
+                width: 100px;
+                model: ["Auto", "23.976", "24", "25", "29.97", "30", "50", "59.94", "60", "120"];
+                selected => { root.set-fps(self.current-index); }
+                accessible-label: "Timeline frame rate";
+            }
+            Control { label: "−"; activated => { root.action(Action.zoom-out); } }
+            Control { label: "+"; activated => { root.action(Action.zoom-in); } }
+            Control { label: "Fit"; activated => { root.action(Action.fit); } }
+        }
+        track := Rectangle {
+            x: 8px; y: 42px; width: parent.width - 16px; height: parent.height - 66px;
+            clip: true; background: #151d2b;
+            Rectangle { height: 27px; width: parent.width; background: #2b384e; }
+            for tick in root.ticks : Rectangle {
+                x: tick.left; y: 0; width: 1px; height: parent.height; background: #40516d;
+                Text { x: 4px; y: 3px; text: tick.label; font-size: 11px; color: #d0dcef; }
+            }
+            for card in root.clips : Rectangle {
+                x: card.left; y: 32px; width: card.extent; height: parent.height - 39px;
+                clip: true; border-radius: 4px; border-width: 1px;
+                background: card.missing ? #59363d : card.selected ? #395b91 : #2a456e;
+                border-color: card.selected ? #f2bd65 : #718db7;
+                Text { x: 8px; y: 5px; width: max(0px, parent.width - 16px); text: card.name; color: #f0f4ff; overflow: elide; }
+                Text { x: 8px; y: 23px; width: max(0px, parent.width - 16px); text: card.cuts; color: #d7e3fa; font-size: 11px; overflow: elide; }
+            }
+            for marker in root.boundaries : Rectangle {
+                x: marker; y: parent.height - 15px; width: 2px; height: 7px; background: #aac2e9;
+            }
+            if root.has-clips && root.playhead >= 0px : Rectangle {
+                x: root.playhead; width: 2px; height: parent.height; background: #f3b65d;
+                Rectangle { x: -3px; width: 8px; height: 6px; background: #f3b65d; border-radius: 2px; }
+            }
+            if !root.has-clips : Text {
+                x: 12px; y: 39px; text: "Drag a source here or choose Add to timeline."; color: #b6c5df;
+            }
+            interaction := TouchArea {
+                mouse-cursor: self.mouse-y < 27px ? crosshair : default;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.gesture(0, self.mouse-y < 27px ? 0 : 1, self.mouse-x);
+                    }
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                        root.gesture(2, 0, self.mouse-x);
+                    }
+                    if (event.kind == PointerEventKind.cancel) { root.gesture(3, 0, self.mouse-x); }
+                }
+                moved => { if (self.pressed) { root.gesture(1, 0, self.mouse-x); } }
+                scroll-event(event) => {
+                    root.wheel(self.mouse-x, abs(event.delta-x) > abs(event.delta-y) ? event.delta-x / 1px : event.delta-y / 1px, event.modifiers.control);
+                    return accept;
+                }
+            }
+        }
+        Slider {
+            x: 8px; y: parent.height - 22px; width: parent.width - 16px; height: 18px;
+            maximum: 1; value: root.scrollbar; min-height: 12px;
+            changed(value) => { root.pan(value); }
+            accessible-label: "Timeline scroll";
+        }
+    }
+    Rectangle {
+        x: 0; y: parent.height - 26px; width: parent.width; height: 26px;
+        background: #243047;
+        Text {
+            x: 10px; width: parent.width - 20px; height: parent.height;
+            text: root.status; color: #e0e9fa; font-size: 12px; vertical-alignment: center; overflow: elide;
+        }
+        TouchArea { clicked => { root.action(Action.info); } }
+    }
+
+    if root.show-info : Rectangle {
+        background: #080d17bb;
+        TouchArea {}
+        Rectangle {
+            width: min(690px, parent.width - 40px); height: min(425px, parent.height - 40px);
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            background: #27334b; border-radius: 8px; border-width: 1px; border-color: #63759a;
+            Text { x: 16px; y: 12px; text: "System Information"; color: #edf3ff; font-size: 18px; font-weight: 700; }
+            details := TextEdit {
+                x: 16px; y: 45px; width: parent.width - 32px; height: parent.height - 106px;
+                read-only: true;
+                text: root.diagnostics;
+            }
+            Text { x: 16px; y: parent.height - 46px; text: "Select and copy the diagnostic text."; color: #d2def2; font-size: 12px; }
+            Control { x: parent.width - 89px; y: parent.height - 46px; label: "Close"; activated => { root.action(Action.dismiss-info); } }
+        }
+    }
+}
