@@ -50,6 +50,7 @@ jobs:
           python3 scripts/verify-fixtures.py target/release/spoolcut-slint-prototype fixtures
       - name: Create and smoke-test the relocated AppImage
         run: |
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
           python3 prototypes/slint/scripts/package.py prototypes/slint/target/release/spoolcut-slint-prototype dist-rust-slint
           (cd dist-rust-slint && sha256sum -c *.sha256)
           mkdir -p 'dist-rust-slint/Relocated ü'
