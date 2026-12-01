@@ -1,0 +1,921 @@
+//! Native editor entry point and renderer startup probe.
+
+use crate::{
+    APP_ID, Gui, TITLE,
+    preview::{Mode, Preview},
+};
+use crate::{session::Session, timeline::Timeline, validation::Validation};
+use eframe::{
+    Frame,
+    egui::{self, Key, Modifiers},
+};
+use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+use spoolcut_egui_prototype::{
+    edit::{Edit, Source},
+    export, media,
+    process::{self, Result},
+    project,
+    timing::Time,
+};
+use std::{
+    cell::RefCell,
+    path::Path,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+pub enum Run {
+    Editor(Vec<PathBuf>),
+    Startup,
+    Smoke(PathBuf),
+    Benchmark(PathBuf, Duration, Duration),
+}
+
+pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_app_id(APP_ID)
+            .with_inner_size([1100.0, 675.0])
+            .with_min_inner_size([720.0, 490.0])
+            .with_drag_and_drop(true)
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!(
+                    "../../../assets/io.github.bugrakoc.SpoolCut.png"
+                ))
+                .expect("repository app icon"),
+            ),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let mute = !matches!(run, Run::Editor(_)) || std::env::var_os("SPOOLCUT_EGUI_MUTE").is_some();
+    let start = Instant::now();
+    let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let outcome = result.clone();
+    eframe::run_native(
+        TITLE,
+        options,
+        Box::new(move |cc| {
+            let preview = Preview::new(cc, mode, mute)?;
+            if gui == Gui::Software && !preview.info.contains("llvmpipe") {
+                return Err(format!("Expected Mesa llvmpipe, got {}", preview.info).into());
+            }
+            let backend = match cc.display_handle().map(|handle| handle.as_raw()) {
+                Ok(RawDisplayHandle::Wayland(_)) => "Wayland",
+                Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)) => "X11",
+                Ok(RawDisplayHandle::Windows(_)) => "Win32",
+                _ => "Unknown",
+            };
+            tracing::info!(renderer = %preview.info, decode = "cpu", mpv = %preview.player.version, backend,
+                startup_ms = start.elapsed().as_millis(), "renderer");
+            Ok(Box::new(Editor::new(
+                run,
+                preview,
+                cc.egui_ctx.clone(),
+                start,
+                outcome,
+                backend,
+            )))
+        }),
+    )?;
+    if let Some(Err(error)) = result.take() {
+        return Err(eframe::Error::AppCreation(error.into()));
+    }
+    Ok(())
+}
+
+pub type Outcome = Rc<RefCell<Option<Result<()>>>>;
+
+#[derive(Clone, Copy)]
+enum Dialog {
+    Import,
+    Open,
+    Save,
+    Relink,
+    Export,
+}
+
+enum Response {
+    Imported(Vec<Result<Source>>),
+    Opened(Box<Edit>),
+    Relinked(String, Source),
+    Message(String),
+    Dialog(Dialog, Vec<PathBuf>),
+}
+
+struct Task {
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<Response>>,
+    worker: JoinHandle<()>,
+    dialog: bool,
+}
+
+pub struct Editor {
+    pub session: Session,
+    pub preview: Preview,
+    pub timeline: Timeline,
+    pub preview_rect: egui::Rect,
+    pub initial: Instant,
+    ctx: egui::Context,
+    task: Option<Task>,
+    info: bool,
+    rate_text: String,
+    validation: Option<Validation>,
+    outcome: Outcome,
+    startup: bool,
+    project_import: Option<Vec<PathBuf>>,
+    backend: &'static str,
+}
+
+impl Editor {
+    fn new(
+        run: Run,
+        preview: Preview,
+        ctx: egui::Context,
+        initial: Instant,
+        outcome: Outcome,
+        backend: &'static str,
+    ) -> Self {
+        let session = Session::default();
+        let (startup, validation, project_import) = match run {
+            Run::Startup => (true, None, None),
+            Run::Smoke(dir) => (false, Some(Validation::smoke(dir)), None),
+            Run::Benchmark(path, play, idle) => {
+                (false, Some(Validation::benchmark(path, play, idle)), None)
+            }
+            Run::Editor(paths) => (false, None, Some(paths)),
+        };
+        Self {
+            session,
+            preview,
+            timeline: Timeline::default(),
+            preview_rect: egui::Rect::NOTHING,
+            initial,
+            ctx,
+            task: None,
+            info: false,
+            rate_text: String::new(),
+            validation,
+            outcome,
+            startup,
+            project_import,
+            backend,
+        }
+    }
+
+    pub fn finish(&self, result: Result<()>) {
+        *self.outcome.borrow_mut() = Some(result);
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.task.is_some()
+    }
+
+    fn start_task(
+        &mut self,
+        label: &str,
+        dialog: bool,
+        work: impl FnOnce(&AtomicBool) -> Result<Response> + Send + 'static,
+    ) {
+        if self.task.is_some() {
+            self.session.status = "An operation is already in progress".into();
+            return;
+        }
+        let (send, result) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        match std::thread::Builder::new()
+            .name("spoolcut-egui-media".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&flag)))
+                    .unwrap_or_else(|_| Err("Media worker panicked".into()));
+                let _ = send.send(result);
+                ctx.request_repaint();
+            }) {
+            Ok(worker) => {
+                self.task = Some(Task {
+                    cancel,
+                    result,
+                    worker,
+                    dialog,
+                });
+                self.session.status = label.into();
+            }
+            Err(error) => self.session.status = error.to_string(),
+        }
+    }
+
+    fn complete_task(&mut self) {
+        let Some(task) = self.task.as_ref() else {
+            return;
+        };
+        let response = match task.result.try_recv() {
+            Ok(response) => response,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Media worker disconnected".into()),
+        };
+        let task = self.task.take().unwrap();
+        let _ = task.worker.join();
+        match response {
+            Err(message) | Ok(Response::Message(message)) => self.session.status = message,
+            Ok(Response::Dialog(dialog, paths)) => self.handle_dialog(dialog, paths),
+            Ok(Response::Opened(edit)) => {
+                self.timeline.cancel();
+                self.session.status = "Project opened".into();
+                self.session.replace(&self.preview.player, *edit);
+                self.timeline.view.fit(self.session.duration());
+                self.sync_rate();
+            }
+            Ok(Response::Relinked(id, source)) => {
+                let result = self.session.edit.relink(&id, source);
+                if result.is_ok() {
+                    self.session.status = "Media relinked".into();
+                }
+                self.edit_result(result);
+            }
+            Ok(Response::Imported(items)) => {
+                let mut imported = 0;
+                let mut errors = Vec::new();
+                for item in items {
+                    match item {
+                        Ok(source) => {
+                            self.session.selected_source = Some(self.session.edit.import(source));
+                            imported += 1;
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                }
+                self.session.status = if errors.is_empty() {
+                    format!("Imported {imported} source(s)")
+                } else {
+                    format!("Imported {imported} source(s). {}", errors.join(" · "))
+                };
+                if imported != 0
+                    && self.session.edit.sequence.clips.is_empty()
+                    && !self.session.playing
+                    && let Err(error) = self.session.preview_source(&self.preview.player)
+                {
+                    self.session.status = error;
+                }
+            }
+        }
+    }
+
+    pub fn import(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if paths.len() == 1
+            && paths[0]
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            self.open(paths.into_iter().next().unwrap());
+            return;
+        }
+        self.start_task("Inspecting media…", false, move |cancel| {
+            let mut records = Vec::with_capacity(paths.len());
+            for path in paths {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Operation cancelled".into());
+                }
+                records.push(inspect_source(&path, cancel));
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Operation cancelled".into());
+            }
+            Ok(Response::Imported(records))
+        });
+    }
+
+    pub fn open(&mut self, path: PathBuf) {
+        self.start_task("Opening project…", false, move |cancel| {
+            project::open(&path, cancel).map(|edit| Response::Opened(Box::new(edit)))
+        });
+    }
+
+    fn snapshot(&self) -> Edit {
+        let mut snapshot = Edit::default();
+        snapshot.sources = self.session.edit.sources.clone();
+        snapshot.sequence = self.session.edit.sequence.clone();
+        snapshot
+    }
+
+    fn handle_dialog(&mut self, dialog: Dialog, paths: Vec<PathBuf>) {
+        let Some(path) = paths.first().cloned() else {
+            self.session.status = "Dialog cancelled".into();
+            return;
+        };
+        match dialog {
+            Dialog::Import => self.import(paths),
+            Dialog::Open => self.open(path),
+            Dialog::Save => {
+                let edit = self.snapshot();
+                self.start_task("Saving project copy…", false, move |_| {
+                    project::save(&path, &edit)
+                        .map(|()| Response::Message(format!("Saved {}", path.display())))
+                });
+            }
+            Dialog::Relink => {
+                if let Some(id) = self.session.selected_source.clone() {
+                    self.start_task("Checking replacement…", false, move |cancel| {
+                        inspect_source(&path, cancel).map(|source| Response::Relinked(id, source))
+                    });
+                }
+            }
+            Dialog::Export => {
+                let edit = self.snapshot();
+                self.start_task("Verifying stream-copy export…", false, move |cancel| {
+                    export::export(&edit, &path, cancel).map(Response::Message)
+                });
+            }
+        }
+    }
+
+    fn dialog(&mut self, dialog: Dialog) {
+        self.start_task("Waiting for file dialog…", true, move |_| {
+            let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
+            let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
+            let paths = match dialog {
+                Dialog::Import => media()
+                    .set_title("Import Media")
+                    .pick_files()
+                    .unwrap_or_default(),
+                Dialog::Open => project()
+                    .set_title("Open Project")
+                    .pick_file()
+                    .into_iter()
+                    .collect(),
+                Dialog::Save => project()
+                    .set_title("Save Project Copy")
+                    .set_file_name("Untitled.spoolcut.json")
+                    .save_file()
+                    .into_iter()
+                    .collect(),
+                Dialog::Relink => media()
+                    .set_title("Relink Media")
+                    .pick_file()
+                    .into_iter()
+                    .collect(),
+                Dialog::Export => rfd::FileDialog::new()
+                    .set_title("Export Verified Fixture")
+                    .add_filter("MP4 video", &["mp4"])
+                    .set_file_name("SpoolCut-export.mp4")
+                    .save_file()
+                    .into_iter()
+                    .collect(),
+            };
+            Ok(Response::Dialog(dialog, paths))
+        });
+    }
+
+    pub fn edit_result(&mut self, result: Result<()>) {
+        self.timeline.cancel();
+        if result.is_ok() {
+            self.session.status.clear();
+        }
+        self.session.changed(&self.preview.player, result);
+        self.sync_rate();
+    }
+
+    fn sync_rate(&mut self) {
+        self.rate_text = self
+            .session
+            .edit
+            .sequence
+            .manual_rate
+            .map(|rate| rate.to_string())
+            .unwrap_or_default();
+    }
+
+    fn add_selected(&mut self, index: usize) {
+        let result = self
+            .session
+            .selected_source
+            .as_ref()
+            .ok_or("Select a source".to_owned())
+            .and_then(|id| self.session.edit.insert(id, index));
+        self.edit_result(result);
+    }
+
+    fn split(&mut self) {
+        let result = self
+            .session
+            .at(self.session.position)
+            .ok_or("No clip at the playhead".to_owned())
+            .and_then(|(index, pts)| self.session.edit.split(index, pts));
+        self.edit_result(result);
+    }
+
+    fn paste(&mut self) {
+        let index = self
+            .timeline
+            .insertion(&self.session, self.session.position);
+        let result = self.session.edit.paste(index);
+        self.edit_result(result);
+    }
+
+    fn undo(&mut self, redo: bool) {
+        if redo {
+            self.session.edit.redo()
+        } else {
+            self.session.edit.undo()
+        }
+        self.edit_result(Ok(()));
+    }
+
+    fn copy(&mut self, cut: bool) {
+        if cut {
+            let result = self.session.edit.cut();
+            self.edit_result(result);
+        } else {
+            self.session.status = self
+                .session
+                .edit
+                .copy()
+                .map_or_else(|e| e, |()| "Copied clip".into());
+        }
+    }
+
+    fn rate(&mut self) {
+        let result = if self.rate_text.trim().is_empty() {
+            self.session.edit.set_rate(None)
+        } else {
+            self.rate_text
+                .trim()
+                .parse()
+                .and_then(|rate| self.session.edit.set_rate(Some(rate)))
+        };
+        self.edit_result(result);
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input()
+            || self.info
+            || self.task.as_ref().is_some_and(|task| task.dialog)
+        {
+            return;
+        }
+        let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::O) {
+            self.dialog(Dialog::Open);
+        } else if key(Modifiers::COMMAND, Key::O) {
+            self.dialog(Dialog::Import);
+        }
+        if key(Modifiers::COMMAND, Key::S) {
+            self.dialog(Dialog::Save);
+        }
+        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
+            self.undo(true);
+        } else if key(Modifiers::COMMAND, Key::Z) {
+            self.undo(false);
+        }
+        if key(Modifiers::COMMAND, Key::X) {
+            self.copy(true);
+        }
+        if key(Modifiers::COMMAND, Key::C) {
+            self.copy(false);
+        }
+        if key(Modifiers::COMMAND, Key::V) {
+            self.paste();
+        }
+        if key(Modifiers::NONE, Key::S) {
+            self.split();
+        }
+        if key(Modifiers::NONE, Key::Space) {
+            self.session.toggle(&self.preview.player);
+        }
+        if key(Modifiers::NONE, Key::ArrowLeft) {
+            self.session.jump(&self.preview.player, false);
+        }
+        if key(Modifiers::NONE, Key::ArrowRight) {
+            self.session.jump(&self.preview.player, true);
+        }
+        if key(Modifiers::NONE, Key::Delete) {
+            let result = self.session.edit.remove();
+            self.edit_result(result);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                for (label, action) in [
+                    ("Import Media…", Dialog::Import),
+                    ("Open Project…", Dialog::Open),
+                    ("Save Copy…", Dialog::Save),
+                    ("Export Verified Fixture…", Dialog::Export),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.dialog(action);
+                    }
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                if ui.button("Undo").clicked() {
+                    self.undo(false);
+                    ui.close();
+                }
+                if ui.button("Redo").clicked() {
+                    self.undo(true);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Cut").clicked() {
+                    self.copy(true);
+                    ui.close();
+                }
+                if ui.button("Copy").clicked() {
+                    self.copy(false);
+                    ui.close();
+                }
+                if ui.button("Paste").clicked() {
+                    self.paste();
+                    ui.close();
+                }
+                if ui.button("Split at Playhead").clicked() {
+                    self.split();
+                    ui.close();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("System Information").clicked() {
+                    self.info = true;
+                    ui.close();
+                }
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Import…").on_hover_text("Ctrl+O").clicked() {
+                self.dialog(Dialog::Import);
+            }
+            if ui.button("Open…").on_hover_text("Ctrl+Shift+O").clicked() {
+                self.dialog(Dialog::Open);
+            }
+            if ui.button("Save Copy…").on_hover_text("Ctrl+S").clicked() {
+                self.dialog(Dialog::Save);
+            }
+            ui.separator();
+            if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
+                self.undo(false);
+            }
+            if ui.button("Redo").on_hover_text("Ctrl+Shift+Z").clicked() {
+                self.undo(true);
+            }
+            if ui
+                .button("Split")
+                .on_hover_text("S · Split at nearest safe boundary")
+                .clicked()
+            {
+                self.split();
+            }
+            ui.separator();
+            if ui
+                .button("Export…")
+                .on_hover_text("Experimental stream-copy export for the two verified fixtures")
+                .clicked()
+            {
+                self.dialog(Dialog::Export);
+            }
+        });
+    }
+
+    fn bin(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Media Bin");
+            if ui.button("Import…").clicked() {
+                self.dialog(Dialog::Import);
+            }
+        });
+        ui.separator();
+        let mut selected = None;
+        let mut append = false;
+        egui::ScrollArea::vertical()
+            .max_height((ui.available_height() - 78.0).max(60.0))
+            .show(ui, |ui| {
+                for (id, source) in &self.session.edit.sources {
+                    let missing = !source.path.is_file();
+                    let name = filename(&source.path);
+                    let mut label = egui::RichText::new(if missing {
+                        format!("{name}  [Missing]")
+                    } else {
+                        name
+                    });
+                    if missing {
+                        label = label.color(ui.visuals().error_fg_color);
+                    }
+                    let response = ui.add(
+                        egui::Button::new(label)
+                            .selected(self.session.selected_source.as_ref() == Some(id))
+                            .min_size(egui::vec2(ui.available_width(), 26.0))
+                            .sense(egui::Sense::click_and_drag()),
+                    );
+                    if response.clicked() || response.double_clicked() {
+                        selected = Some(id.clone());
+                        append = response.double_clicked();
+                    }
+                    if !missing {
+                        response.dnd_set_drag_payload(id.clone());
+                    }
+                    response.on_hover_text(source.path.display().to_string());
+                }
+                if self.session.edit.sources.is_empty() {
+                    ui.label("Drop video files here");
+                }
+            });
+        if let Some(id) = selected {
+            self.session.selected_source = Some(id);
+            if append {
+                self.add_selected(self.session.edit.sequence.clips.len());
+            } else if !self.session.playing
+                && let Err(error) = self.session.preview_source(&self.preview.player)
+            {
+                self.session.status = error;
+            }
+        }
+        if let Some(source) = self
+            .session
+            .selected_source
+            .as_ref()
+            .and_then(|id| self.session.edit.sources.get(id))
+        {
+            ui.separator();
+            if source.path.is_file() {
+                if let Some(media) = &source.media {
+                    ui.label(media.label());
+                    if let Some(reason) = &media.preview_only {
+                        ui.small(reason);
+                    }
+                }
+                if ui.button("Add to Timeline").clicked() {
+                    self.add_selected(self.session.edit.sequence.clips.len());
+                }
+            } else if ui.button("Relink…").clicked() {
+                self.dialog(Dialog::Relink);
+            }
+        }
+    }
+
+    fn preview_panel(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
+        let size = egui::vec2(
+            ui.available_width(),
+            (ui.available_height() - 36.0).max(1.0),
+        );
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        self.preview_rect = rect;
+        ui.painter().rect_filled(rect, 3.0, egui::Color32::BLACK);
+        match self.preview.draw(ui.ctx(), frame, rect) {
+            Ok(Some(id)) if self.session.has_frame => {
+                ui.painter().image(
+                    id,
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            Err(error) => {
+                self.session.status = error.clone();
+                if self.validation.is_some() || self.startup {
+                    self.finish(Err(error));
+                }
+            }
+            _ => {}
+        };
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            if ui
+                .button("Previous")
+                .on_hover_text("Left · Previous safe keyframe")
+                .clicked()
+            {
+                self.session.jump(&self.preview.player, false);
+            }
+            let play = if self.session.playing {
+                "Pause"
+            } else {
+                "Play"
+            };
+            if ui.button(play).on_hover_text("Space").clicked() {
+                self.session.toggle(&self.preview.player);
+            }
+            if ui
+                .button("Next")
+                .on_hover_text("Right · Next safe keyframe")
+                .clicked()
+            {
+                self.session.jump(&self.preview.player, true);
+            }
+            ui.separator();
+            ui.monospace(format!(
+                "{} / {}",
+                clock(self.session.position),
+                clock(self.session.duration())
+            ));
+        });
+    }
+
+    fn timeline_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Timeline");
+            ui.separator();
+            let duration = self.session.duration();
+            if ui.button("−").on_hover_text("Zoom out").clicked() {
+                self.timeline
+                    .zoom(1.0 / 1.4, self.session.position, duration);
+            }
+            if ui.button("+").on_hover_text("Zoom in").clicked() {
+                self.timeline.zoom(1.4, self.session.position, duration);
+            }
+            if ui.button("Fit").clicked() {
+                self.timeline.view.fit(duration);
+            }
+            ui.separator();
+            ui.label("FPS");
+            let hint = self
+                .session
+                .edit
+                .sequence
+                .rate(&self.session.edit.sources)
+                .map_or("Auto".into(), |fps| format!("Auto ({:.3})", fps.seconds()));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.rate_text)
+                    .hint_text(hint)
+                    .desired_width(92.0),
+            );
+            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if ui.button("Apply").clicked() || enter {
+                self.rate();
+            }
+            if ui.button("Auto").clicked() {
+                self.rate_text.clear();
+                self.rate();
+            }
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if let Some(task) = &self.task {
+                ui.spinner();
+                if !task.dialog && ui.button("Cancel").clicked() {
+                    task.cancel.store(true, Ordering::Relaxed);
+                    self.session.status = "Cancelling operation…".into();
+                }
+            }
+            let status = if self.session.status.is_empty() {
+                format!(
+                    "{} source(s) · {} clip(s)",
+                    self.session.edit.sources.len(),
+                    self.session.edit.sequence.clips.len()
+                )
+            } else {
+                self.session.status.clone()
+            };
+            ui.add(egui::Label::new(&status).truncate().selectable(true))
+                .on_hover_text(status);
+        });
+    }
+}
+
+impl eframe::App for Editor {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
+        self.complete_task();
+        if let Some(paths) = self.project_import.take() {
+            self.import(paths);
+        }
+        self.session.tick(&self.preview.player);
+        if self.session.playing {
+            // Video repaint comes from the mpv callback. This low-frequency
+            // clock also handles the interval between audio/video events.
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
+        let ctx = ui.ctx().clone();
+        self.shortcuts(&ctx);
+        let dropped = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_owned())
+                .collect::<Vec<_>>()
+        });
+        self.import(dropped);
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("timeline")
+            .resizable(true)
+            .default_size(177.0)
+            .min_size(142.0)
+            .max_size(370.0)
+            .show(ui, |ui| {
+                self.timeline_controls(ui);
+                self.timeline
+                    .show(ui, &mut self.session, &self.preview.player);
+            });
+        egui::Panel::left("media-bin")
+            .resizable(true)
+            .default_size(278.0)
+            .min_size(174.0)
+            .max_size(460.0)
+            .show(ui, |ui| self.bin(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
+
+        if self.info {
+            let mut text = format!(
+                "{TITLE} {}\nWindow backend: {}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
+                env!("CARGO_PKG_VERSION"),
+                self.preview.info,
+                self.preview.player.version,
+                process::tool("ffmpeg").display(),
+                process::tool("ffprobe").display(),
+                self.preview.size,
+                ctx.pixels_per_point()
+            );
+            egui::Window::new("System Information")
+                .open(&mut self.info)
+                .resizable(true)
+                .show(&ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut text.as_str())
+                            .desired_width(520.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if ui.button("Copy").clicked() {
+                        ctx.copy_text(std::mem::take(&mut text));
+                    }
+                });
+        }
+        if self.startup && self.preview.frames > 0 {
+            tracing::info!(
+                startup_ms = self.initial.elapsed().as_millis(),
+                "first_paint"
+            );
+            self.finish(Ok(()));
+        }
+        if let Some(mut validation) = self.validation.take() {
+            if self.outcome.borrow().is_none() {
+                match validation.tick(self, &ctx) {
+                    Ok(false) => {}
+                    Ok(true) => self.finish(Ok(())),
+                    Err(error) => self.finish(Err(error)),
+                }
+            }
+            self.validation = Some(validation);
+        }
+    }
+
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(task) = self.task.take() {
+            task.cancel.store(true, Ordering::Relaxed);
+            if !task.dialog {
+                let _ = task.worker.join();
+            }
+        }
+        self.preview.shutdown(gl);
+    }
+}
+
+fn inspect_source(path: &Path, cancel: &AtomicBool) -> Result<Source> {
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let media = Arc::new(media::inspect(&path, cancel)?);
+    Ok(Source {
+        path,
+        media: Some(media),
+        problem: None,
+    })
+}
+
+pub fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn clock(time: Time) -> String {
+    let millis = time
+        .mul(Time::integer(1000))
+        .unwrap_or(Time::ZERO)
+        .round()
+        .max(0);
+    format!(
+        "{:02}:{:02}.{:03}",
+        millis / 60_000,
+        millis / 1000 % 60,
+        millis % 1000
+    )
+}
