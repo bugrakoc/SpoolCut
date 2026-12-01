@@ -80,7 +80,9 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
         }
         match fps.mode.as_str() {
             "manual" if rate.is_some() => edit.sequence.manual_rate = rate,
-            "auto" => edit.sequence.automatic_rate = rate,
+            "automatic" | "auto" if rate.is_some() != project.clips.is_empty() => {
+                edit.sequence.automatic_rate = rate;
+            }
             _ => return Err("Unsupported project FPS mode".into()),
         }
     }
@@ -173,7 +175,7 @@ pub fn save(path: &Path, edit: &Edit) -> Result<()> {
         })
     } else if rate.is_some() {
         Some(FrameRate {
-            mode: "auto".into(),
+            mode: "automatic".into(),
             rate: rate.map(|rate| rate.to_string()),
         })
     } else {
@@ -228,6 +230,26 @@ mod tests {
                 .contains("\"missing clip.mp4\"")
         );
         assert_eq!(std::fs::read_to_string(original).unwrap(), json);
+    }
+
+    #[test]
+    fn qt_automatic_fps_roundtrips_with_its_production_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("qt.spoolcut.json");
+        let output = dir.path().join("prototype.spoolcut.json");
+        let qt = r#"{"timeline_fps":{"mode":"automatic","rate":"24/1"},"sources":{"a":"moved.mp4"},"clips":[{"source":"a","in_pts":0,"out_pts":24000}]}"#;
+        std::fs::write(&source, qt).unwrap();
+        let project = open(&source, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            project.sequence.rate(&project.sources),
+            Some(Time::integer(24))
+        );
+        save(&output, &project).unwrap();
+        let saved = std::fs::read_to_string(&output).unwrap();
+        let document: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(document.timeline_fps.unwrap().mode, "automatic");
+        assert_eq!(document.clips[0].out_pts, 24000);
+        assert_eq!(std::fs::read_to_string(source).unwrap(), qt);
     }
 
     #[test]
