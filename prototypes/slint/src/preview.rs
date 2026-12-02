@@ -234,27 +234,7 @@ impl Preview {
     ) {
         match phase {
             slint::RenderingState::RenderingSetup => {
-                if self.mode == VideoMode::Software {
-                    let description = gl::driver(api).unwrap_or_else(|e| e);
-                    self.software(ui, &format!("Slint FemtoVG OpenGL ({description})"));
-                } else {
-                    match gl::Output::new(
-                        api,
-                        &mut self.player,
-                        Self::callback(ui.as_weak(), self.dirty.clone()),
-                    ) {
-                        Ok((output, driver)) => {
-                            self.output = Presentation::OpenGl(Box::new(output));
-                            self.graphics =
-                                format!("Slint FemtoVG OpenGL ({driver}) | libmpv OpenGL video");
-                            ui.set_renderer(self.graphics.clone().into());
-                        }
-                        Err(error) => self.software(
-                            ui,
-                            &format!("Slint FemtoVG | OpenGL video initialization failed: {error}"),
-                        ),
-                    }
-                }
+                self.setup_gl(ui, api);
             }
             slint::RenderingState::BeforeRendering => {
                 #[cfg(feature = "diagnostics")]
@@ -295,7 +275,43 @@ impl Preview {
                     }
                 }
             }
+            #[cfg(feature = "diagnostics")]
+            slint::RenderingState::AfterRendering => {
+                crate::diagnostics::count("femtovg_after_rendering_before_swap", 0);
+            }
             _ => {}
+        }
+    }
+
+    #[cfg(feature = "opengl")]
+    fn setup_gl(&mut self, ui: &Editor, api: &slint::GraphicsAPI<'_>) {
+        let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
+            self.software(ui, "Slint FemtoVG did not expose a native OpenGL context");
+            return;
+        };
+        let (output, driver) = gl::Output::new(get_proc_address);
+        let gui = format!("Slint FemtoVG OpenGL ({driver})");
+        if self.mode == VideoMode::Software {
+            self.software(ui, &gui);
+            return;
+        }
+        if self.mode == VideoMode::Auto && driver.starts_with("llvmpipe") {
+            self.software(ui, &format!("{gui} | automatic software video on llvmpipe"));
+            return;
+        }
+        match self.player.init_gl(
+            *get_proc_address,
+            Self::callback(ui.as_weak(), self.dirty.clone()),
+        ) {
+            Ok(()) => {
+                self.output = Presentation::OpenGl(Box::new(output));
+                self.graphics = format!("{gui} | libmpv OpenGL video");
+                ui.set_renderer(self.graphics.clone().into());
+            }
+            Err(error) => self.software(
+                ui,
+                &format!("{gui} | OpenGL video initialization failed: {error}"),
+            ),
         }
     }
 }
@@ -360,22 +376,12 @@ mod gl {
     //! release it only at teardown, after removing the UI image.
     use super::*;
     use glow::HasContext;
+    use std::ffi::{CStr, c_void};
 
     pub struct Output {
         context: glow::Context,
         target: Option<(glow::NativeFramebuffer, glow::NativeTexture)>,
         size: (u32, u32),
-    }
-
-    fn context(api: &slint::GraphicsAPI<'_>) -> Result<glow::Context, String> {
-        let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
-            return Err("Slint did not expose a native OpenGL context".into());
-        };
-        Ok(unsafe { glow::Context::from_loader_function_cstr(*get_proc_address) })
-    }
-
-    pub fn driver(api: &slint::GraphicsAPI<'_>) -> Result<String, String> {
-        Ok(description(&context(api)?))
     }
 
     fn description(gl: &glow::Context) -> String {
@@ -389,25 +395,18 @@ mod gl {
     }
 
     impl Output {
-        pub fn new(
-            api: &slint::GraphicsAPI<'_>,
-            player: &mut Player,
-            cb: impl Fn() + Send + Sync + 'static,
-        ) -> Result<(Self, String), String> {
-            let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
-                return Err("Slint did not expose a native OpenGL context".into());
-            };
-            let context = context(api)?;
+        pub fn new(get_proc_address: &dyn Fn(&CStr) -> *const c_void) -> (Self, String) {
+            // Slint provides the resolver while the notifier's GL context is current.
+            let context = unsafe { glow::Context::from_loader_function_cstr(get_proc_address) };
             let driver = description(&context);
-            player.init_gl(*get_proc_address, cb)?;
-            Ok((
+            (
                 Self {
                     context,
                     target: None,
                     size: (0, 0),
                 },
                 driver,
-            ))
+            )
         }
 
         pub fn draw(&mut self, player: &Player, size: (u32, u32)) -> Result<Option<Image>, String> {

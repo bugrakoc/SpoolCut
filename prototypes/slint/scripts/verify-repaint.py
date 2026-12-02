@@ -35,6 +35,8 @@ def sample(x11, window, width, height):
     stripe = row(x11, window, 0, round(video_y + visible_height * 28 / 180), width)
     identity = sum(1 << bit for bit in range(7)
                    if stripe[round(video_x + visible_width * (88 + 20 * bit) / 320)] > 0xaaaaaa)
+    center = row(x11, window, round(video_x), round(video_y + visible_height * 0.58), round(visible_width))
+    patch = hashlib.sha256(b"".join(pixel.to_bytes(3, "big") for pixel in center[::8])).hexdigest()[:12]
 
     ruler = row(x11, window, 18, height - 129, width - 36)
     cursor = next((index for index, pixel in enumerate(ruler) if pixel == 0xf3b65d), None)
@@ -42,7 +44,7 @@ def sample(x11, window, width, height):
         raise RuntimeError("No visible timeline clock")
     # The project fits at the initial 1100px width. Resizing the window
     # changes the available track width while keeping that timeline scale.
-    return identity, cursor * 24 / 1064
+    return identity, cursor * 24 / 1064, patch
 
 
 def scan(x11, window, size, seconds, name, playing):
@@ -52,18 +54,20 @@ def scan(x11, window, size, seconds, name, playing):
     unchanged_clock = None
     stalls = []
     while time.monotonic() - started < seconds:
-        serial, clock = sample(x11, window, *size)
+        serial, clock, patch = sample(x11, window, *size)
         elapsed = time.monotonic() - started
         if not rows or serial != rows[-1]["frame"]:
             changed_at, unchanged_clock = elapsed, clock
         elif playing and clock - unchanged_clock >= 0.25 and elapsed - changed_at >= 0.5:
             stalls.append(round(elapsed - changed_at, 3))
-        rows.append({"wall_s": round(elapsed, 4), "frame": serial, "timeline_s": round(clock, 4)})
+        rows.append({"wall_s": round(elapsed, 4), "frame": serial, "timeline_s": round(clock, 4),
+                     "picture_patch": patch})
         time.sleep(max(0, started + len(rows) / 12 - time.monotonic()))
     frames = {item["frame"] for item in rows}
     advance = rows[-1]["timeline_s"] - rows[0]["timeline_s"]
     # Keep the trace even when a regression fails the test.
-    print(json.dumps({"phase": name, "samples": rows, "freeze_samples_s": stalls}), flush=True)
+    print(json.dumps({"phase": name, "samples": rows, "freeze_samples_s": stalls,
+                      "distinct_picture_patches": len({item["picture_patch"] for item in rows})}), flush=True)
     if playing:
         agreeing = sum(abs((item["frame"] - round(item["timeline_s"] * 24) + 48) % 96 - 48) <= 5
                        for item in rows)
@@ -135,7 +139,7 @@ def check(args, scratch):
             x11.command("mousemove", "--window", window, 150, size[1] - 165, check=True)
             x11.command("click", 1, check=True)
             time.sleep(0.35)
-            _, clock = sample(x11, window, *size)
+            _, clock, _ = sample(x11, window, *size)
             if not 1.0 <= clock <= 5.0:
                 raise RuntimeError(f"Native ruler seek failed: {clock}")
             x11.key(window, "space")

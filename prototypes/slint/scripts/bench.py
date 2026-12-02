@@ -153,57 +153,72 @@ def compare(args):
     env["QT_QPA_PLATFORM"] = "xcb"
     env["SPOOLCUT_QT_PREVIEW"] = env["SPOOLCUT_SLINT_VIDEO"] = args.renderer
     env["SPOOLCUT_SLINT_GUI"] = "software" if args.renderer == "software" else "opengl"
+    env.update(SPOOLCUT_QT_TEST_AUDIO_NULL="1", SPOOLCUT_SLINT_MUTE="1", SLINT_SCALE_FACTOR="1")
     env.pop("APPIMAGE", None)
     env.pop("APPDIR", None)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     fixture = args.fixture.resolve()
     with fixture.open("rb") as media:
         sha = hashlib.file_digest(media, "sha256").hexdigest()
+    candidates = [("qt-0.6.0", args.baseline.resolve(), (1047, 653)),
+                  ("slint-v2", args.prototype.resolve(), (1100, 675))]
+    if args.slint_v1:
+        candidates.insert(1, ("slint-v1", args.slint_v1.resolve(), (1100, 675)))
+    target = args.project.resolve() if args.project else fixture
     metadata = {
         "revision": revision, "baseline_revision": "2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6",
         "fixture": fixture.name, "fixture_sha256": sha, "platform": platform.platform(),
         "renderer": args.renderer, "display": env.get("DISPLAY"), "decode": "cpu",
-        "run_count": args.runs, "play_seconds": args.play_seconds,
+        "run_count": args.runs, "play_runs": args.play_runs, "play_seconds": args.play_seconds,
         "candidate": str(args.prototype), "baseline": str(args.baseline),
         "start_condition": "first X11 visible window with the expected PID and title",
         "first_run_cache": "OS caches uncontrolled",
-        "playback_geometry": "1100x675 outer application client, preview sizes differ",
+        "slint_v1_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+        "launchers": {label: str(path) for label, path, _ in candidates},
+        "client_sizes": {label: size for label, _, size in candidates},
+        "playback_geometry": "771 x 353 preview target, using the V1 matched Qt/Slint client size calibration",
+        "audio": "libmpv null output",
+        "project": str(target) if args.project else None,
         "playback_check": "sampled differences in a small common preview patch",
     }
     (args.output / "conditions.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     rows = []
-    for label, executable in (("qt-0.6.0", args.baseline.resolve()), ("rust-slint", args.prototype.resolve())):
-        for run in range(args.runs + 1):
-            with (args.output / f"{label}-startup-{run}.log").open("w") as log:
-                process, start = launch(executable, env, log)
+    for trial in range(max(args.runs + 1, args.play_runs)):
+        order = candidates[trial % len(candidates):] + candidates[:trial % len(candidates)]
+        for label, executable, size in order:
+            def emit(**row):
+                rows.append({"candidate": label, "run": trial, **row})
+
+            if trial <= args.runs:
+                with (args.output / f"{label}-startup-{trial}.log").open("w") as log:
+                    process, start = launch(executable, env, log)
+                    try:
+                        window = x.window(process)
+                        emit(phase="startup", milliseconds=round((time.monotonic() - start) * 1000, 4))
+                        if trial == 0:
+                            x.command("windowsize", window, *size, check=True)
+                            sample_phase(x, window, process, args.idle_seconds, "idle_empty", emit)
+                    finally:
+                        terminate(process)
+            with (args.output / f"{label}-playback-{trial}.log").open("w") as log:
+                process, start = launch(executable, env, log, [target])
                 try:
-                    x.window(process)
-                    rows.append({"candidate": label, "run": run, "phase": "startup",
-                                 "milliseconds": round((time.monotonic() - start) * 1000, 4)})
+                    window = x.window(process)
+                    x.command("windowsize", window, *size, check=True)
+                    picture = wait_for_picture(x, window, timeout=40.0)
+                    if picture is None:
+                        raise RuntimeError("No video picture after import")
+                    emit(phase="first_preview", milliseconds=round((time.monotonic() - start) * 1000, 4))
+                    if trial < args.play_runs:
+                        sample_phase(x, window, process, args.idle_seconds, "idle_loaded", emit)
+                        x.key(window, "space")
+                        if wait_for_picture(x, window, still=picture, timeout=6.0) is None:
+                            raise RuntimeError("Space did not start video playback")
+                        sample_phase(x, window, process, args.play_seconds, "playback", emit)
+                except (RuntimeError, subprocess.SubprocessError) as error:
+                    emit(phase="error", detail=str(error))
                 finally:
                     terminate(process)
-        with (args.output / f"{label}-playback.log").open("w") as log:
-            process, start = launch(executable, env, log, [fixture])
-
-            def emit(**row):
-                rows.append({"candidate": label, "run": 0, **row})
-
-            try:
-                window = x.window(process)
-                x.command("windowsize", window, 1100, 675, check=True)
-                picture = wait_for_picture(x, window, timeout=40.0)
-                if picture is None:
-                    raise RuntimeError("No video picture after import")
-                emit(phase="first_preview", milliseconds=round((time.monotonic() - start) * 1000, 4))
-                sample_phase(x, window, process, args.idle_seconds, "idle_loaded", emit)
-                x.key(window, "space")
-                if wait_for_picture(x, window, still=picture, timeout=6.0) is None:
-                    raise RuntimeError("Space did not start video playback")
-                sample_phase(x, window, process, args.play_seconds, "playback", emit)
-            except (RuntimeError, subprocess.SubprocessError) as error:
-                emit(phase="error", detail=str(error))
-            finally:
-                terminate(process)
     fields = ("candidate", "run", "phase", "milliseconds", "seconds", "cpu_pct_one_core",
               "rss_kib", "pss_kib", "changed_preview", "detail")
     with (args.output / "measurements.csv").open("w", newline="") as result:
@@ -215,12 +230,15 @@ def compare(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prototype", type=Path, required=True)
+    parser.add_argument("--slint-v1", type=Path)
     parser.add_argument("--baseline", type=Path, required=True, help="AppRun from the extracted 0.6.0 release")
     parser.add_argument("--fixture", type=Path, required=True)
+    parser.add_argument("--project", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--xdotool", default="xdotool")
     parser.add_argument("--renderer", choices=("opengl", "software"), default="software")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--play-seconds", type=float, default=60)
+    parser.add_argument("--play-runs", type=int, default=1)
     parser.add_argument("--idle-seconds", type=float, default=8)
     compare(parser.parse_args())

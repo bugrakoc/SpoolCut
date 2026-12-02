@@ -90,6 +90,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" python3 prototypes/slint/scripts/verify-repaint.py \
             'dist-rust-slint-v2/Relocated ü/squashfs-root/AppRun' prototypes/slint/fixtures/numbered-avc.mp4 \
             --manifest prototypes/slint/fixtures/manifest.json
+          LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=auto \
+            xvfb-run -a -s "-screen 0 1280x800x24" \
+            'dist-rust-slint-v2/Relocated ü/squashfs-root/AppRun' --smoke "$PWD/prototypes/slint/fixtures" \
+            > dist-rust-slint-v2/llvmpipe-auto.log 2>&1
+          cat dist-rust-slint-v2/llvmpipe-auto.log
+          grep -F 'automatic software video on llvmpipe' dist-rust-slint-v2/llvmpipe-auto.log
       - name: Exercise independent renderers on X11
         if: ${{ !cancelled() && steps.linux_build.outcome == 'success' }}
         working-directory: prototypes/slint
