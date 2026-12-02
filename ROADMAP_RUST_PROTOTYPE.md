@@ -1,6 +1,6 @@
 # SpoolCut — egui + glow prototype roadmap
 
-Status: editor implemented and tested locally. See the milestone evidence and feasibility report.
+Status: editor implemented, hosted packages built and platform limitations recorded. See the milestone evidence and feasibility report.
 Branch: `prototype/rust-egui`  
 Sibling: `prototype/rust-slint`
 
@@ -14,7 +14,7 @@ Sibling: `prototype/rust-slint`
 | P2 | Desktop shell and core native workflows implemented. | Actual X11 KDE file chooser, internal drag-and-drop, project save copies and relinking passed. Native Wayland portal, physical Windows desktop and accessibility checks remain open. |
 | P3 | Exact editing and timeline prototype implemented. | Rust tests and Qt differential passed. Native input trimmed the first repeated clip without changing the second, and played across a retimed VFR join. |
 | P4 | Limited verified stream-copy demonstrated. | The allowlisted AVC join verified 96 packets and decoded frames, exact timing, cancellation handling and destination preservation. |
-| P5 | Compared 1080p AVC/AAC startup, idle, playback and seek using a common X11 workload. | Raw three-way samples and conditions are saved. See the report for hosted packages, comparative HEVC counters, soak and build evidence. |
+| P5 | Linux and Windows packages built and uploaded. Three-way startup, playback, seek and HEVC counters measured. | Both hosted jobs passed at `131d21b`. The report links the artifacts and records the independent failed forced-OpenGL diagnostic on Debian. |
 | P6 | Feasibility handoff prepared. Recommendation is to retain Qt. | The report tracks incomplete platform gates, licensing, migration scope and manual checks. |
 
 - [Feasibility report](docs/PROTOTYPE_REPORT.md)

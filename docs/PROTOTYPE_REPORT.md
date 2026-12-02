@@ -136,6 +136,7 @@ software runs do not determine frame pacing on a physical GPU.
 
 - [1080p raw samples](prototype-evidence/paired-1080p.csv)
 - [Test conditions](prototype-evidence/paired-1080p-conditions.json)
+- [Host and toolchain inventory](prototype-evidence/host-inventory.txt)
 - [Ranges and resource measures](prototype-evidence/paired-1080p-summary.json)
 - [Five native seek samples](prototype-evidence/seek-comparison.json)
 
@@ -243,6 +244,26 @@ revision records.
 [Mesa license information](https://docs.mesa3d.org/license.html)
 [Mesa llvmpipe builds](https://docs.mesa3d.org/drivers/llvmpipe.html)
 [MSYS2 Mesa package](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-mesa)
+
+## Hosted distribution candidate
+
+Both hosted jobs passed at binary and corresponding-source revision
+`131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`. Linux exercised the relocated
+AppImage on Debian Xvfb with software video, a native X11 Space-key VFR
+check and the verified no-clobber export. Windows Server 2025 exercised
+the relocated ZIP with a system-only PATH and verified Mesa llvmpipe,
+software video, AVC and HEVC, the two audio clock checks and resize/seek
+sequences. The Debian forced OpenGL video diagnostic retained the full
+smoke assertions. It reported failure in this run and remains a
+separate diagnostic because both supported software paths work.
+
+- [Distribution workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301)
+- [Linux job](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/job/143519076826)
+- [Linux AppImage and validation](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15614513246)
+- [Linux corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15615222028)
+- [Windows job](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/job/143519076117)
+- [Windows portable ZIP and validation](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15611973475)
+- [Windows corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15612473335)
 
 ## Migration estimate and manual validation
 
