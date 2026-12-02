@@ -7,7 +7,7 @@ use crate::{
     timing::Time,
 };
 use slint::{
-    ComponentHandle, LogicalPosition, PhysicalSize,
+    ComponentHandle, LogicalPosition, LogicalSize,
     platform::{PointerEventButton, WindowEvent},
 };
 use std::{
@@ -187,8 +187,10 @@ impl Validation {
             }
             4 if self.seeks.len() < 12 => {
                 let n = self.seeks.len() as i64;
-                ui.window()
-                    .set_size(PhysicalSize::new(920 + n as u32 * 9, 550 + n as u32 * 6));
+                ui.window().set_size(LogicalSize::new(
+                    920.0 + n as f32 * 9.0,
+                    550.0 + n as f32 * 6.0,
+                ));
                 app.seek(Time::new(25 + n, 10).unwrap(), false);
                 self.seeks.push(self.phase_start.elapsed().as_millis());
             }
@@ -276,11 +278,7 @@ impl Validation {
                     return Some(Err(error));
                 }
                 self.baseline_frames = app.preview.borrow().frames;
-                let scale = ui.window().scale_factor();
-                ui.window().set_size(PhysicalSize::new(
-                    (820.0 * scale).round() as u32,
-                    (500.0 * scale).round() as u32,
-                ));
+                ui.window().set_size(LogicalSize::new(820.0, 500.0));
                 self.phase(8);
             }
             8 if app.preview.borrow().frames > self.baseline_frames => {
@@ -310,7 +308,7 @@ impl Validation {
             9 if app.playback_restarts > self.baseline_restarts && ui.get_has_frame() => {
                 if ui.get_total() != "00:04.000"
                     || ui.get_clock() != "00:00.000"
-                    || !ui.get_source_info().contains("AVC")
+                    || !ui.get_source_info().contains("H264")
                 {
                     return Some(Err(format!(
                         "AVC source selection: {} / {} ({})",
@@ -444,7 +442,9 @@ impl Validation {
                     &serde_json::json!({
                         "elapsed_ms": self.phase_start.elapsed().as_millis(), "position_seconds": app.position.seconds(),
                         "frame_submissions": app.preview.borrow().frames.saturating_sub(self.baseline_frames),
-                        "libmpv_frame_drop_count": app.metrics.dropped, "max_sampled_avsync_seconds": app.metrics.max_av_sync
+                        "libmpv_frame_drop_count": app.metrics.dropped,
+                        "libmpv_decoder_frame_drop_count": app.metrics.decoder_dropped,
+                        "max_sampled_avsync_seconds": app.metrics.max_av_sync
                     }),
                 );
                 self.phase(4);

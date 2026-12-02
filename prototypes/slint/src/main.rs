@@ -75,7 +75,7 @@ fn run_gui(run: Run, gui: Gui, video: VideoMode) -> process::Result<bool> {
     if std::env::var_os("SPOOLCUT_SLINT_GUI_FALLBACK").is_some() {
         ui.set_status("OpenGL GUI initialization failed. Started with the software GUI.".into());
     }
-    let app = App::install(&ui, preview, started);
+    let app = App::install(&ui, preview, started, matches!(run, Run::Benchmark(..)));
     let timer = slint::Timer::default();
     let mut validation = match run {
         Run::Editor(paths) => {

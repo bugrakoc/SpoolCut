@@ -529,6 +529,8 @@ struct AlignedRow {
 #[derive(Default)]
 pub struct SoftwareFrame {
     storage: Vec<AlignedRow>,
+    images: [Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>>; 2],
+    next_image: usize,
 }
 
 impl SoftwareFrame {
@@ -566,14 +568,33 @@ impl SoftwareFrame {
         #[cfg(feature = "diagnostics")]
         let _convert = crate::diagnostics::time("software_rgb_copy");
         #[cfg(feature = "diagnostics")]
-        crate::diagnostics::count(
-            "software_image_allocated_and_copied",
-            width as usize * height as usize * 3,
-        );
-        let mut frame = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(width, height);
+        let rgb_bytes = width as usize * height as usize * 3;
+        let slot = &mut self.images[self.next_image];
+        self.next_image ^= 1;
+        if slot
+            .as_ref()
+            .is_none_or(|image| (image.width(), image.height()) != (width, height))
+        {
+            *slot = Some(slint::SharedPixelBuffer::new(width, height));
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::count("software_image_allocated", rgb_bytes);
+        }
+        let frame = slot.as_mut().unwrap();
+        // The scene holds one image while the next is filled. Slint's
+        // copy-on-write handles an older image retained by a snapshot or cache.
+        #[cfg(feature = "diagnostics")]
+        let previous = frame.as_slice().as_ptr();
+        let pixels = frame.make_mut_slice();
+        #[cfg(feature = "diagnostics")]
+        {
+            crate::diagnostics::count("software_rgb_copied", rgb_bytes);
+            if previous != pixels.as_ptr() {
+                crate::diagnostics::count("software_image_cow", rgb_bytes);
+            }
+        }
         for (input, output) in bytes
             .chunks_exact(stride)
-            .zip(frame.make_mut_slice().chunks_exact_mut(width as usize))
+            .zip(pixels.chunks_exact_mut(width as usize))
         {
             for (rgb0, rgb) in input.as_chunks::<4>().0.iter().zip(output) {
                 *rgb = slint::Rgb8Pixel {
@@ -583,6 +604,6 @@ impl SoftwareFrame {
                 };
             }
         }
-        Ok(slint::Image::from_rgb8(frame))
+        Ok(slint::Image::from_rgb8(frame.clone()))
     }
 }

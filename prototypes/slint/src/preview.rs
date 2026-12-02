@@ -155,8 +155,8 @@ impl Preview {
         matches!(self.output, Presentation::Failed)
     }
 
-    pub fn refresh(&mut self) {
-        self.refresh = true;
+    pub fn resize(&mut self, ui: &Editor) {
+        self.refresh |= Self::size(ui) != self.last_size;
     }
 
     fn size(ui: &Editor) -> (u32, u32) {

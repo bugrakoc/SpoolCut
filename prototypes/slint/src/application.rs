@@ -10,7 +10,7 @@ use crate::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -95,6 +95,7 @@ pub struct App {
     pub transitions: u64,
     pub playback_restarts: u64,
     pub metrics: PlaybackMetrics,
+    measure_playback: bool,
     pub ui: Weak<Editor>,
     selected_source: Option<String>,
     active: Option<Active>,
@@ -112,11 +113,17 @@ pub struct App {
 #[derive(Default)]
 pub struct PlaybackMetrics {
     pub dropped: f64,
+    pub decoder_dropped: f64,
     pub max_av_sync: f64,
 }
 
 impl App {
-    pub fn install(ui: &Editor, preview: Rc<RefCell<Preview>>, started: Instant) -> Application {
+    pub fn install(
+        ui: &Editor,
+        preview: Rc<RefCell<Preview>>,
+        started: Instant,
+        measure_playback: bool,
+    ) -> Application {
         let app = Rc::new(RefCell::new(Self {
             edit: Edit::default(),
             position: Time::ZERO,
@@ -127,6 +134,7 @@ impl App {
             transitions: 0,
             playback_restarts: 0,
             metrics: PlaybackMetrics::default(),
+            measure_playback,
             selected_source: None,
             active: None,
             loading: false,
@@ -213,17 +221,26 @@ impl App {
         });
         ui.on_geometry_changed({
             let weak = Rc::downgrade(&app);
+            let scheduled = Rc::new(Cell::new(false));
             move || {
                 // Layout may be evaluated inside the rendering notifier.
                 // Defer state changes until both Slint and libmpv are idle.
+                if scheduled.replace(true) {
+                    return;
+                }
+                let scheduled = scheduled.clone();
                 let weak = weak.clone();
                 slint::Timer::single_shot(Duration::ZERO, move || {
-                    if let Some(app) = weak.upgrade() {
-                        let mut app = app.borrow_mut();
+                    scheduled.set(false);
+                    let Some(app) = weak.upgrade() else { return };
+                    let mut app = app.borrow_mut();
+                    let Some(ui) = app.ui.upgrade() else { return };
+                    if app.view.width != f64::from(ui.get_track_width()).max(1.0) {
                         app.geometry();
-                        app.preview.borrow_mut().refresh();
-                        app.update_preview();
                     }
+                    let mut preview = app.preview.borrow_mut();
+                    preview.resize(&ui);
+                    preview.update(&ui);
                 });
             }
         });
@@ -794,6 +811,8 @@ impl App {
     }
 
     fn display_clock(&self, ui: &Editor) {
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("ui_clock_and_playhead");
         ui.set_playhead(self.view.x(self.position) as f32);
         ui.set_clock(clock(self.position).into());
     }
@@ -1415,14 +1434,20 @@ impl App {
                     })
                     .unwrap_or(time);
             }
-            self.metrics.dropped = self
-                .metrics
-                .dropped
-                .max(player.number(c"frame-drop-count").unwrap_or(0.0));
-            self.metrics.max_av_sync = self
-                .metrics
-                .max_av_sync
-                .max(player.number(c"avsync").unwrap_or(0.0).abs());
+            if self.measure_playback {
+                self.metrics.dropped = self
+                    .metrics
+                    .dropped
+                    .max(player.number(c"frame-drop-count").unwrap_or(0.0));
+                self.metrics.decoder_dropped = self
+                    .metrics
+                    .decoder_dropped
+                    .max(player.number(c"decoder-frame-drop-count").unwrap_or(0.0));
+                self.metrics.max_av_sync = self
+                    .metrics
+                    .max_av_sync
+                    .max(player.number(c"avsync").unwrap_or(0.0).abs());
+            }
         }
         if state_changed {
             self.display_position();
@@ -1442,12 +1467,11 @@ impl App {
                 .clips
                 .iter()
                 .position(|clip| clip.id == id)
+            && let Some(next) = self.spans.get(index + 1)
         {
-            if let Some(next) = self.spans.get(index + 1) {
-                self.transitions += 1;
-                self.seek(next.start, false);
-                return;
-            }
+            self.transitions += 1;
+            self.seek(next.start, false);
+            return;
         }
         if self.playing {
             self.position = end;
