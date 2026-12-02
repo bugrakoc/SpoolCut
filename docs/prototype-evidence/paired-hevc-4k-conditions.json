@@ -1,0 +1,35 @@
+{
+  "revision": "131d21b93a1d9070afb73aceb2d5c572d3e9a0b5",
+  "baseline_revision": "2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6",
+  "fixture": "bench-4k-hevc-pcm.mov",
+  "fixture_sha256": "b1854f933056836b60e2687502dd2633db985e19f81b0310e5ed87c03cab854a",
+  "platform": "Linux-7.3.6-300.fc45.x86_64-x86_64-with-glibc2.44",
+  "renderer": "software",
+  "display": ":2",
+  "decode": "cpu",
+  "run_count": 0,
+  "play_seconds": 9.0,
+  "candidate": "/home/packy/Development/SpoolCut-egui/prototypes/egui/work/egui-launch",
+  "baseline": "/home/packy/Development/SpoolCut-egui/prototypes/egui/work/qt-appdir/AppRun",
+  "slint": "/home/packy/Development/SpoolCut-egui/prototypes/egui/work/slint-appdir/AppRun",
+  "slint_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+  "audio": "null output for all three candidates",
+  "mesa_threads": 2,
+  "start_condition": "first X11 visible window with the expected PID and title",
+  "first_run_cache": "OS caches uncontrolled",
+  "client_sizes": {
+    "qt": [
+      1047,
+      653
+    ],
+    "slint": [
+      1100,
+      675
+    ],
+    "egui": [
+      1065,
+      631
+    ]
+  },
+  "playback_check": "sampled differences in a small common preview patch"
+}

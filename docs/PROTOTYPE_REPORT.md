@@ -139,6 +139,45 @@ software runs do not determine frame pacing on a physical GPU.
 - [Ranges and resource measures](prototype-evidence/paired-1080p-summary.json)
 - [Five native seek samples](prototype-evidence/seek-comparison.json)
 
+### HEVC counter comparison
+
+Both HEVC workloads use 24 fps Main 10 with PCM at the same duration,
+and use CPU decode and software video. The three black-box candidates
+all opened the same copy of each fixture. The released Qt executable
+also ran with a measurement-only interposer on its existing libmpv
+renderer. Slint and egui used their built-in counters in separate runs.
+The Qt and Slint render targets were 771 × 353. The built-in egui
+counter run used its default 806 × 397 target.
+
+| Nine-second counter run | Qt 0.6.0 | Slint 757196c | egui |
+| --- | ---: | ---: | ---: |
+| 1080p presentation drop count | 0 | 3 | 0 |
+| 4K presentation drop count | 0 | 7 | 0 |
+| 1080p decoder drop count | 0 | Unavailable | 0 |
+| 4K decoder drop count | 0 | Unavailable | 0 |
+| 1080p max sampled absolute A/V difference | 41.7 ms | 41.4 ms | 41.5 ms |
+| 4K max sampled absolute A/V difference | 41.7 ms | 41.4 ms | 41.6 ms |
+| 1080p seek-to-render callback median | Unavailable | 51 ms | 133 ms |
+| 4K seek-to-render callback median | Unavailable | 164 ms | 396 ms |
+
+The 4K software run did not reproduce the 112 presentation drops from
+Slint's previously recorded Intel OpenGL workload. The earlier result
+used a different presentation path and a different GUI driver. This
+experiment establishes a matched CPU-presentation comparison. It leaves
+the original hardware result open until all three candidates can use
+the same physical graphics path and capture equivalent counters.
+Qt also selects libmpv's fast profile. Respect the different property
+sampling and command delivery when interpreting these counts.
+
+- [Qt 1080p counters](prototype-evidence/qt-counters-hevc-1080p.txt)
+- [Qt 4K counters](prototype-evidence/qt-counters-hevc-4k.txt)
+- [Slint 1080p events](prototype-evidence/slint-counters-hevc-1080p.jsonl)
+- [Slint 4K events](prototype-evidence/slint-counters-hevc-4k.jsonl)
+- [egui 1080p events](prototype-evidence/egui-counters-hevc-1080p.txt)
+- [egui 4K events](prototype-evidence/egui-counters-hevc-4k.txt)
+- [Matched 1080p resource samples](prototype-evidence/paired-hevc-1080p.csv)
+- [Matched 4K resource samples](prototype-evidence/paired-hevc-4k.csv)
+
 ## Developer experience
 
 The transferable Rust model supplies 1,912 lines for timing, editing,
@@ -169,7 +208,7 @@ names during this experiment. The release-mode tests cover actual runtime
 rendering beyond compile-time guarantees. The Linux normal/build graph
 contains 244 resolved packages including the application. Selected
 eframe features enable glow, X11, Wayland, accessibility and persistence.
-The app requires no wgpu renderer. There are 32 explicit unsafe blocks. The libmpv API adapter has 26,
+The active renderer graph selects glow. There are 32 explicit unsafe blocks. The libmpv API adapter has 26,
 the GL context/state code has five, and Win32 console attachment
 has one. Code that changes project cuts and verifies exports
 runs in safe Rust.
@@ -229,4 +268,4 @@ the established Qt regressions, Windows 11 and the physical GPU targets.
 
 Remaining production work includes broad native-speed and retimed export
 parity, cross-container audio constraints and real camera verification.
-The experiment uses synthetic media. It publishes no official release.
+The experiment uses synthetic media and publishes Actions artifacts.
