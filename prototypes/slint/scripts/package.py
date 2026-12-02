@@ -15,7 +15,7 @@ import tempfile
 import tomllib
 import zipfile
 
-NAME = "SpoolCut-Rust-Slint-Prototype"
+NAME = "SpoolCut-Rust-Slint-Prototype-V2"
 ROOT = Path(__file__).resolve().parents[3]
 PROTOTYPE = ROOT / "prototypes/slint"
 
@@ -89,7 +89,9 @@ def rust_sources(bundle, sources, target):
     (sources / "BUILD.txt").write_text(
         "From SpoolCut/prototypes/slint, run cargo build --release --locked --offline with "
         "the pinned rust-toolchain.toml. See README.md there for native packaging and tests. "
-        "The Cargo configuration uses the adjacent vendor directory.\n", encoding="utf-8")
+        "The Cargo configuration uses the adjacent vendor directory. Set "
+        "SPOOLCUT_SLINT_BUILD_REVISION to the value in the source-revision.txt file beside "
+        "this guide to reproduce the binary revision marker.\n", encoding="utf-8")
 
 
 def common(bundle, sources, revision, target):
@@ -189,9 +191,9 @@ def linux(executable, dist, scratch, revision):
     (sources / "SpoolCut-source.tar").unlink()
     ffmpeg_configuration(ffmpeg, app, sources)
 
-    app_id = "io.github.bugrakoc.SpoolCut.SlintPrototype"
+    app_id = "io.github.bugrakoc.SpoolCut.SlintPrototypeV2"
     (app / f"{app_id}.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=SpoolCut Rust + Slint Prototype\n"
+        "[Desktop Entry]\nType=Application\nName=SpoolCut Rust + Slint Prototype V2\n"
         f"Icon={app_id}\nExec=spoolcut-slint-prototype\nCategories=AudioVideo;Video;\n", encoding="utf-8")
     shutil.copy2(ROOT / "assets/io.github.bugrakoc.SpoolCut.png", app / f"{app_id}.png")
     (app / ".DirIcon").symlink_to(f"{app_id}.png")
@@ -231,7 +233,7 @@ def windows(executable, dist, scratch, revision, prefix):
     if dll is None:
         raise RuntimeError("MSYS2 libmpv API 2 DLL is missing")
     files = native.installed_files()
-    roots = [(executable, bin_dir / "SpoolCut-Slint-Prototype.exe"), (dll, bin_dir / dll.name)]
+    roots = [(executable, bin_dir / "SpoolCut-Slint-Prototype-V2.exe"), (dll, bin_dir / dll.name)]
     roots.extend((prefix / "bin" / name, bin_dir / name) for name in ("ffmpeg.exe", "ffprobe.exe"))
     packages = native.copy_pe_runtime(prefix, bin_dir, roots, files)
     msys = prefix.parent
@@ -281,14 +283,17 @@ def main():
     if output("git", "status", "--porcelain", "--untracked-files=no"):
         parser.error("Commit candidate changes before packaging")
     revision = output("git", "rev-parse", "HEAD")
+    executable = args.executable.resolve()
+    if f"SpoolCut-Slint-V2-Source={revision}".encode() not in executable.read_bytes():
+        parser.error("Build the candidate with SPOOLCUT_SLINT_BUILD_REVISION set to HEAD")
     dist = args.output.resolve()
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="spoolcut-slint-package-", dir=dist) as temporary:
         scratch = Path(temporary)
         if args.msys2_prefix:
-            print(windows(args.executable.resolve(), dist, scratch, revision, args.msys2_prefix.resolve()))
+            print(windows(executable, dist, scratch, revision, args.msys2_prefix.resolve()))
         else:
-            print(linux(args.executable.resolve(), dist, scratch, revision))
+            print(linux(executable, dist, scratch, revision))
 
 
 if __name__ == "__main__":

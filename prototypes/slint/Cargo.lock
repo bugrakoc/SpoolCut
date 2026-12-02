@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-slint-prototype"
-version = "0.1.0"
+version = "0.2.0-prototype.2"
 dependencies = [
  "glow",
  "libloading 0.9.1",

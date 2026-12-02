@@ -9,6 +9,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(feature = "opengl")]
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VideoMode {
@@ -34,6 +36,8 @@ pub struct Preview {
     last_size: (u32, u32),
     refresh: bool,
     dirty: Arc<AtomicBool>,
+    #[cfg(feature = "opengl")]
+    redraw: RedrawRetry,
 }
 
 impl Preview {
@@ -52,6 +56,8 @@ impl Preview {
             refresh: true,
             dirty: Arc::new(AtomicBool::new(true)),
             frames: 0,
+            #[cfg(feature = "opengl")]
+            redraw: RedrawRetry::default(),
         }));
         if gui_software || !cfg!(feature = "opengl") {
             preview.borrow_mut().software(ui, "Slint software GUI");
@@ -67,6 +73,8 @@ impl Preview {
                             if let Some(ui) = window.upgrade() {
                                 ui.set_frame(Image::default());
                             }
+                            state.refresh = true;
+                            state.redraw.next = None;
                             if let Presentation::OpenGl(mut output) =
                                 std::mem::replace(&mut state.output, Presentation::Pending)
                             {
@@ -165,8 +173,8 @@ impl Preview {
     pub fn update(&mut self, ui: &Editor) {
         if let Presentation::Software(frame) = &mut self.output {
             let size = Self::size(ui);
-            if self.dirty.swap(false, Ordering::AcqRel) || self.refresh || size != self.last_size {
-                self.player.update_renderer();
+            let changed = self.dirty.swap(false, Ordering::AcqRel) && self.player.update_renderer();
+            if changed || self.refresh || size != self.last_size {
                 let result = frame.draw(&self.player, size.0, size.1);
                 self.last_size = size;
                 self.refresh = false;
@@ -178,11 +186,43 @@ impl Preview {
                     Err(error) => ui.set_status(error.into()),
                 }
             }
-        } else if self.ready() {
+        }
+        #[cfg(feature = "opengl")]
+        if self.gl_pending() && !self.redraw.occluded {
+            self.redraw.arm(Instant::now());
             #[cfg(feature = "diagnostics")]
             crate::diagnostics::count("preview_redraw_request", 0);
             ui.window().request_redraw();
         }
+    }
+
+    #[cfg(feature = "opengl")]
+    fn gl_pending(&self) -> bool {
+        matches!(self.output, Presentation::OpenGl(_))
+            && (self.refresh || self.dirty.load(Ordering::Acquire))
+    }
+
+    #[cfg(feature = "opengl")]
+    pub fn retry_redraw(&mut self, ui: &Editor) {
+        use slint::winit_030::WinitWindowAccessor;
+        if self.redraw.due(Instant::now(), self.gl_pending()) && ui.window().is_visible() {
+            // Slint coalesces subsequent requests until draw() clears its
+            // pending bit. Reissue at the Winit boundary if a frame is still
+            // outstanding. Winit still honors the compositor frame callback.
+            let _ = ui.window().with_winit_window(|window| {
+                if !window.is_minimized().unwrap_or(false) {
+                    #[cfg(feature = "diagnostics")]
+                    crate::diagnostics::count("native_redraw_retry", 0);
+                    window.request_redraw();
+                }
+            });
+        }
+    }
+
+    #[cfg(feature = "opengl")]
+    pub fn set_occluded(&mut self, value: bool) {
+        self.redraw.occluded = value;
+        self.redraw.next = None;
     }
 
     #[cfg(feature = "opengl")]
@@ -220,12 +260,11 @@ impl Preview {
                 #[cfg(feature = "diagnostics")]
                 crate::diagnostics::count("femtovg_before_rendering", 0);
                 if let Presentation::OpenGl(output) = &mut self.output {
+                    self.redraw.next = None;
                     let size = Self::size(ui);
-                    if self.dirty.swap(false, Ordering::AcqRel)
-                        || self.refresh
-                        || size != self.last_size
-                    {
-                        self.player.update_renderer();
+                    let changed =
+                        self.dirty.swap(false, Ordering::AcqRel) && self.player.update_renderer();
+                    if changed || self.refresh || size != self.last_size {
                         match output.draw(&self.player, size) {
                             Ok(image) => {
                                 if let Some(image) = image {
@@ -258,6 +297,59 @@ impl Preview {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(feature = "opengl")]
+#[derive(Default)]
+struct RedrawRetry {
+    next: Option<Instant>,
+    occluded: bool,
+}
+
+#[cfg(feature = "opengl")]
+impl RedrawRetry {
+    const INTERVAL: Duration = Duration::from_millis(125);
+
+    fn arm(&mut self, now: Instant) {
+        self.next.get_or_insert(now + Self::INTERVAL);
+    }
+
+    fn due(&mut self, now: Instant, pending: bool) -> bool {
+        if self.occluded || !pending {
+            self.next = None;
+            return false;
+        }
+        self.arm(now);
+        if self.next.is_some_and(|next| now >= next) {
+            self.next = Some(now + Self::INTERVAL);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(all(test, feature = "opengl"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redraw_retry_waits_for_an_unconsumed_visible_update() {
+        let start = Instant::now();
+        let interval = RedrawRetry::INTERVAL;
+        let mut state = RedrawRetry::default();
+        assert!(!state.due(start, false));
+        state.arm(start);
+        state.arm(start + interval / 2);
+        assert!(!state.due(start + interval / 2, true));
+        assert!(state.due(start + interval, true));
+        assert!(!state.due(start + interval, true));
+        state.occluded = true;
+        assert!(!state.due(start + interval * 2, true));
+        state.occluded = false;
+        assert!(!state.due(start + interval * 3, true));
+        assert!(!state.due(start + interval * 4, false));
+        assert_eq!(state.next, None);
     }
 }
 

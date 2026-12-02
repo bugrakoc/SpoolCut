@@ -1,6 +1,7 @@
 //! Native-window smoke tests and machine-readable benchmark hooks.
 
 use crate::{
+    Action,
     application::{App, event},
     process::Result,
     timing::Time,
@@ -244,15 +245,21 @@ impl Validation {
                         "PCM audio clock expected 48 kHz, got {rate:?}"
                     )));
                 }
+                if ui.get_total() != "00:04.000" {
+                    return Some(Err(format!(
+                        "HEVC source duration during playback: {}",
+                        ui.get_total()
+                    )));
+                }
                 event(
-                    "smoke_passed",
+                    "hevc_audio_clock",
                     &serde_json::json!({ "pcm_audio_clock_hz": rate,
                         "clip_transitions": app.transitions, "seeks_and_resizes": self.seeks.len(),
                         "frames_submitted": app.preview.borrow().frames, "playback_restarts": app.playback_restarts,
                         "renderer": app.preview.borrow().graphics
                     }),
                 );
-                return Some(Ok(()));
+                self.phase(7);
             }
             6 if self.phase_start.elapsed() >= Duration::from_secs(7) => {
                 return Some(Err(format!(
@@ -263,6 +270,120 @@ impl Validation {
                     app.preview.borrow().frames,
                     ui.get_status()
                 )));
+            }
+            7 if !app.playing => {
+                if let Err(error) = check_source_endpoint(app, "HEVC/PCM") {
+                    return Some(Err(error));
+                }
+                self.baseline_frames = app.preview.borrow().frames;
+                let scale = ui.window().scale_factor();
+                ui.window().set_size(PhysicalSize::new(
+                    (820.0 * scale).round() as u32,
+                    (500.0 * scale).round() as u32,
+                ));
+                self.phase(8);
+            }
+            8 if app.preview.borrow().frames > self.baseline_frames => {
+                if let Err(error) = check_pixels(app, "hevc-paused-after-resize") {
+                    return Some(Err(error));
+                }
+                // Select the existing AVC source rather than depending on the
+                // order of the IDs or probing another copy of the same path.
+                let avc = app.edit.sources.values().position(|source| {
+                    source
+                        .path
+                        .file_name()
+                        .is_some_and(|name| name == "avc-aac.mp4")
+                });
+                let Some(index) = avc else {
+                    return Some(Err("AVC fixture disappeared from the media bin".into()));
+                };
+                let weak = app.ui.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_source_selected(index as i32, false);
+                    }
+                });
+                self.baseline_restarts = app.playback_restarts;
+                self.phase(9);
+            }
+            9 if app.playback_restarts > self.baseline_restarts && ui.get_has_frame() => {
+                if ui.get_total() != "00:04.000"
+                    || ui.get_clock() != "00:00.000"
+                    || !ui.get_source_info().contains("AVC")
+                {
+                    return Some(Err(format!(
+                        "AVC source selection: {} / {} ({})",
+                        ui.get_clock(),
+                        ui.get_total(),
+                        ui.get_source_info()
+                    )));
+                }
+                app.toggle();
+                self.phase(10);
+            }
+            10 if !app.playing => {
+                if let Err(error) = check_source_endpoint(app, "AVC/AAC") {
+                    return Some(Err(error));
+                }
+                app.toggle();
+                self.phase(11);
+            }
+            11 if app.playing && app.position > Time::ZERO && app.position < Time::ONE => {
+                app.toggle();
+                self.phase(12);
+            }
+            12 => {
+                // Verify the real Slint pointer hit target after the layout settles.
+                let weak = app.ui.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_action(Action::Info);
+                        ui.set_diagnostics(
+                            "GPU diagnostic line with a full media-tool path\n"
+                                .repeat(60)
+                                .into(),
+                        );
+                    }
+                });
+                self.phase(13);
+            }
+            13 if ui.get_show_info() => {
+                let physical = ui.window().size();
+                let scale = ui.window().scale_factor();
+                let width = physical.width as f32 / scale;
+                let height = physical.height as f32 / scale;
+                let right = (width + 690.0_f32.min(width - 40.0)) / 2.0;
+                let bottom = (height + 425.0_f32.min(height - 40.0)) / 2.0;
+                let weak = app.ui.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let position = LogicalPosition::new(right - 29.0, bottom - 30.0);
+                        ui.window().dispatch_event(WindowEvent::PointerPressed {
+                            position,
+                            button: PointerEventButton::Left,
+                        });
+                        ui.window().dispatch_event(WindowEvent::PointerReleased {
+                            position,
+                            button: PointerEventButton::Left,
+                        });
+                    }
+                });
+                self.phase(14);
+            }
+            14 => {
+                if ui.get_show_info() {
+                    return Some(Err(
+                        "System Information Close button was not reachable".into()
+                    ));
+                }
+                event(
+                    "smoke_passed",
+                    &serde_json::json!({"source_eof_codecs": ["avc-aac", "hevc-pcm"],
+                    "system_information_close": true, "scale": ui.window().scale_factor(),
+                    "frames_submitted": app.preview.borrow().frames}),
+                );
+                return Some(Ok(()));
             }
             _ => {}
         }
@@ -352,6 +473,27 @@ impl Validation {
         }
         None
     }
+}
+
+fn check_source_endpoint(app: &App, name: &str) -> Result<()> {
+    let ui = app.ui.upgrade().ok_or("Window closed")?;
+    if app.position != Time::integer(4)
+        || ui.get_clock() != "00:04.000"
+        || ui.get_total() != "00:04.000"
+        || !ui.get_has_frame()
+    {
+        return Err(format!(
+            "{name} endpoint: {} / {}, frame {}",
+            ui.get_clock(),
+            ui.get_total(),
+            ui.get_has_frame()
+        ));
+    }
+    event(
+        "source_eof",
+        &serde_json::json!({"fixture": name, "seconds": 4}),
+    );
+    Ok(())
 }
 
 fn check_pixels(app: &App, name: &str) -> Result<()> {

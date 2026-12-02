@@ -324,12 +324,11 @@ impl Player {
         }
     }
 
-    pub fn update_renderer(&self) {
-        if let Some(context) = self.render {
-            unsafe {
-                (self.api.render_update)(context.as_ptr());
-            }
-        }
+    pub fn update_renderer(&self) -> bool {
+        // MPV_RENDER_UPDATE_FRAME is bit zero. The caller handles forced
+        // refresh and target resize independently of an mpv frame update.
+        self.render
+            .is_some_and(|context| unsafe { (self.api.render_update)(context.as_ptr()) & 1 != 0 })
     }
 
     fn draw(&self, params: &mut [Param]) -> Result<(), String> {
@@ -396,6 +395,10 @@ impl Player {
         );
         if let Some(end) = end {
             options.push_str(&format!(",end={end:.9}"));
+        } else {
+            // A source-only preview can keep its last frame for paused resize.
+            // Timeline loads still end normally so the next clip can start.
+            options.push_str(",keep-open=yes");
         }
         self.command_with_id(1, &["loadfile", &path, "replace", "-1", &options])
     }
@@ -430,6 +433,21 @@ impl Player {
             })
             .ok()?;
         Some(value)
+    }
+
+    pub fn source_eof(&self) -> bool {
+        let mut value: c_int = 0;
+        self.api
+            .check(unsafe {
+                (self.api.property)(
+                    self.handle.as_ptr(),
+                    c"eof-reached".as_ptr(),
+                    3,
+                    std::ptr::from_mut(&mut value).cast(),
+                )
+            })
+            .is_ok()
+            && value != 0
     }
 
     #[cfg(feature = "diagnostics")]

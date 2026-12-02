@@ -53,7 +53,7 @@ fn run_gui(run: Run, gui: Gui, video: VideoMode) -> process::Result<bool> {
         use slint::winit_030::winit::platform::{
             wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11,
         };
-        let id = "io.github.bugrakoc.SpoolCut.SlintPrototype";
+        let id = "io.github.bugrakoc.SpoolCut.SlintPrototypeV2";
         WindowAttributesExtX11::with_name(
             WindowAttributesExtWayland::with_name(attributes, id, ""),
             id,
@@ -161,6 +161,10 @@ fn entry(args: &[OsString]) -> process::Result<()> {
                 "SpoolCut Rust + Slint Prototype {}",
                 env!("CARGO_PKG_VERSION")
             );
+            return Ok(());
+        }
+        Some("--source-revision") => {
+            println!("{}", env!("SPOOLCUT_SLINT_SOURCE_ID"));
             return Ok(());
         }
         Some("--inspect") => {

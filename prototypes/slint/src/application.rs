@@ -252,6 +252,14 @@ impl App {
                 return EventResult::Propagate;
             };
             match event {
+                #[cfg(feature = "opengl")]
+                WindowEvent::Occluded(occluded) => {
+                    let app = app.borrow();
+                    app.preview.borrow_mut().set_occluded(*occluded);
+                    if !occluded {
+                        app.update_preview();
+                    }
+                }
                 WindowEvent::DroppedFile(path) => {
                     // Winit delivers individual drops. Coalesce a burst so a
                     // multi-selection goes through one bounded probe task.
@@ -275,6 +283,10 @@ impl App {
                     if event.state == ElementState::Pressed && !event.repeat =>
                 {
                     let action = if ui.get_show_info() {
+                        if event.logical_key == Key::Named(NamedKey::Tab) {
+                            ui.invoke_cycle_info_focus();
+                            return EventResult::PreventDefault;
+                        }
                         (event.logical_key == Key::Named(NamedKey::Escape))
                             .then_some(Action::DismissInfo)
                     } else {
@@ -567,6 +579,25 @@ impl App {
         self.spans.last().map_or(Time::ZERO, |span| span.end)
     }
 
+    fn preview_media(&self) -> Option<&media::Media> {
+        let id = self
+            .active
+            .as_ref()
+            .map(|active| &active.source)
+            .or(self.selected_source.as_ref())?;
+        self.edit.sources.get(id)?.media.as_deref()
+    }
+
+    fn displayed_duration(&self) -> Time {
+        if self.edit.sequence.clips.is_empty() {
+            self.preview_media()
+                .and_then(media::Media::duration)
+                .unwrap_or(Time::ZERO)
+        } else {
+            self.duration()
+        }
+    }
+
     fn max_scroll(&self) -> f64 {
         (self.duration().seconds() * self.view.scale - self.view.width).max(0.0)
     }
@@ -685,7 +716,7 @@ impl App {
             .sequence
             .spans(&self.edit.sources)
             .unwrap_or_default();
-        self.position = self.position.clamp(Time::ZERO, self.duration());
+        self.position = self.position.clamp(Time::ZERO, self.displayed_duration());
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -753,23 +784,18 @@ impl App {
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
+        self.display_clock(&ui);
+        ui.set_source_info(
+            self.preview_media()
+                .map_or_else(SharedString::default, |media| media.label().into()),
+        );
+        ui.set_total(clock(self.displayed_duration()).into());
+        ui.set_playing(self.playing);
+    }
+
+    fn display_clock(&self, ui: &Editor) {
         ui.set_playhead(self.view.x(self.position) as f32);
         ui.set_clock(clock(self.position).into());
-        let source = self
-            .active
-            .as_ref()
-            .and_then(|active| self.edit.sources.get(&active.source));
-        let media = source.and_then(|source| source.media.as_ref());
-        ui.set_source_info(media.map_or_else(SharedString::default, |media| media.label().into()));
-        ui.set_total(
-            clock(if self.edit.sequence.clips.is_empty() {
-                media.and_then(|m| m.duration()).unwrap_or(Time::ZERO)
-            } else {
-                self.duration()
-            })
-            .into(),
-        );
-        ui.set_playing(self.playing);
     }
 
     fn select_source(&mut self, index: usize, append: bool) {
@@ -1202,10 +1228,11 @@ impl App {
                 self.status(error);
             }
         } else if self.edit.sequence.clips.is_empty() {
-            let result = if self
-                .active
-                .as_ref()
-                .is_some_and(|active| active.loaded && active.clip.is_none())
+            let result = if self.position < self.displayed_duration()
+                && self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.loaded && active.clip.is_none())
             {
                 self.preview.borrow().player.pause(false)
             } else {
@@ -1244,6 +1271,8 @@ impl App {
             return;
         };
         self.finish_task();
+        #[cfg(feature = "opengl")]
+        self.preview.borrow_mut().retry_redraw(&ui);
         if self.first_ready.is_none() {
             let preview = self.preview.borrow();
             if preview.ready() && display_backend(&ui) != "window pending" {
@@ -1297,6 +1326,7 @@ impl App {
         if !self.playing && events.is_empty() {
             return;
         }
+        let state_changed = !events.is_empty();
         for notice in events {
             match notice {
                 Notice::Started(entry) => {
@@ -1349,6 +1379,18 @@ impl App {
         if self.playing && self.active.as_ref().is_some_and(|active| active.loaded) {
             let preview = self.preview.borrow();
             let player = &preview.player;
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.clip.is_none())
+                && player.source_eof()
+            {
+                drop(preview);
+                self.position = self.displayed_duration();
+                self.playing = false;
+                self.display_position();
+                return;
+            }
             if let Some(time) = player.number(c"time-pos") {
                 let time = Time::new((time * 1_000_000.0).round() as i64, 1_000_000).unwrap();
                 self.position = self
@@ -1382,10 +1424,15 @@ impl App {
                 .max_av_sync
                 .max(player.number(c"avsync").unwrap_or(0.0).abs());
         }
-        self.display_position();
+        if state_changed {
+            self.display_position();
+        } else {
+            self.display_clock(&ui);
+        }
     }
 
     fn advance(&mut self) {
+        let end = self.displayed_duration();
         let active = self.active.take();
         if self.playing
             && let Some(id) = active.and_then(|active| active.clip)
@@ -1401,7 +1448,9 @@ impl App {
                 self.seek(next.start, false);
                 return;
             }
-            self.position = self.duration();
+        }
+        if self.playing {
+            self.position = end;
         }
         self.playing = false;
     }
