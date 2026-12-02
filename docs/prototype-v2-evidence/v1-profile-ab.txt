@@ -1,0 +1,117 @@
+mode=intel profile=default
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 19: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 20: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 23: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 42: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 43: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 46: invalid constant used : sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 68: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 69: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 72: invalid constant used : serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 88: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 89: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 92: invalid constant used : emoji
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 108: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 109: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 112: invalid constant used : math
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 120: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 121: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 124: invalid constant used : system-ui
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 132: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 133: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 136: invalid constant used : cursive
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 144: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 145: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 148: invalid constant used : fantasy
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 156: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 157: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 160: invalid constant used : ui-sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 168: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 169: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 172: invalid constant used : ui-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 180: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 181: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 184: invalid constant used : ui-monospace
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 192: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 193: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 196: invalid constant used : ui-rounded
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 204: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 205: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 208: invalid constant used : fangsong
+Fontconfig warning: "/etc/fonts/conf.d/48-spacing.conf", line 14: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 10: invalid constant used : serif
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 18: invalid constant used : sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 26: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 34: invalid constant used : emoji
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 42: invalid constant used : math
+Cannot load libcuda.so.1
+{"data":{"backend":"Wayland","decode":"cpu","mpv_api":"2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (Mesa Intel(R) HD Graphics 3000 (SNB GT2) / OpenGL ES 3.0 Mesa 26.2.8) | libmpv OpenGL video","time_ms":2025},"event":"renderer"}
+{"data":{"ao":"null","correct-downscaling":"yes","cscale":"","deband":"no","dither-depth":"auto","dscale":"hermite","fbo-format":"auto","gpu-dumb-mode":"auto","hwdec":"no","interpolation":"no","linear-downscaling":"yes","scale":"lanczos","sigmoid-upscaling":"yes","target-peak":"auto","target-prim":"auto","target-trc":"auto","tone-mapping":"auto","vd-lavc-threads":"0","video-sync":"audio","video-timing-offset":"0.000000"},"event":"mpv_effective_options"}
+{"data":{"mpv_render_callbacks":1,"phase":"startup","samples":{"femtovg_before_rendering":{"bytes":0,"calls":1,"max_ns":0,"total_ns":0},"gl_texture_storage":{"bytes":1088652,"calls":1,"max_ns":0,"total_ns":0},"mpv_client_init":{"bytes":0,"calls":1,"max_ns":6173111,"total_ns":6173111},"mpv_library_load":{"bytes":0,"calls":1,"max_ns":736271372,"total_ns":736271372},"mpv_render":{"bytes":0,"calls":1,"max_ns":993691,"total_ns":993691},"mpv_render_context_create":{"bytes":0,"calls":1,"max_ns":995304079,"total_ns":995304079},"preview_redraw_request":{"bytes":0,"calls":3,"max_ns":0,"total_ns":0},"slint_backend_select":{"bytes":0,"calls":1,"max_ns":63813019,"total_ns":63813019},"slint_component_create":{"bytes":0,"calls":1,"max_ns":6984002,"total_ns":6984002},"timeline_geometry":{"bytes":0,"calls":7,"max_ns":36475,"total_ns":118233},"ui_playback_properties":{"bytes":0,"calls":7,"max_ns":13015,"total_ns":23729}}},"event":"diagnostics"}
+{"data":{"elapsed_ms":1215,"viewport":[771.0,353.0]},"event":"idle_start"}
+{"data":{"mpv_render_callbacks":0,"phase":"empty_idle","samples":{"preview_redraw_request":{"bytes":0,"calls":1,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":1,"max_ns":0,"total_ns":0}}},"event":"diagnostics"}
+{"data":{},"event":"probe_start"}
+{"data":{"elapsed_ms":292.873204},"event":"source_probe"}
+{"data":{"mpv_render_callbacks":2,"phase":"probe_and_first_picture_ready","samples":{"preview_redraw_request":{"bytes":0,"calls":2,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":2,"max_ns":0,"total_ns":0},"timeline_geometry":{"bytes":0,"calls":1,"max_ns":63991,"total_ns":63991},"ui_playback_properties":{"bytes":0,"calls":5,"max_ns":69533,"total_ns":147570}}},"event":"diagnostics"}
+{"data":{"requested_seconds":9.0},"event":"play_start"}
+{"data":{"mpv_render_callbacks":43,"phase":"playback","samples":{"preview_redraw_request":{"bytes":0,"calls":43,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":43,"max_ns":0,"total_ns":0},"timeline_geometry":{"bytes":0,"calls":1,"max_ns":70746,"total_ns":70746},"ui_playback_properties":{"bytes":0,"calls":337,"max_ns":100619,"total_ns":10821236}}},"event":"diagnostics"}
+{"data":{"elapsed_ms":9001,"frame_submissions":0,"libmpv_frame_drop_count":185.0,"max_sampled_avsync_seconds":0.14210062662760548,"position_seconds":7.708333333333333},"event":"play_end"}
+status=124
+mode=intel profile=fast
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 19: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 20: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 23: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 42: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 43: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 46: invalid constant used : sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 68: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 69: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 72: invalid constant used : serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 88: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 89: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 92: invalid constant used : emoji
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 108: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 109: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 112: invalid constant used : math
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 120: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 121: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 124: invalid constant used : system-ui
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 132: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 133: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 136: invalid constant used : cursive
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 144: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 145: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 148: invalid constant used : fantasy
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 156: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 157: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 160: invalid constant used : ui-sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 168: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 169: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 172: invalid constant used : ui-serif
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 180: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 181: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 184: invalid constant used : ui-monospace
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 192: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 193: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 196: invalid constant used : ui-rounded
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 204: invalid attribute 'xsi:nil'
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 205: invalid constant used : 
+Fontconfig warning: "/etc/fonts/conf.d/48-guessfamily.conf", line 208: invalid constant used : fangsong
+Fontconfig warning: "/etc/fonts/conf.d/48-spacing.conf", line 14: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 10: invalid constant used : serif
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 18: invalid constant used : sans-serif
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 26: invalid constant used : monospace
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 34: invalid constant used : emoji
+Fontconfig warning: "/etc/fonts/conf.d/49-sansserif.conf", line 42: invalid constant used : math
+Cannot load libcuda.so.1
+{"data":{"backend":"Wayland","decode":"cpu","mpv_api":"2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (Mesa Intel(R) HD Graphics 3000 (SNB GT2) / OpenGL ES 3.0 Mesa 26.2.8) | libmpv OpenGL video","time_ms":431},"event":"renderer"}
+{"data":{"ao":"null","correct-downscaling":"no","cscale":"","deband":"no","dither-depth":"auto","dscale":"bilinear","fbo-format":"auto","gpu-dumb-mode":"auto","hwdec":"no","interpolation":"no","linear-downscaling":"no","scale":"bilinear","sigmoid-upscaling":"no","target-peak":"auto","target-prim":"auto","target-trc":"auto","tone-mapping":"auto","vd-lavc-threads":"0","video-sync":"audio","video-timing-offset":"0.000000"},"event":"mpv_effective_options"}
+{"data":{"mpv_render_callbacks":1,"phase":"startup","samples":{"femtovg_before_rendering":{"bytes":0,"calls":1,"max_ns":0,"total_ns":0},"gl_texture_storage":{"bytes":1088652,"calls":1,"max_ns":0,"total_ns":0},"mpv_client_init":{"bytes":0,"calls":1,"max_ns":6364043,"total_ns":6364043},"mpv_library_load":{"bytes":0,"calls":1,"max_ns":202591877,"total_ns":202591877},"mpv_render":{"bytes":0,"calls":1,"max_ns":1007142,"total_ns":1007142},"mpv_render_context_create":{"bytes":0,"calls":1,"max_ns":1324464,"total_ns":1324464},"preview_redraw_request":{"bytes":0,"calls":4,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":1,"max_ns":0,"total_ns":0},"slint_backend_select":{"bytes":0,"calls":1,"max_ns":52176336,"total_ns":52176336},"slint_component_create":{"bytes":0,"calls":1,"max_ns":3564890,"total_ns":3564890},"timeline_geometry":{"bytes":0,"calls":7,"max_ns":25815,"total_ns":83740},"ui_playback_properties":{"bytes":0,"calls":7,"max_ns":2405,"total_ns":10122}}},"event":"diagnostics"}
+{"data":{"elapsed_ms":170,"viewport":[771.0,353.0]},"event":"idle_start"}
+{"data":{"mpv_render_callbacks":0,"phase":"empty_idle","samples":{}},"event":"diagnostics"}
+{"data":{},"event":"probe_start"}
+{"data":{"elapsed_ms":278.183494},"event":"source_probe"}
+{"data":{"mpv_render_callbacks":2,"phase":"probe_and_first_picture_ready","samples":{"preview_redraw_request":{"bytes":0,"calls":2,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":2,"max_ns":0,"total_ns":0},"timeline_geometry":{"bytes":0,"calls":1,"max_ns":46701,"total_ns":46701},"ui_playback_properties":{"bytes":0,"calls":5,"max_ns":45433,"total_ns":121560}}},"event":"diagnostics"}
+{"data":{"requested_seconds":9.0},"event":"play_start"}
+{"data":{"mpv_render_callbacks":43,"phase":"playback","samples":{"preview_redraw_request":{"bytes":0,"calls":43,"max_ns":0,"total_ns":0},"render_callback_ui_dispatch":{"bytes":0,"calls":43,"max_ns":0,"total_ns":0},"timeline_geometry":{"bytes":0,"calls":1,"max_ns":67473,"total_ns":67473},"ui_playback_properties":{"bytes":0,"calls":336,"max_ns":125989,"total_ns":11078851}}},"event":"diagnostics"}
+{"data":{"elapsed_ms":9015,"frame_submissions":0,"libmpv_frame_drop_count":185.0,"max_sampled_avsync_seconds":0.15261768595380065,"position_seconds":7.708333333333333},"event":"play_end"}

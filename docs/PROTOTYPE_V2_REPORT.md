@@ -1,0 +1,314 @@
+# SpoolCut Rust + Slint prototype V2
+
+## Executive summary
+
+V2 fixes the source-only EOF display and System Information layout,
+adds a bounded retry for pending OpenGL frames, and selects software video
+automatically when Mesa reports llvmpipe. Software rendering remains
+available independently for both the GUI and the video. The exact editing
+model and verified stream-copy export remain in use.
+
+The local export reproduced all 96 compressed packets and decoded frames
+for the four-second demonstration. The packaged regression also checks
+source hashes and destination preservation. AVC/AAC and HEVC/PCM reached
+their exact source-only endpoints in software smoke, including paused resize.
+
+The accelerated 4K gap largely follows libmpv rendering settings. Matching
+Qt's `fast` profile in a separate build cut Intel drops from 109–111 to
+10–12 and Nouveau drops from 140 to 2. The profile also changes scaling
+and other image-processing settings. V2 uses the existing quality settings.
+Forced OpenGL video still has a reproducible llvmpipe failure. Native
+Windows 11 and RTX 4070 Ti validation require the external machines.
+
+## Baselines and environment
+
+| Candidate | Distribution revision | Linux AppImage SHA-256 | Windows ZIP SHA-256 |
+| --- | --- | --- | --- |
+| Qt 0.6.0 | `2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6` | `015744356feb8ce96f3810bfae7b75a8151aa5d196432a431c012b45d2949c8d` | `19cb75bbe4c0a913c932467cff5a7aca4ea00aa853784e44b2423b6f275fceb3` |
+| Slint V1 | `757196c4f4fc5f36b8ac8af3cc886180dc25b220` | `877d4e23052338e91e6bcd156ee04ed9cc651885895d93cef21bbee2946f9ab5` | `d1659f49addaae84268261ed7e7b88b8d242ca1c4afd78424e5e7f1216a32d5c` |
+| egui V1 | `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5` | `e041c20fe8fd1ab68d4c78e40fab0c1236179cfae5c2f31870a1f65e165eb2d9` | `4abb484de865df390a2e5aaa73581460633ad5ea4b0c18a9b48c53f70a7b7015` |
+
+The V1 handoff is `1c2760db5d2c1603ba081c551dedf142f320951c`.
+The application and workflow sources at that handoff match the V1 binary
+candidate. The local package hashes match the handoff records. The
+[Slint V1 workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/46747866796)
+and [egui V1 workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301)
+succeeded at their distribution revisions. The original corresponding
+sources and inventories are recorded with the
+[V1 package hashes](prototype-evidence/verified-package-checksums.json).
+
+Fedora 45 ran on an Intel i7-2630QM with eight logical CPUs, 7.6 GiB
+reported RAM, and a SATA SSD. The machine was on AC with SELinux enforcing.
+KWin 6.8.3 used native Wayland. The laptop has Intel HD 3000 with i915 and
+GT 540M with Nouveau. The V1 package and local V2 tests used Debian FFmpeg
+7.1.5 and libmpv API 2.5. The V1 trials logged a 771 × 353 preview, CPU
+decoding and null audio. Separate isolated KWin Wayland and Xvfb X11
+sessions were used for renderer and native-interaction checks. The three
+Windows comparison files were absent in the approved workspaces.
+[Environment inventory](prototype-v2-evidence/environment.txt),
+[package identities](prototype-v2-evidence/baseline-identities.txt),
+[fixture hashes](prototype-v2-evidence/fixture-sha256.txt).
+
+## Architecture and defect investigation
+
+| Issue | Finding | Correction and confidence |
+| --- | --- | --- |
+| WIN-SLINT-001 | EOF cleared the active libmpv entry, and the source duration label depended on that entry. The source branch also lacked an exact endpoint assignment. | Source metadata supplies the duration. Source-only loads retain the last decoded frame and EOF sets the exact endpoint from the inspected source clock. Timeline clips continue their ordinary end-file transition. Both codecs passed on Linux. |
+| WIN-SLINT-002 | The Close control used free positioning with a minimum width. Parent layout could extend its hit region beyond the panel. | A bounded footer lays out the selectable diagnostics and Close button. The text remains scrollable and Tab switches between text and Close. Escape dismisses the panel. Native smoke reached the Close hit target at 100% and 150% scale. |
+| Untouched video and resize-only refresh | One instrumented physical Wayland V1 trial submitted 43 preview redraw requests during nine wall-clock seconds while the position reached 7.708 s. FemtoVG entered no render-notifier phases in that window. | Redraw requests are coalesced, and an unconsumed OpenGL update can be retried at the Winit boundary every 125 ms while visible. This addresses a missed repaint request. The trace cannot identify why Winit supplied no redraw, and the RTX failure remains pending. |
+| Forced OpenGL on Mesa llvmpipe | Both V1 and V2 repeatedly failed the existing forced OpenGL smoke on Fedora Mesa 26.2.8. The failures included no playback restart after a seek/resize burst and incorrect or absent preview pixels. V1 also recorded this class of failure under Debian Mesa 25.0.7. | The mixed path passed. V2 automatically selects it on llvmpipe. Forced OpenGL still returns an actual failure on the affected configuration. The driver or renderer-integration root cause remains open. |
+
+Slint 1.19.1 exposes `NativeOpenGL` inside the notifier. libmpv and
+FemtoVG use that context on the UI thread. The libmpv callback only
+marks an update atomically and queues a Slint event. The notifier takes
+that flag before reading libmpv's update bits. It reuses the preview
+texture at a stable size and releases the render context and texture in
+the original context at teardown. V2 retries through Winit when a frame
+remains outstanding. The retry still respects Winit's Wayland wait for a
+compositor frame callback. No full-speed repaint loop was added.
+[Pinned Slint API](https://docs.rs/slint/1.19.1/slint/struct.Window.html),
+[pinned libmpv API](https://github.com/mpv-player/mpv/blob/v0.40.0/include/mpv/render.h),
+[physical V1 stall trace](prototype-v2-evidence/v1-profile-ab.txt),
+[local forced-OpenGL repeats](prototype-v2-evidence/llvmpipe-local-repeats.txt).
+
+The unsafe boundary remains in the libmpv ABI and the current-context
+OpenGL adapter. The EOF reader requests `MPV_FORMAT_FLAG` into a C `int`
+on the client-owning thread. Diagnostic strings use libmpv's returned
+string pointer and are copied and freed through the same library. The
+GL loader uses Slint's resolver while `NativeOpenGL` is current. Frame
+buffer recycling uses Slint's safe copy-on-write API.
+
+The native X11 regression reads frame numbers embedded in the footage
+and a separate timeline playhead in the editor at 12 Hz. It verifies
+progress across three joins, pointer movement, resize, pause, paused
+resize, resume and seek. The V2 software run found no qualifying freeze.
+The forced llvmpipe run returned one frame identity and one picture patch
+while the playhead advanced through more than twelve seconds. The
+automatic llvmpipe smoke passed end to end on the same host.
+Frame submissions and sparse screenshots cannot count all displayed or
+dropped frames. [V1 numbered footage samples](prototype-v2-evidence/v1-numbered-x11.jsonl),
+[V2 software samples](prototype-v2-evidence/candidate-numbered-x11-software.jsonl),
+[forced llvmpipe samples](prototype-v2-evidence/candidate-numbered-x11-opengl.jsonl),
+[automatic llvmpipe smoke](prototype-v2-evidence/candidate-smoke-auto.txt).
+
+## Effective libmpv settings and legacy graphics
+
+| Setting | Qt profile and overrides | Slint default | Slint `fast` diagnostic |
+| --- | --- | --- | --- |
+| Decode | CPU, `hwdec=no` | CPU, `hwdec=no` | CPU, `hwdec=no` |
+| Upscale and downscale | `bilinear` and `bilinear` | `lanczos` and `hermite` | `bilinear` and `bilinear` |
+| Correct and linear downscaling | Off | On | Off |
+| Sigmoid upscaling | Off | On | Off |
+| Chroma scale | libmpv default | empty override, inherits renderer default | empty override |
+| Deband and interpolation | No explicit override | Off | Off |
+| Timing | Audio sync, normal timing offset and nonblocking render | Audio sync, explicit zero timing offset and nonblocking render | Same as Slint |
+| Output | Qt widget FBO, internal format unspecified in the render parameter | Offscreen RGBA8, borrowed by FemtoVG | Same as Slint |
+| Color | Profile disables dithering and HDR peak computation. Automatic output primaries and transfer apply unless overridden. | Automatic target primaries and transfer, automatic dithering depth and `fbo-format=auto` | Pinned `fast` overrides plus the same target and FBO arrangement |
+
+The egui V1 adapter also uses CPU decode and the standard libmpv scaling
+defaults. Its original accelerated counter target was 806 × 397. Slint
+used the 771 × 353 target for this experiment. Qt and Slint both asked
+libmpv for a nonblocking render. There is no application-side GL readback
+in the normal Slint playback path, and neither this implementation nor
+Qt's adapter explicitly calls `glFinish` for each frame. Compositor wait,
+driver work and GPU execution remain distinct from measured call times.
+[Qt 0.6.0 preview source](https://github.com/bugrakoc/SpoolCut/blob/2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6/cpp/desktop/preview.cpp),
+[libmpv `fast` definition](https://github.com/mpv-player/mpv/blob/v0.40.0/etc/builtin.conf).
+
+| 4K HEVC Main 10, nine wall-clock seconds | Qt 0.6.0 prior | egui V1 prior | Slint V1 local released binary | V1 diagnostic default → `fast` | V2 diagnostic default |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Intel HD 3000 OpenGL | 0 | 105 | 118–120 | 109–111 → 10–12 | 108–111 |
+| GT 540M Nouveau OpenGL | 0 | 145 | 143–144 | 140 → 2 | 139–142 |
+| Software video | 0 | 0 | 1–2 | 1 → 1 | 1–2 |
+
+The Qt counts use the reference release and observer from the V1
+comparison. The A/B trials alternated `default`, `fast`, `fast`, `default`
+with the same media and isolated Wayland session. The reference Qt run
+reached about 9 s of source time. Instrumented Slint reached about 8.0–8.5 s,
+so the counts also reflect different source time covered. V1 did not
+sample decoder drops. V2 measured zero decoder drops across the software,
+Intel and Nouveau 1080p and 4K trials. [Raw released V1 trials](prototype-v2-evidence/v1-renderer-benchmark.txt),
+[isolated V1 option and profile samples](prototype-v2-evidence/v1-profile-isolated-wayland.txt),
+[isolated V2 profiling and counter data](prototype-v2-evidence/candidate-profile-isolated-wayland.txt),
+[egui comparison and Qt reference trials](https://github.com/bugrakoc/SpoolCut/blob/prototype/rust-egui/docs/PROTOTYPE_REPORT.md).
+
+## Optimization ledger
+
+| Change | Evidence before | Correction | Correctness and maintenance | Commit |
+| --- | --- | --- | --- | --- |
+| Repaint delivery | V1 had a pending-update interval with callbacks and requests but no notifier work. | Handle the returned frame flag, independently retain resize refresh, and retry outstanding work through Winit. | Keeps the single UI-thread render context and limits repeated requests. The native compositor can still defer delivery. | `b7079e1` |
+| Source EOF and modal layout | Active-entry loss explained the duration reset. The free-positioned button reproduced the layout risk. | Keep the inspected source endpoint and retained picture. Constrain the diagnostics footer and focus transitions. | Exact source time remains authoritative. Native smoke covers both codecs, resize and pointer hit target. | `b7079e1`, `74f51a1` |
+| Software picture ownership | V1 allocated one RGB image per frame on top of its aligned staging buffer. | Reuse two Slint-owned buffers with copy-on-write protection. Count allocations and RGB copy bytes in diagnostics. | Keeps the same pitch, channel conversion, image size and renderer independence. Peak ownership can include one additional RGB image. | `74f51a1` |
+| Playback properties | V1 formatted source metadata and polled drop/A/V statistics on ordinary clock ticks. | Update changing clock properties separately and collect drop/A/V counters during benchmark runs. Coalesce resize-driven model updates. | The editing model and per-clip exact PTS mapping remain authoritative. Geometry updates follow edits and layout changes. | `74f51a1` |
+| Mesa software OpenGL | Forced video failed V1/V2 on local llvmpipe. Software video with a FemtoVG GUI passed. | Select software video automatically when the GL renderer reports llvmpipe. | Uses the existing supported fallback with the same viewport. Forced OpenGL remains testable and can fail. | `cdcf871` |
+| Qt `fast` preset | Repeated profile comparison showed a large drop reduction with different scaling and HDR options. | Retained only as a diagnostic experiment. | Preserves the default render quality and reduces platform-specific overrides. | `1a37b08` |
+
+In one matched software 4K profile, V1 allocated 209 RGB images and copied
+170,646,201 bytes during playback. V2 reused existing slots across 197
+frames, with zero new RGB image allocations or copy-on-write clones and
+160,848,333 bytes copied. The different frame counts explain the total
+byte difference. The conversion still writes 816,489 bytes per frame.
+Allocation plus conversion averaged 0.83 ms per frame in V1 and 0.37 ms
+in V2. The aligned input buffer kept its existing bounds and alignment.
+V1 updated the full playback property set 348 times in the example.
+V2 updated the full set seven times, with 334 lightweight clock updates.
+Timeline geometry ran once in each playback window.
+
+For the same software profiles, backend selection took about 46–48 ms,
+Slint component creation 3–7 ms, loading libmpv 136–138 ms, creating the
+client 6 ms, and creating its software context 9–10 ms. These are local
+CPU-side scopes with warm or prevailing caches. Media probing is a
+worker duration recorded separately. The timing to a visible picture
+comes from the external X11 capture. V2 made no idle redraw retries in
+the measured intervals. It made 1–2 retries per 4K Intel run and 49–51
+per 4K Nouveau run, where pending frame delivery was slower. Average
+CPU-side time inside libmpv per V2 4K draw was about 13 ms on Intel and
+14 ms on Nouveau. GPU synchronization and exact compositor presentation
+latency require an external GPU trace.
+
+## Tests, startup, build and distribution
+
+The same Linux Xvfb display and AVC/AAC fixture were used for each
+candidate, with matched 771 × 353 preview targets, CPU decode, software
+video and null audio. Slint V1 and Qt used their released AppDirs. V2
+used the local candidate binary with the same bundled Slint V1 runtime.
+The order rotated between three 20-second playback trials per editor.
+The startup median uses five repeat launches. The first launch occurred
+under the prevailing cache conditions.
+
+| Metric | Qt 0.6.0 | Slint V1 | Slint V2 local |
+| --- | ---: | ---: | ---: |
+| First observed startup | 743 ms | 365 ms | 258 ms |
+| Repeat startup | 256 ms | 258 ms | 258 ms |
+| First sampled picture, six trials | 1,071 ms | 756 ms | 721 ms |
+| Empty idle CPU, one-core normalization | 0.00% | 0.48% | 0.48% |
+| Empty idle PSS | 74.7 MiB | 71.4 MiB | 71.9 MiB |
+| Loaded idle CPU | 1.53% | 0.48% | 0.95% |
+| Loaded idle PSS | 172.5 MiB | 158.1 MiB | 157.8 MiB |
+| Playback CPU | 142.3% | 142.2% | 137.4% |
+| Playback PSS | 193.6 MiB | 172.6 MiB | 172.0 MiB |
+| Peak sampled playback RSS | 198.6 MiB | 177.3 MiB | 177.8 MiB |
+| Changed playback samples | 57 / 57 | 57 / 57 | 57 / 57 |
+
+V2 used 3.3% less playback CPU than V1 in this run and its median first
+picture arrived 35 ms sooner. The first-picture ranges overlap. Loaded
+idle CPU varied from zero to 3.8% in V2. The median difference of 0.48
+percentage points is near the resolution of one-second process ticks.
+Longer idle sampling would be needed to attribute the difference.
+[Paired conditions](prototype-v2-evidence/conditions.json),
+[raw resource and latency data](prototype-v2-evidence/measurements.csv).
+
+The first verified target trial measured seek medians of 53.36 ms for
+Qt, 47.00 ms for V1 and 47.62 ms for V2. The timeline Ctrl+wheel medians
+were 37.52 ms, 34.20 ms and 42.51 ms respectively. Each median covers five
+native inputs. The 24% V2 zoom difference triggered a second trial with
+the Slint candidate order reversed. The seek target is a settled picture
+patch established by repeating the same keyframe sequence.
+[Verified seek and zoom samples](prototype-v2-evidence/verified-seek-zoom.json).
+
+A five-repeat native trim measured mouse release to the clip boundary
+at the expected fitted timeline coordinate. The median was 28.51 ms in
+V1 and 26.82 ms in V2. Undo restored the original repeated-source clips
+between inputs. [Trim latency samples](prototype-v2-evidence/trim-latency.json).
+
+The local release was compiled with the candidate revision embedded and
+Rust 1.100.1. Default tests passed 15 cases and the software-only variant
+passed 14. Clippy passed for default, software-only and diagnostics.
+The differential oracle covers CFR, VFR, shortened tail and source
+boundaries against the production Qt CLI. The exporter verifies packet
+hashes, decoded frames, DTS, PTS, durations and no-clobber publication.
+[Local candidate build and tests](prototype-v2-evidence/candidate-local-checks.txt),
+[Qt differential evidence](prototype-v2-evidence/v2-production-oracle.json),
+[local export verification](prototype-v2-evidence/v2-local-export.json).
+The production Core CTest oracle passed all 16 scenarios, including
+AVC, HEVC Main 10, VFR, short tail, PCM, cancellation and retiming.
+Native X11 focus, diagnostics copy, Tab followed by Return, and Escape
+also passed. [Qt Core CTest output](prototype-v2-evidence/qt-production-ctest.txt),
+[native dialog keys](prototype-v2-evidence/candidate-native-modal-keys.jsonl).
+
+The initial warm-cache release rebuild with code and UI changes took
+28.06 s, with 706,440 KiB maximum per-process RSS. The unchanged rebuild
+took 0.61 s. The earlier controlled V1 study had a 624.94 s clean build,
+23.45 s incremental preview rebuild, 24.89 s UI-only rebuild and 0.64 s
+median no-change build. The V2 warm rebuild changed more than one file.
+The different change sizes limit the incremental build comparison.
+The build retains optimization level 2, the locked Cargo graph and Slint's
+accessibility and platform dialog features.
+
+## Maintainability exercise
+
+The Fit/Restore Zoom exercise used a disposable snapshot at `74f51a1`.
+It added 41 lines and replaced two across `src/edit.rs`,
+`src/application.rs` and `ui/editor.slint`, including the model test.
+The model stores the two manual view values and clamps saved scroll
+against the edited duration. The Slint changes were a boolean property,
+a generated setter and a conditional caption on the existing action.
+The first focused test build took 15.93 s and the release rebuild took
+28.49 s. No compiler or API corrections or maintainer intervention were
+required. Native X11 pointer input fitted the timeline and Return
+restored the previously scrolled view. Start to final native check was
+22 wall-clock minutes, including time spent waiting for other tests,
+within the 45-minute active-work timebox. The distribution excludes the
+experiment. [Change inventory](prototype-v2-evidence/fit-restore-experiment.json),
+[build and model test](prototype-v2-evidence/fit-restore-build-and-test.txt),
+[native pointer and keyboard result](prototype-v2-evidence/fit-restore-native.jsonl).
+
+## Distribution and hosted validation
+
+The distribution candidate is `cdcf8711b741fe2ea5d1fe2d439691f060877168`.
+Version `0.2.0-prototype.2` uses separate AppImage, ZIP and desktop identity
+names. The build and packager check the same Git revision. Both native
+packages retain codec-enabled media tools, corresponding source and
+license/dependency inventories. The Windows 11 VM CPU result supplied by
+the maintainer remains unverified.
+
+Both hosted jobs passed on this revision. Linux ran Debian software
+smoke at normal and 150% scale, verified export, native X11 input,
+automatic llvmpipe selection and the independent renderer smoke.
+The forced renderer passed this hosted trial. The previous revision
+failed the forced renderer step, and the final binary reproduced the
+failure locally under Fedora. Windows Server 2025 ran the relocated
+portable executable with a system-only PATH and checked playback, EOF,
+layout and export. The local ZIP audit checked CRCs, the DLL inventory
+and the revision embedded in the executable.
+[Workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923),
+[Linux job](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/job/143832032761),
+[Windows job](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/job/143832033299),
+[Windows ZIP audit](prototype-v2-evidence/candidate-windows-zip-audit.json).
+
+Local files are under
+`prototypes/slint/dist/v2/cdcf8711b741fe2ea5d1fe2d439691f060877168/`.
+The binary and corresponding source files each have a matching
+`.sha256` file. The archives include the native licenses and the
+locked Rust crate inventory. The Linux ELF audit lists a glibc 2.39
+symbol floor and host libraries including EGL, GL, DRM, GBM, Wayland and
+the Vulkan loader. The software path exercises neither an OpenGL
+context nor a Vulkan device. The AppImage retains the matching Linux
+X11 keyboard library closure. Windows contains 140 DLLs. Its extracted
+file payload is 213,653,548 bytes versus 213,623,461 for V1.
+
+| Artifact | Bytes | SHA-256 | Download |
+| --- | ---: | --- | --- |
+| Linux AppImage | 103,209,464 | `81f1dc7fb8151cd70f4457511daaf653027a6820467a9c24c8590cdb8bcccc04` | [Linux package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661144790) |
+| Windows ZIP | 84,803,312 | `3034aecec9ef7e24597c0e4a941f74c2b6ec33eee278bd0c1c862b31e0d86c72` | [Windows package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15663890021) |
+| Linux sources | 784,649,016 | `cd987c08444ecba3eb056b4113184dba2036ae1c3be8f9e76c6820ed74afc29b` | [Linux corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661970860) |
+
+The binary package size increased by 8,192 bytes on Linux and 23,011
+bytes on Windows. The inherited compressed AppImage and Deflate ZIP
+layouts preserve the native dependency closures. The software GUI,
+accessibility support, media components and platform dialogs are included.
+The release executables have normal release optimization settings and
+the Linux ELF has no debug sections. Removing runtime libraries or
+extra symbols was deferred to preserve diagnostics and ABI coverage.
+
+## External validation and suitability
+
+The exact Rust timing and editing model is a maintainable basis for
+continued work. Slint's independent software GUI and video path is a
+practical fallback on systems where accelerated presentation is unreliable.
+The accelerated path still requires physical RTX 4070 Ti validation,
+modern Wayland frame-callback investigation, and a verified Windows 11
+run with native input, audio and mixed DPI. The measured quality-preserving
+configuration does not yet approach Qt's accelerated 4K counter result.
+The [reproduction guide](prototype-v2-evidence/REPRODUCE.md) gives the
+exact playback, data capture, minimize/restore, EOF and layout procedure.

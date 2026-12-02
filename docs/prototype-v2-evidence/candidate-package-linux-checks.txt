@@ -1,0 +1,7 @@
+SpoolCut-Rust-Slint-Prototype-V2-Linux-sources.tar.zst: OK
+SpoolCut-Rust-Slint-Prototype-V2-Linux-x86_64.AppImage: OK
+9718 SpoolCut-Rust-Slint-Prototype-V2-Linux-ABI.txt
+784649016 SpoolCut-Rust-Slint-Prototype-V2-Linux-sources.tar.zst
+121 SpoolCut-Rust-Slint-Prototype-V2-Linux-sources.tar.zst.sha256
+103209464 SpoolCut-Rust-Slint-Prototype-V2-Linux-x86_64.AppImage
+121 SpoolCut-Rust-Slint-Prototype-V2-Linux-x86_64.AppImage.sha256

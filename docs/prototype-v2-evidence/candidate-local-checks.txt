@@ -1,0 +1,60 @@
+revision=cdcf8711b741fe2ea5d1fe2d439691f060877168
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `dev` profile [unoptimized] target(s) in 3.72s
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `test` profile [unoptimized] target(s) in 4.81s
+     Running unittests src/main.rs (work/v2/target/debug/build/spoolcut-slint-prototype/76352e320355c70e/out/spoolcut_slint_prototype-76352e320355c70e)
+
+running 15 tests
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test preview::tests::redraw_retry_waits_for_an_unconsumed_visible_update ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test tests::invalid_media_and_absent_paths_do_not_reach_the_demuxer ... ok
+test timing::tests::reduces_before_range_check ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.13s
+
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `dev` profile [unoptimized] target(s) in 3.93s
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `test` profile [unoptimized] target(s) in 4.57s
+     Running unittests src/main.rs (work/v2/target/debug/build/spoolcut-slint-prototype/55f92107e2cf2af7/out/spoolcut_slint_prototype-55f92107e2cf2af7)
+
+running 14 tests
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test timing::tests::reduces_before_range_check ... ok
+test tests::invalid_media_and_absent_paths_do_not_reach_the_demuxer ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.52s
+
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `dev` profile [unoptimized] target(s) in 4.23s
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `release` profile [optimized] target(s) in 27.90s
+release wall_s=28.06 peak_process_rss_kib=706440
+    Finished `release` profile [optimized] target(s) in 0.50s
+no_change wall_s=0.61 peak_process_rss_kib=103376
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint)
+    Finished `release` profile [optimized] target(s) in 28.46s
+diagnostics wall_s=28.58 peak_process_rss_kib=714060

@@ -1,0 +1,37 @@
+Test project /home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/qt-oracle
+      Start  1: core-unit
+      Start  2: stream-copy-avc
+ 1/16 Test  #1: core-unit ........................   Passed    0.06 sec
+      Start  3: stream-copy-hevc
+ 2/16 Test  #3: stream-copy-hevc .................   Passed    5.70 sec
+      Start  4: stream-copy-main10
+ 3/16 Test  #4: stream-copy-main10 ...............   Passed    5.80 sec
+      Start  5: stream-copy-vfr
+ 4/16 Test  #2: stream-copy-avc ..................   Passed   13.76 sec
+      Start  6: stream-copy-short-tail
+ 5/16 Test  #5: stream-copy-vfr ..................   Passed    5.65 sec
+      Start  7: stream-copy-rejected
+ 6/16 Test  #6: stream-copy-short-tail ...........   Passed   14.79 sec
+      Start  8: stream-copy-interrupt
+ 7/16 Test  #7: stream-copy-rejected .............   Passed   12.10 sec
+      Start  9: stream-copy-mixed
+ 8/16 Test  #8: stream-copy-interrupt ............   Passed    1.61 sec
+      Start 10: stream-copy-cover-art
+ 9/16 Test #10: stream-copy-cover-art ............   Passed    7.57 sec
+      Start 11: stream-copy-pcm
+10/16 Test #11: stream-copy-pcm ..................   Passed   18.77 sec
+      Start 12: stream-copy-speed
+11/16 Test  #9: stream-copy-mixed ................   Passed   77.26 sec
+      Start 13: stream-copy-rational
+12/16 Test #12: stream-copy-speed ................   Passed   73.50 sec
+      Start 14: stream-copy-native-video
+13/16 Test #14: stream-copy-native-video .........   Passed   17.09 sec
+      Start 15: stream-copy-variable-speed
+14/16 Test #13: stream-copy-rational .............   Passed   42.08 sec
+      Start 16: stream-copy-codec-promotion
+15/16 Test #15: stream-copy-variable-speed .......   Passed   47.52 sec
+16/16 Test #16: stream-copy-codec-promotion ......   Passed   75.02 sec
+
+100% tests passed, 0 tests failed out of 16
+
+Total Test time (real) = 223.67 sec

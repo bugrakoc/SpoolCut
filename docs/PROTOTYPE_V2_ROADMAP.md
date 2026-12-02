@@ -8,16 +8,16 @@ and egui V1 `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`.
 
 | Milestone | Evidence and status |
 | --- | --- |
-| P0 Baseline | Verified both V1 packages and the common fixture hashes. Fedora, display, driver and media-tool inventory recorded. Wayland CPU-decode trials underway. |
-| P1 Frozen video | Review callback delivery, the pinned Slint notifier and Winit redraw scheduling. Validate with external pixel and clock observations. RTX 4070 Ti validation requires the external machine. |
-| P2 Accelerated playback | Compare effective libmpv options on the same target. Measure source time reached and decoder and presentation counters independently. |
-| P3 Functional fixes | Source duration and endpoint at EOF, and System Information layout. |
-| P4 Slint performance | Instrument allocations, copied bytes, renderer work, and view updates. |
-| P5 Startup and build | Track startup stages and incremental builds with two jobs. |
-| P6 Packaging | Produce independently named V2 AppImage, portable ZIP and matching source. |
-| P7 Regression | Run the existing model and lossless gates plus V2 renderer and layout coverage. |
-| P8 Comparison | Save matched and legacy results with differences in test conditions. Perform the isolated Fit/Restore exercise. |
-| P9 Handoff | Push V2 only. Validate the same candidate locally and on hosted Linux and Windows. |
+| P0 Baseline | Package identities and fixture hashes verified. Retained three trials per local renderer/fixture and split diagnostic and final builds. |
+| P1 Frozen video | Traced a missing notifier interval on physical Wayland and reproduced stale X11 pixels on llvmpipe. Bounded retry and automatic llvmpipe software selection implemented. RTX 4070 Ti requires external verification. |
+| P2 Accelerated playback | Matched the libmpv `fast` profile independently on Intel and Nouveau. Playback expanded from roughly half-rate submissions to near source rate in that experiment, with a quality trade-off. Default V2 retains its scaling settings and reports decoder and presentation counters separately. |
+| P3 Functional fixes | Both EOF codecs and the dialog Close control passed software, high-DPI Linux and hosted Windows smoke. Native X11 focus, copy, Return and Escape passed. |
+| P4 Slint performance | Measured the elimination of steady software image allocations in the profiled 4K workload and reduced UI metadata churn. |
+| P5 Startup and build | Recorded startup phases and warm rebuild times. Controlled clean and incremental build experiment queued after the package soak. |
+| P6 Packaging | Independently named packages and corresponding-source archives built for Linux and Windows. Hosted runtime checks passed. Local extraction, checksum and provenance checks recorded with the packages. |
+| P7 Regression | Default and software-only Rust suites, default/software/diagnostics Clippy, 16 Qt oracle cases, packaged export and native X11 progression passed. Local forced llvmpipe remains a known failure. |
+| P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. Package soak pending. |
+| P9 Handoff | Both hosted jobs passed at `cdcf8711b741fe2ea5d1fe2d439691f060877168`. Binary packages downloaded and verified. Final evidence handoff follows the long-running local tests. |
 
 [V2 evidence](prototype-v2-evidence/) is separate from the
 [V1 reproduction record](prototype-evidence/REPRODUCE.md). The three requested

@@ -1,0 +1,22 @@
+[
+  {
+    "candidate": "V1",
+    "path": "prototypes/slint/dist/757196c/windows/SpoolCut-Rust-Slint-Prototype-Windows-x86_64.zip",
+    "sha256": "d1659f49addaae84268261ed7e7b88b8d242ca1c4afd78424e5e7f1216a32d5c",
+    "source_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+    "compressed_bytes": 84780301,
+    "extracted_file_bytes": 213623461,
+    "dlls": 140,
+    "crc_verified": true
+  },
+  {
+    "candidate": "V2",
+    "path": "prototypes/slint/dist/v2/cdcf8711b741fe2ea5d1fe2d439691f060877168/windows/SpoolCut-Rust-Slint-Prototype-V2-Windows-x86_64.zip",
+    "sha256": "3034aecec9ef7e24597c0e4a941f74c2b6ec33eee278bd0c1c862b31e0d86c72",
+    "source_revision": "cdcf8711b741fe2ea5d1fe2d439691f060877168",
+    "compressed_bytes": 84803312,
+    "extracted_file_bytes": 213653548,
+    "dlls": 140,
+    "crc_verified": true
+  }
+]
