@@ -89,6 +89,7 @@ the requested HEVC decoder. The X11 portal run succeeded after shortening
 the isolated runtime socket pathname for KDE's KIO workers.
 
 - [Rust results](prototype-evidence/rust-validation.txt)
+- [Sixteen Qt core and stream-copy regressions](prototype-evidence/qt-core-validation.txt)
 - [Qt differential](prototype-evidence/fixture-differential.json)
 - [KDE portal and native edit results](prototype-evidence/kde-portal.jsonl)
 - [Synthetic HEVC preview](prototype-evidence/screenshots/wayland-synthetic-hevc.png)
@@ -256,7 +257,7 @@ The Rust compiler and Clippy surfaced API differences in file drop,
 image storage, screenshot borrowing and fallible numeric trait method
 names during this experiment. The release-mode tests cover actual runtime
 rendering beyond compile-time guarantees. The Linux normal/build graph
-contains 244 resolved packages including the application. Selected
+contains 244 resolved packages including the application. The lockfile has 404 entries across targets and feature options. Selected
 eframe features enable glow, X11, Wayland, accessibility and persistence.
 The active renderer graph selects glow. There are 32 explicit unsafe blocks. The libmpv API adapter has 26,
 the GL context/state code has five, and Win32 console attachment
@@ -286,6 +287,34 @@ The app owns the shared desktop state on the UI thread. Media workers
 return values through a channel and receive cancellation via an atomic
 flag. Native file chooser operations have their own platform lifetime
 and the app does not join them during shutdown.
+
+### Controlled build and change exercise
+
+Fresh source snapshots of all three revisions built sequentially on
+the same laptop with two jobs. Cargo used the warmed dependency cache
+in offline mode and empty target directories. Qt used a fresh CMake
+Release/Ninja build. Configuration took 3.20 seconds and is excluded
+from its clean-build timing. These builds use each application's normal
+release optimization settings.
+
+| Build exercise | Qt 0.6.0 | Slint 757196c | egui 131d21b |
+| --- | ---: | ---: | ---: |
+| Clean release build | 89.15 s | 624.94 s | 479.51 s |
+| Clean peak per-process RSS | 818.0 MiB | 1,093.5 MiB | 871.4 MiB |
+| Unchanged build, median of five | 0.03 s | 0.64 s | 0.34 s |
+| Incremental preview module change | 7.66 s | 23.45 s | 8.40 s |
+| Change Fit caption to Fit Timeline and rebuild | 15.55 s | 24.89 s | 8.11 s |
+
+The preview change was one comment in the renderer source. The second
+exercise made the same UI label change in each implementation and
+compiled it within the 300-second timebox. It touched the Qt widget
+construction, a Slint declarative control and an egui button. The small
+scripted edit isolates iteration and generated-binding rebuild costs.
+It provides little basis for comparing complex feature authoring.
+All edits were confined to disposable copies. No maintainer
+intervention was needed for the exercises.
+
+- [Raw build timings, memory and exact revisions](prototype-evidence/build-comparison.json)
 
 ## Licensing and distribution
 
@@ -371,6 +400,19 @@ providing the independent software GL driver.
 - [Hosted Win32 Mesa evidence](prototype-evidence/hosted-windows-llvmpipe.txt)
 - [Debian software smoke](prototype-evidence/hosted-debian-software.txt)
 - [Debian forced OpenGL failure](prototype-evidence/hosted-debian-forced-opengl.txt)
+
+### Remaining defects and validation limits
+
+The native retimed playback captures showed a pause at the clip
+boundary, followed by correct within-clip clock progress. At the last
+sample in one local VFR test, the visible playhead was about 0.29 seconds
+behind the wall clock. A production editor needs a gap and A/V check at
+each join. Fedora's isolated D-Bus accessibility service could not
+start under the available session permissions. AccessKit controls remain
+enabled and assistive technology needs a manual validation pass.
+The Linux package can emit Fontconfig parser warnings on the newer
+Fedora configuration. Controls and project text displayed in the tested
+sessions.
 
 ## Migration estimate and manual validation
 

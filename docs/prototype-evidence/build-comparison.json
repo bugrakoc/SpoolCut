@@ -1,0 +1,125 @@
+{
+  "qt": {
+    "revision": "2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6",
+    "configure": {
+      "seconds": 3.2,
+      "max_process_rss_kib": 46024
+    },
+    "clean": {
+      "seconds": 89.15,
+      "max_process_rss_kib": 837672
+    },
+    "no_change": [
+      {
+        "seconds": 0.02,
+        "max_process_rss_kib": 17852
+      },
+      {
+        "seconds": 0.03,
+        "max_process_rss_kib": 18304
+      },
+      {
+        "seconds": 0.03,
+        "max_process_rss_kib": 18672
+      },
+      {
+        "seconds": 0.03,
+        "max_process_rss_kib": 17932
+      },
+      {
+        "seconds": 0.03,
+        "max_process_rss_kib": 18512
+      }
+    ],
+    "preview_incremental": {
+      "seconds": 7.66,
+      "max_process_rss_kib": 371808
+    },
+    "fit_label_edit_seconds": 0.0026888180000241846,
+    "fit_label_build": {
+      "seconds": 15.55,
+      "max_process_rss_kib": 533400
+    },
+    "fit_label_scope": "replace one label in the existing UI; verify edit and compile"
+  },
+  "slint": {
+    "revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+    "configure": null,
+    "clean": {
+      "seconds": 624.94,
+      "max_process_rss_kib": 1119756
+    },
+    "no_change": [
+      {
+        "seconds": 2.01,
+        "max_process_rss_kib": 103312
+      },
+      {
+        "seconds": 0.65,
+        "max_process_rss_kib": 103488
+      },
+      {
+        "seconds": 0.63,
+        "max_process_rss_kib": 103592
+      },
+      {
+        "seconds": 0.64,
+        "max_process_rss_kib": 103300
+      },
+      {
+        "seconds": 0.63,
+        "max_process_rss_kib": 103496
+      }
+    ],
+    "preview_incremental": {
+      "seconds": 23.45,
+      "max_process_rss_kib": 732168
+    },
+    "fit_label_edit_seconds": 0.0014470750002146815,
+    "fit_label_build": {
+      "seconds": 24.89,
+      "max_process_rss_kib": 732804
+    },
+    "fit_label_scope": "replace one label in the existing UI; verify edit and compile"
+  },
+  "egui": {
+    "revision": "131d21b93a1d9070afb73aceb2d5c572d3e9a0b5",
+    "configure": null,
+    "clean": {
+      "seconds": 479.51,
+      "max_process_rss_kib": 892288
+    },
+    "no_change": [
+      {
+        "seconds": 0.4,
+        "max_process_rss_kib": 79036
+      },
+      {
+        "seconds": 0.33,
+        "max_process_rss_kib": 79112
+      },
+      {
+        "seconds": 0.33,
+        "max_process_rss_kib": 79284
+      },
+      {
+        "seconds": 0.34,
+        "max_process_rss_kib": 79476
+      },
+      {
+        "seconds": 0.34,
+        "max_process_rss_kib": 79376
+      }
+    ],
+    "preview_incremental": {
+      "seconds": 8.4,
+      "max_process_rss_kib": 429676
+    },
+    "fit_label_edit_seconds": 0.001513593999789009,
+    "fit_label_build": {
+      "seconds": 8.11,
+      "max_process_rss_kib": 427812
+    },
+    "fit_label_scope": "replace one label in the existing UI; verify edit and compile"
+  }
+}

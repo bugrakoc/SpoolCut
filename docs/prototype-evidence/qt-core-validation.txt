@@ -1,0 +1,21 @@
+Qt 0.6.0 baseline, clean CMake Release/Ninja snapshot. Tests 1–11 passed in the first core run.
+ 1/18 Test  #1: core-unit ........................   Passed    0.06 sec
+ 2/18 Test  #3: stream-copy-hevc .................   Passed    6.42 sec
+ 3/18 Test  #4: stream-copy-main10 ...............   Passed    5.79 sec
+ 4/18 Test  #2: stream-copy-avc ..................   Passed   14.49 sec
+ 5/18 Test  #5: stream-copy-vfr ..................   Passed    5.62 sec
+ 6/18 Test  #6: stream-copy-short-tail ...........   Passed   14.86 sec
+ 7/18 Test  #7: stream-copy-rejected .............   Passed   12.08 sec
+ 8/18 Test  #8: stream-copy-interrupt ............   Passed    1.63 sec
+ 9/18 Test #10: stream-copy-cover-art ............   Passed    7.58 sec
+10/18 Test #11: stream-copy-pcm ..................   Passed   18.84 sec
+11/18 Test  #9: stream-copy-mixed ................   Passed   77.15 sec
+
+Ran the remaining five core tests separately to keep desktop tests out of the active session.
+1/5 Test #13: stream-copy-rational .............   Passed   43.58 sec
+2/5 Test #14: stream-copy-native-video .........   Passed   17.82 sec
+3/5 Test #12: stream-copy-speed ................   Passed   75.58 sec
+4/5 Test #15: stream-copy-variable-speed .......   Passed   48.58 sec
+5/5 Test #16: stream-copy-codec-promotion ......   Passed   75.73 sec
+100% tests passed, 0 tests failed out of 5
+Total Test time (real) = 151.31 sec

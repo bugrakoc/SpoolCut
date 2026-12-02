@@ -14,7 +14,7 @@ Sibling: `prototype/rust-slint`
 | P2 | Desktop shell and core native workflows implemented. | Actual X11 KDE file chooser, internal drag-and-drop, project save copies and relinking passed. Native Wayland portal, physical Windows desktop and accessibility checks remain open. |
 | P3 | Exact editing and timeline prototype implemented. | Rust tests and Qt differential passed. Native input trimmed the first repeated clip without changing the second, and played across a retimed VFR join. |
 | P4 | Limited verified stream-copy demonstrated. | The allowlisted AVC join verified 96 packets and decoded frames, exact timing, cancellation handling and destination preservation. |
-| P5 | Linux and Windows packages built and uploaded. Three-way startup, playback, seek and HEVC counters measured. | Both hosted jobs passed at `131d21b`. The report links the artifacts and records the independent failed forced-OpenGL diagnostic on Debian. |
+| P5 | Verified Linux and Windows artifacts. Measured startup, playback, seek, HEVC counters, the shared soak and clean and incremental builds. | Both hosted jobs passed at `131d21b`. The report links the raw figures and records the independent failed forced-OpenGL diagnostic on Debian. |
 | P6 | Feasibility handoff prepared. Recommendation is to retain Qt. | The report tracks incomplete platform gates, licensing, migration scope and manual checks. |
 
 - [Feasibility report](docs/PROTOTYPE_REPORT.md)
@@ -243,12 +243,12 @@ demo is not evidence of complete 0.6.0 compatibility.
   playback and a 10-minute soak, clean/incremental build times, disk/package
   size. Include FFmpeg children where relevant; avoid double-counting shared
   memory and comparing platform-specific memory measures across OSes.
-- [ ] Use >=5 runs for startup/seek/build where practical, identical warm-up
+- [x] Use >=5 runs for startup/seek/build where practical, identical warm-up
   and workloads, report median and range, p95 only with enough samples.
   Save raw CSV/JSON, commands, logs, exact commits, versions and screenshots
   where useful; record not-run/unsupported distinctly from failure.
   CPU decode matching baseline mandatory; optional hardware decode separately.
-- [ ] Assess maintainability with app-owned LOC (separate Rust/UI/FFI/test
+- [x] Assess maintainability with app-owned LOC (separate Rust/UI/FFI/test
   code), dependency count, unsafe blocks and review, code complexity,
   build/setup steps, test coverage of core invariants, compiler errors
   and ease of implementing one identical change (e.g. zoom anchoring fix).
@@ -257,7 +257,7 @@ demo is not evidence of complete 0.6.0 compatibility.
 
 ## P6 — Decision and handoff
 
-- [ ] Produce docs/PROTOTYPE_REPORT.md on this branch with pass/fail matrix,
+- [x] Produce docs/PROTOTYPE_REPORT.md on this branch with pass/fail matrix,
   raw measurement paths, risks, known deviations, maintenance comparison,
   production parity migration estimate, dependency/licensing findings and
   recommendation. Compare against baseline and sibling using the same
@@ -267,7 +267,7 @@ demo is not evidence of complete 0.6.0 compatibility.
   workflows, correct editing semantics, no silent re-encoding, Linux and
   Windows test packages, license feasibility. A platform-specific failure
   or unsupported mode is a blocker pending maintainer review.
-- [ ] Proposed performance review triggers, not automatic pass/fail:
+- [x] Proposed performance review triggers, not automatic pass/fail:
   >20% slower median startup/seek, >25% higher steady CPU/RAM, repeatable
   dropped frames or worse legacy/VM responsiveness than Qt. Treat noise,
   unequal feature scope and measurement limitations explicitly. Any threshold
