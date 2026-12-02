@@ -101,45 +101,53 @@ The benchmark ran on AC power with the Core i7-2630QM, 7.6 GiB RAM,
 Mesa 26.2.7 and Fedora KDE 45. One editor ran at a time on an isolated
 1280 × 800, 24-bit Xvfb display. All three used the same synthetic
 1080p AVC/AAC fixture, CPU decoding, software video presentation and
-null audio. Qt and Slint used their verified distribution binaries.
-egui used a release build with the candidate's exact Rust source and
-lockfile, plus the verified Debian media runtime. The AppImage build
-uses Debian instead of Fedora. Controls and compositor paths differ.
+null audio. The primary run used the three verified, extracted distribution
+binaries. A separate repeat used an egui Fedora release build linked to
+the same bundled media tools. Both reference binaries used Debian
+FFmpeg 7.1.5 and mpv 0.40.0. GUI and compositor paths differ.
 
 The outer clients were set to 1047 × 653 (Qt), 1100 × 675 (Slint) and
-1065 × 631 (egui), targeting a 771 × 353 preview surface. The
-application and interposer measurements below give the actual render
-target sizes. A coarse saturated-pixel scan was also recorded. That
-scan can include GUI colors and clip the top edge. It is insufficient
-to measure the underlying render target.
+1065 × 631 (egui), targeting a 771 × 353 preview surface. The Qt
+interposer and Slint diagnostics verified 771 × 353. The egui
+target size follows from the measured 806 × 397 default render target
+and the reduction in client size. A coarse saturated-pixel scan was
+also recorded. That scan can include GUI colors and clip the top edge.
 
-| 1080p AVC/AAC metric | Qt 0.6.0 | Slint 757196c | egui |
+| 1080p AVC/AAC metric | Qt 0.6.0 | Slint 757196c | egui 131d21b |
 | --- | ---: | ---: | ---: |
-| First observed window, caches uncontrolled | 689 ms | 358 ms | 401 ms |
-| Repeat window startup, median (range), five runs | 256 (251–276) ms | 258 (255–259) ms | 290 (280–309) ms |
-| First sampled picture, one run | 1,079 ms | 745 ms | 911 ms |
-| Loaded idle CPU, median % of one core | 0.97% | 0.00% | 0.00% |
-| Loaded idle PSS / RSS | 172.3 / 177.0 MiB | 158.3 / 162.8 MiB | 219.0 / 253.5 MiB |
-| Playback CPU, median (range), % of one core | 91.9 (74.1–105.0)% | 98.8 (53.9–114.5)% | 194.0 (189.1–206.4)% |
-| Playback PSS / RSS, median | 193.7 / 198.6 MiB | 173.3 / 177.7 MiB | 234.2 / 268.5 MiB |
-| Peak sampled RSS | 198.6 MiB | 177.8 MiB | 268.5 MiB |
+| First observed window, caches uncontrolled | 540 ms | 261 ms | 432 ms |
+| Repeat window startup, median (range), five runs | 262 (256–307) ms | 281 (259–286) ms | 308 (286–330) ms |
+| First sampled picture, one run | 1,128 ms | 714 ms | 888 ms |
+| Loaded idle CPU, median % of one core | 1.17% | 0.96% | 0.00% |
+| Loaded idle PSS / RSS | 172.1 / 176.7 MiB | 158.0 / 162.7 MiB | 222.7 / 257.3 MiB |
+| Playback CPU, median (range), % of one core | 113.6 (90.6–126.0)% | 112.8 (95.7–124.6)% | 193.3 (188.7–201.1)% |
+| Playback PSS / RSS, median | 193.6 / 198.3 MiB | 172.7 / 177.2 MiB | 238.3 / 272.9 MiB |
+| Peak sampled RSS | 198.3 MiB | 177.4 MiB | 272.9 MiB |
 | Changed picture samples during 60 seconds | 58 / 58 | 58 / 58 | 58 / 58 |
-| Right-key to first changed picture sample, median (range) | 53.5 (51.1–54.6) ms | 45.0 (39.4–54.0) ms | 73.5 (72.2–77.7) ms |
+| Right-key to verified target patch, median (range) | 55.5 (52.3–59.1) ms | 43.7 (38.3–55.9) ms | 85.6 (77.3–88.0) ms |
 
-The repeat startup increase for egui was about 13% relative to Qt.
+The repeat startup increase for egui was about 17% relative to Qt.
 The comparisons triggered review for playback CPU, sampled RSS and
 seek response. egui uses a CPU rasterizer at the GUI layer in this
-setup, with a separate software video buffer and texture upload. The
-measurements do not assign the whole difference to immediate-mode
-programming or to a specific driver operation. The sampling interval
-allows changed pictures between dropped frames. The 60-second
-software runs do not determine frame pacing on a physical GPU.
+setup, with a separate software video buffer and texture upload.
+The measurements cover all work in the application process tree.
+They do not isolate the cost of any individual driver or GUI operation.
+The sampling interval allows changed pictures between dropped frames.
 
-- [1080p raw samples](prototype-evidence/paired-1080p.csv)
-- [Test conditions](prototype-evidence/paired-1080p-conditions.json)
+For the verified target seek, a reference pass captured five settled
+keyframe patches. A second native Right-key sequence compared the
+first exact pixel-patch match with those targets at 10 ms polling
+resolution. The timings include input delivery. Compositor flip
+timestamps were unavailable. The earlier Fedora source-build comparison
+had median playback CPU of 91.9%, 98.8% and 194.0%. Its changed-picture
+seek medians were 53.5, 45.0 and 73.5 ms for Qt, Slint and egui.
+
+- [Exact-package 1080p raw samples](prototype-evidence/paired-final-package.csv)
+- [Exact-package conditions](prototype-evidence/paired-final-package-conditions.json)
+- [Exact-package ranges](prototype-evidence/paired-final-package-summary.json)
+- [Five verified target samples](prototype-evidence/seek-target-trial.json)
+- [Fedora source-build samples](prototype-evidence/paired-1080p.csv)
 - [Host and toolchain inventory](prototype-evidence/host-inventory.txt)
-- [Ranges and resource measures](prototype-evidence/paired-1080p-summary.json)
-- [Five native seek samples](prototype-evidence/seek-comparison.json)
 
 ### HEVC counter comparison
 
@@ -168,8 +176,8 @@ used a different presentation path and a different GUI driver. This
 experiment establishes a matched CPU-presentation comparison. It leaves
 the original hardware result open until all three candidates can use
 the same physical graphics path and capture equivalent counters.
-Qt also selects libmpv's fast profile. Respect the different property
-sampling and command delivery when interpreting these counts.
+Qt also selects libmpv's fast profile. Property sampling and command
+delivery vary across the three implementations.
 
 - [Qt 1080p counters](prototype-evidence/qt-counters-hevc-1080p.txt)
 - [Qt 4K counters](prototype-evidence/qt-counters-hevc-4k.txt)
@@ -179,6 +187,24 @@ sampling and command delivery when interpreting these counts.
 - [egui 4K events](prototype-evidence/egui-counters-hevc-4k.txt)
 - [Matched 1080p resource samples](prototype-evidence/paired-hevc-1080p.csv)
 - [Matched 4K resource samples](prototype-evidence/paired-hevc-4k.csv)
+
+### Accelerated 4K trial
+
+Isolated KWin Xwayland exposed hardware-accelerated NVC1 via Nouveau
+on the same laptop. With CPU decode and libmpv OpenGL video, Slint
+reported 142 presentation drops and egui reported 145 in separate
+nine-second trials. Their maximum sampled absolute A/V differences
+were 47.6 and 39.1 ms respectively. Both presented markedly fewer
+frames than in the software-video trial. The observed slowdown crosses
+GUI frameworks. The Xwayland desktop did not deliver the synthetic
+Space key to any of the three windows. Qt produced an initial OpenGL
+picture in a 771 × 353 render target. Its timed counters require a
+separate renderer replay.
+
+- [Nouveau hardware identification](prototype-evidence/nouveau-renderer.txt)
+- [Xwayland native-key trial](prototype-evidence/accelerated-xwayland-input-trial.csv)
+- [Slint accelerated counters](prototype-evidence/slint-nouveau-4k.jsonl)
+- [egui accelerated counters](prototype-evidence/egui-nouveau-4k.txt)
 
 ### Ten-minute shared-project soak
 
@@ -304,6 +330,47 @@ separate diagnostic because both supported software paths work.
 - [Windows job](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/job/143519076117)
 - [Windows portable ZIP and validation](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15611973475)
 - [Windows corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/46897871301/artifacts/15612473335)
+
+### Local package verification
+
+Both downloaded binaries match their SHA-256 files. The extracted
+AppImage and portable ZIP report the candidate source revision. The
+Linux package was relocated to a Unicode path and opened as a normal
+FUSE AppImage. The same bundle passed native Intel Wayland OpenGL,
+the X11 Space-key VFR workflow, KDE FileChooser/relink, a Dolphin
+Unicode-path drop and a 96-packet verified export. The Windows ZIP
+passed a local CRC and expected-library check. Hosted Windows provides
+its execution evidence.
+
+| Distribution size | Qt 0.6.0 | Slint 757196c | egui 131d21b |
+| --- | ---: | ---: | ---: |
+| Linux AppImage | 117,320,184 bytes | 103,201,272 bytes | 99,412,472 bytes |
+| Windows portable ZIP | 104,218,646 bytes | 84,780,301 bytes | 192,114,699 bytes |
+
+The Linux AppImage has a glibc 2.39 symbol floor, 214 files in its
+runtime library directory, 198 Debian inventory entries and 243
+Rust crate entries. The Windows ZIP has 161 DLL files, 119 MSYS2
+inventory entries and 148 Rust crate entries. It includes Mesa
+26.3.1-1, LLVM runtime package 23.1.6-3, mpv 0.42.0-2 and FFmpeg
+9.1-1 from UCRT64. Windows package size is a material cost of
+providing the independent software GL driver.
+
+| Local binary path under `prototypes/egui/dist/131d21b/` | SHA-256 |
+| --- | --- |
+| `linux/SpoolCut-Rust-egui-Prototype-Linux-x86_64.AppImage` | `e041c20fe8fd1ab68d4c78e40fab0c1236179cfae5c2f31870a1f65e165eb2d9` |
+| `windows/SpoolCut-Rust-egui-Prototype-Windows-x86_64.zip` | `4abb484de865df390a2e5aaa73581460633ad5ea4b0c18a9b48c53f70a7b7015` |
+
+- [ELF and glibc audit](prototype-evidence/linux-appimage-abi.txt)
+- [Packaged OpenGL playback on Intel Wayland](prototype-evidence/appimage-wayland-intel.txt)
+- [Normal AppImage FUSE startup](prototype-evidence/appimage-fuse-startup.txt)
+- [Packaged keyboard test](prototype-evidence/appimage-keyboard.json)
+- [Packaged KDE dialogs and editing](prototype-evidence/appimage-kde-portal.jsonl)
+- [Dolphin Unicode-path drop](prototype-evidence/appimage-dolphin-drop.jsonl)
+- [Packaged stream-copy verification](prototype-evidence/appimage-export.json)
+- [Windows ZIP verification](prototype-evidence/windows-zip-validation.json)
+- [Hosted Win32 Mesa evidence](prototype-evidence/hosted-windows-llvmpipe.txt)
+- [Debian software smoke](prototype-evidence/hosted-debian-software.txt)
+- [Debian forced OpenGL failure](prototype-evidence/hosted-debian-forced-opengl.txt)
 
 ## Migration estimate and manual validation
 

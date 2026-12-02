@@ -1,0 +1,8 @@
+INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.3.1 | libmpv software video decode="cpu" mpv=2.6 (D:\a\SpoolCut\SpoolCut\dist-rust-egui\Relocated ü\SpoolCut-Rust-egui-Prototype\software\../bin\libmpv-2.dll) backend="Win32" startup_ms=653
+INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=103 upper_red=87 lower_red=254
+INFO spoolcut_egui_prototype::validation: repeat_trim first_in=24000 second_in=0 second_out=96000
+INFO spoolcut_egui_prototype::validation: avc_aac_playback sample_rate=48000 transitions=1
+INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=144 upper_red=87 lower_red=254
+INFO spoolcut_egui_prototype::validation: hevc_pcm_clock sample_rate=48000
+INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=174 upper_red=89 lower_red=254
+INFO spoolcut_egui_prototype::validation: smoke_pass frames=93 restarts=17 requests=12 viewport=[676, 342]

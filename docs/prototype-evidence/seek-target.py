@@ -21,12 +21,12 @@ def measure_zoom(x11, window, size):
     y = height - 100
 
     def patch():
-        image = x11.x11.XGetImage(x11.display, window, 440, y - 26, 400, 51, C.c_ulong(-1), 2)
+        image = x11.x11.XGetImage(x11.display, window, 440, height - 158, 400, 124, C.c_ulong(-1), 2)
         if not image:
             raise RuntimeError("Could not read the timeline pixels")
         try:
             return tuple(x11.x11.XGetPixel(image, x, row)
-                         for x in range(0, 400, 11) for row in range(0, 51, 3))
+                         for x in range(0, 400, 11) for row in range(0, 124, 3))
         finally:
             x11.x11.XDestroyImage(image)
 
@@ -36,7 +36,8 @@ def measure_zoom(x11, window, size):
     for _ in range(5):
         previous = patch()
         began = time.monotonic()
-        x11.command("keydown", "ctrl", "click", "4", "keyup", "ctrl", check=True)
+        x11.command("keydown", "--delay", "0", "ctrl", "click", "--delay", "0", "4",
+                    "keyup", "--delay", "0", "ctrl", check=True)
         deadline = began + 2.0
         while patch() == previous:
             if time.monotonic() > deadline:

@@ -1,0 +1,4 @@
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.7 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="X11" startup_ms=254
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1198 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9122 frames=69 video_drop_count=145.0 decoder_drop_count=0.0 max_av_sync_s=0.03912776692708575 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[499, 265, 322, 262, 304]

@@ -1,0 +1,7 @@
+ WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+ WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+ INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+Cannot load libcuda.so.1
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 | libmpv OpenGL video decode="cpu" mpv=2.5 (/tmp/appimage_extracted_b7ba456ff589eb1a5ca03c59fa4033e4/bin/../lib/libmpv.so.2) backend="X11" startup_ms=131
+ERROR spoolcut_egui_prototype: spoolcut error=app creation error: avc: composed preview failed palette or orientation check
+ERROR spoolcut_egui_prototype: spoolcut error=Software GUI exited with exit status: 1

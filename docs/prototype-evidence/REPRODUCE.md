@@ -74,6 +74,10 @@ scripts/isolated-x11.sh python3 scripts/bench.py \
 Choose the same per-editor sizes when running `scripts/seek-comparison.py`.
 The command issues the native Right key five times against the same
 paused project. It measures changed screen samples with 10 ms polling.
+For an exact sampled target, run `../../docs/prototype-evidence/seek-target.py`
+with the same arguments. It first captures each settled target, then
+times the next matching preview patch over five repeated seeks. The
+same run times Ctrl+wheel to a change in the timeline's painted region.
 
 For the shared-project soak, place
 [the production-compatible project](shared-soak.spoolcut.json) next to the
@@ -97,6 +101,24 @@ fixture and a nine-second playback interval. Use each Rust application's
 have different delivery and property-sampling schedules. Compare
 video/output and decoder counters separately, and record the libmpv
 versions, render paths and any viewport differences.
+
+For an accelerated OpenGL comparison, launch the isolated KWin Xwayland
+session through `isolated-xwayland.sh`. The session prints the accelerated
+GLX device before it runs the workload. Select the discrete GPU or Intel
+using the test process's Mesa environment. Record the renderer names from
+the application logs as well. If the Wayland seat cannot deliver the
+synthetic key to the Qt X11 window, the renderer replay can unpause the
+existing libmpv session directly. Its output covers the renderer counters
+and excludes normal transport input latency.
+
+```sh
+cc -Wall -Wextra -Werror -fPIC -shared ../../docs/prototype-evidence/qt-mpv-replay.c \
+  -o work/qt-mpv-replay.so -ldl
+dbus-run-session -- bash ../../docs/prototype-evidence/isolated-xwayland.sh \
+  python3 ../../docs/prototype-evidence/qt-renderer-replay.py \
+  --baseline /path/to/extracted/qt/AppRun --observer work/qt-mpv-replay.so \
+  --fixture fixtures/bench-4k-hevc-pcm.mov --output work/qt-gpu
+```
 
 `scripts/build-comparison.py` creates disposable source copies at the
 pinned commits and measures clean, five unchanged and one preview-source

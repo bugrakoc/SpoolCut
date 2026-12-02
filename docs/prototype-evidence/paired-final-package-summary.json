@@ -1,0 +1,209 @@
+{
+  "qt-0.6.0": {
+    "startup": {
+      "first_observed_ms": 540.1039,
+      "milliseconds": {
+        "median": 262.0328,
+        "range": [
+          256.0819,
+          306.7394
+        ]
+      }
+    },
+    "first_preview": {
+      "milliseconds": {
+        "median": 1127.7719,
+        "range": [
+          1127.7719,
+          1127.7719
+        ]
+      }
+    },
+    "idle_loaded": {
+      "cpu_pct_one_core": {
+        "median": 1.16965,
+        "range": [
+          0.9571,
+          2.899
+        ]
+      },
+      "rss_kib": {
+        "median": 180900.0,
+        "range": [
+          180900,
+          180900
+        ]
+      },
+      "pss_kib": {
+        "median": 176264.0,
+        "range": [
+          176259,
+          176264
+        ]
+      }
+    },
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 113.62875,
+        "range": [
+          90.6025,
+          125.957
+        ]
+      },
+      "rss_kib": {
+        "median": 203044.0,
+        "range": [
+          202276,
+          203044
+        ]
+      },
+      "pss_kib": {
+        "median": 198228.0,
+        "range": [
+          197492,
+          198228
+        ]
+      },
+      "changed_preview": 58,
+      "samples": 58
+    }
+  },
+  "rust-slint": {
+    "startup": {
+      "first_observed_ms": 261.4639,
+      "milliseconds": {
+        "median": 280.5409,
+        "range": [
+          258.5252,
+          285.754
+        ]
+      }
+    },
+    "first_preview": {
+      "milliseconds": {
+        "median": 713.7366,
+        "range": [
+          713.7366,
+          713.7366
+        ]
+      }
+    },
+    "idle_loaded": {
+      "cpu_pct_one_core": {
+        "median": 0.95835,
+        "range": [
+          0.0,
+          1.3602
+        ]
+      },
+      "rss_kib": {
+        "median": 166564.0,
+        "range": [
+          166564,
+          166564
+        ]
+      },
+      "pss_kib": {
+        "median": 161799.0,
+        "range": [
+          161799,
+          161799
+        ]
+      }
+    },
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 112.80425,
+        "range": [
+          95.672,
+          124.6486
+        ]
+      },
+      "rss_kib": {
+        "median": 181412.0,
+        "range": [
+          180644,
+          181668
+        ]
+      },
+      "pss_kib": {
+        "median": 176863.0,
+        "range": [
+          175951,
+          177075
+        ]
+      },
+      "changed_preview": 58,
+      "samples": 58
+    }
+  },
+  "rust-egui": {
+    "startup": {
+      "first_observed_ms": 431.7215,
+      "milliseconds": {
+        "median": 307.6215,
+        "range": [
+          286.3199,
+          329.8769
+        ]
+      }
+    },
+    "first_preview": {
+      "milliseconds": {
+        "median": 888.2105,
+        "range": [
+          888.2105,
+          888.2105
+        ]
+      }
+    },
+    "idle_loaded": {
+      "cpu_pct_one_core": {
+        "median": 0.0,
+        "range": [
+          0.0,
+          0.0
+        ]
+      },
+      "rss_kib": {
+        "median": 263500.0,
+        "range": [
+          263500,
+          263500
+        ]
+      },
+      "pss_kib": {
+        "median": 228010.0,
+        "range": [
+          228010,
+          228010
+        ]
+      }
+    },
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 193.28365,
+        "range": [
+          188.7084,
+          201.0855
+        ]
+      },
+      "rss_kib": {
+        "median": 279500.0,
+        "range": [
+          278348,
+          279500
+        ]
+      },
+      "pss_kib": {
+        "median": 243970.0,
+        "range": [
+          242690,
+          244003
+        ]
+      },
+      "changed_preview": 58,
+      "samples": 58
+    }
+  }
+}

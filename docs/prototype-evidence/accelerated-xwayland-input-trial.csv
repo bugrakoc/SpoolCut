@@ -1,0 +1,16 @@
+candidate,run,phase,milliseconds,seconds,cpu_pct_one_core,rss_kib,pss_kib,changed_preview,detail
+qt-0.6.0,0,first_preview,1560.059,,,,,,
+qt-0.6.0,0,video_bounds,,,,,,,336 80 628 412
+qt-0.6.0,0,idle_loaded,,1.03498,0.9662,559096,524512,False,
+qt-0.6.0,0,idle_loaded,,2.00011,1.0361,559096,524512,False,
+qt-0.6.0,0,error,,,,,,,Space did not start video playback
+rust-slint,0,first_preview,1747.8867,,,,,,
+rust-slint,0,video_bounds,,,,,,,308 80 712 332
+rust-slint,0,idle_loaded,,1.03633,0.0,562812,527529,False,
+rust-slint,0,idle_loaded,,2.00015,1.0375,562812,527529,False,
+rust-slint,0,error,,,,,,,Space did not start video playback
+rust-egui,0,first_preview,1625.9082,,,,,,
+rust-egui,0,video_bounds,,,,,,,360 80 628 340
+rust-egui,0,idle_loaded,,1.03629,0.0,543168,508541,False,
+rust-egui,0,idle_loaded,,2.00007,0.0,543168,508541,False,
+rust-egui,0,error,,,,,,,Space did not start video playback
