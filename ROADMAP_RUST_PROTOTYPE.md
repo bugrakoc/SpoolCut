@@ -1,9 +1,26 @@
 # SpoolCut — egui + glow prototype roadmap
 
-Status: preparation only; no prototype code implemented.
+Status: editor implemented and tested locally. See the milestone evidence and feasibility report.
 Branch: `prototype/rust-egui`  
 Sibling: `prototype/rust-slint`
 
+
+## Milestone evidence
+
+| Milestone | Outcome | Verification |
+| --- | --- | --- |
+| P0 | Baseline and reproducible workspace established. Rust 1.100.1, eframe 0.38.0 and Cargo.lock pinned. | Exact Qt and Slint source revisions, fixture hashes and independent worktree. Formatting, lint and 14 tests passed for both renderer feature configurations. |
+| P1 | Integrated OpenGL and independent software video work. Linux and hosted Windows have an independent CPU-rasterized Mesa GUI. | Intel HD 3000 KWin Wayland and Fedora llvmpipe X11 passed the renderer smoke. Injected Linux EGL startup failure recovered to software. Forced OpenGL video on Debian Mesa 25.0.7 has intermittent failures. |
+| P2 | Desktop shell and core native workflows implemented. | Actual X11 KDE file chooser, internal drag-and-drop, project save copies and relinking passed. Native Wayland portal, physical Windows desktop and accessibility checks remain open. |
+| P3 | Exact editing and timeline prototype implemented. | Rust tests and Qt differential passed. Native input trimmed the first repeated clip without changing the second, and played across a retimed VFR join. |
+| P4 | Limited verified stream-copy demonstrated. | The allowlisted AVC join verified 96 packets and decoded frames, exact timing, cancellation handling and destination preservation. |
+| P5 | Compared 1080p AVC/AAC startup, idle, playback and seek using a common X11 workload. | Raw three-way samples and conditions are saved. See the report for hosted packages, comparative HEVC counters, soak and build evidence. |
+| P6 | Feasibility handoff prepared. Recommendation is to retain Qt. | The report tracks incomplete platform gates, licensing, migration scope and manual checks. |
+
+- [Feasibility report](docs/PROTOTYPE_REPORT.md)
+- [Reproduction guide](docs/prototype-evidence/REPRODUCE.md)
+- [Native timeline and project checks](docs/prototype-evidence/kde-portal.jsonl)
+- [1080p three-way results](docs/prototype-evidence/paired-1080p-summary.json)
 
 ## Purpose and boundaries
 

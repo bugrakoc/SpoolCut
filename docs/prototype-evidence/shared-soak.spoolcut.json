@@ -1,0 +1,61 @@
+{
+  "timeline_fps": {
+    "mode": "automatic",
+    "rate": "24/1"
+  },
+  "sources": {
+    "sample": "bench-1080p-avc-aac.mp4"
+  },
+  "clips": [
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    },
+    {
+      "source": "sample",
+      "in_pts": 0,
+      "out_pts": 1560000
+    }
+  ]
+}

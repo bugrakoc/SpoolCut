@@ -1,0 +1,48 @@
+{
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "condition": "Paused 65-second project; software video; CPU decoding; null audio",
+  "resolution": "10 ms polling, X11 key delivery and pixel sampling included",
+  "qt": {
+    "samples_ms": [
+      54.59,
+      54.52,
+      53.51,
+      51.09,
+      53.51
+    ],
+    "median_ms": 53.51,
+    "range_ms": [
+      51.09,
+      54.59
+    ]
+  },
+  "slint": {
+    "samples_ms": [
+      53.98,
+      49.12,
+      39.38,
+      43.66,
+      44.99
+    ],
+    "median_ms": 44.99,
+    "range_ms": [
+      39.38,
+      53.98
+    ]
+  },
+  "egui": {
+    "samples_ms": [
+      75.19,
+      73.52,
+      73.5,
+      72.19,
+      77.65
+    ],
+    "median_ms": 73.52,
+    "range_ms": [
+      72.19,
+      77.65
+    ]
+  }
+}
