@@ -1,0 +1,18 @@
+877d4e23052338e91e6bcd156ee04ed9cc651885895d93cef21bbee2946f9ab5  dist/757196c/linux/SpoolCut-Rust-Slint-Prototype-Linux-x86_64.AppImage
+d1659f49addaae84268261ed7e7b88b8d242ca1c4afd78424e5e7f1216a32d5c  dist/757196c/windows/SpoolCut-Rust-Slint-Prototype-Windows-x86_64.zip
+55490dba72feb3e7bf745cc355c9adb6ebb7f391d014e47aa85dc1d61d1d1968  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Linux-sources/SpoolCut-0.6.0-Linux-sources.tar.zst
+d08e8e8c7c9995ea449631dc9b1fb6c6c8bf2646fa266fa8337ab9510f01e163  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Linux-sources/SpoolCut-0.6.0-Linux-sources.tar.zst.sha256
+aa1141cfbc897e42be922e084934d4bea71b29b47f7148b5f8b43f68f5beaa46  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Linux-x86_64/SpoolCut-0.6.0-Linux-ABI.txt
+015744356feb8ce96f3810bfae7b75a8151aa5d196432a431c012b45d2949c8d  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Linux-x86_64/SpoolCut-0.6.0-Linux-x86_64.AppImage
+db262af7fdb3e5d4029aaed29bc34b26c92a3d74e59ca02154c3373a7ef04365  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Linux-x86_64/SpoolCut-0.6.0-Linux-x86_64.AppImage.sha256
+833ab7c9a3559324662c1cbf56ee2ff03ac0d5aa571f19306904ba88d5eb6125  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Windows-sources/SpoolCut-0.6.0-Windows-sources.tar.zst
+75723aa3aa15d48da80d225d8c2acf69dc7cf89721b88e3f6c52c8979b6deb11  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Windows-sources/SpoolCut-0.6.0-Windows-sources.tar.zst.sha256
+19cb75bbe4c0a913c932467cff5a7aca4ea00aa853784e44b2423b6f275fceb3  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Windows-x86_64/SpoolCut-0.6.0-Windows-x86_64.zip
+57174ff82abcff84c1623ca46df5722b542d6d27aacb89a14bcf420cf834699a  /home/packy/Development/SpoolCut/Builds/SpoolCut-0.6.0-release/SpoolCut-Windows-x86_64/SpoolCut-0.6.0-Windows-x86_64.zip.sha256
+e041c20fe8fd1ab68d4c78e40fab0c1236179cfae5c2f31870a1f65e165eb2d9  /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/131d21b/linux/SpoolCut-Rust-egui-Prototype-Linux-x86_64.AppImage
+4abb484de865df390a2e5aaa73581460633ad5ea4b0c18a9b48c53f70a7b7015  /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/131d21b/windows/SpoolCut-Rust-egui-Prototype-Windows-x86_64.zip
+757196c4f4fc5f36b8ac8af3cc886180dc25b220
+757196c4f4fc5f36b8ac8af3cc886180dc25b220
+SpoolCut Rust + Slint Prototype 0.1.0
+eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444  fixtures/bench-1080p-avc-aac.mp4
+b1854f933056836b60e2687502dd2633db985e19f81b0310e5ed87c03cab854a  fixtures/bench-4k-hevc-pcm.mov

@@ -1,0 +1,74 @@
+2026-12-03T00:59:57+03:00
+Linux packard 7.3.6-300.fc45.x86_64 #1 SMP PREEMPT_DYNAMIC Mon Nov 23 18:24:22 UTC 2026 x86_64 GNU/Linux
+NAME="Fedora Linux"
+VERSION="45 (KDE Plasma Desktop Edition)"
+RELEASE_TYPE=stable
+ID=fedora
+VERSION_ID=45
+VERSION_CODENAME=""
+PRETTY_NAME="Fedora Linux 45 (KDE Plasma Desktop Edition)"
+ANSI_COLOR="0;38;2;60;110;180"
+LOGO=fedora-logo-icon
+CPE_NAME="cpe:/o:fedoraproject:fedora:45"
+DEFAULT_HOSTNAME="fedora"
+HOME_URL="https://fedoraproject.org/"
+DOCUMENTATION_URL="https://docs.fedoraproject.org/en-US/fedora/f45/"
+SUPPORT_URL="https://ask.fedoraproject.org/"
+BUG_REPORT_URL="https://bugzilla.redhat.com/"
+REDHAT_BUGZILLA_PRODUCT="Fedora"
+REDHAT_BUGZILLA_PRODUCT_VERSION=45
+REDHAT_SUPPORT_PRODUCT="Fedora"
+REDHAT_SUPPORT_PRODUCT_VERSION=45
+SUPPORT_END=2027-12-08
+VARIANT="KDE Plasma Desktop Edition"
+VARIANT_ID=kde
+               total        used        free      shared  buff/cache   available
+Mem:           7.6Gi       2.6Gi       1.4Gi       331Mi       4.1Gi       5.0Gi
+Swap:          7.6Gi       759Mi       6.9Gi
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda3       222G   36G  186G  17% /home
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           36 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  8
+On-line CPU(s) list:                     0-7
+Vendor ID:                               GenuineIntel
+Model name:                              Intel(R) Core(TM) i7-2630QM CPU @ 2.00GHz
+CPU family:                              6
+Model:                                   42
+Thread(s) per core:                      2
+Core(s) per socket:                      4
+Socket(s):                               1
+Stepping:                                7
+Microcode version:                       0x2f
+CPU(s) scaling MHz:                      66%
+CPU max MHz:                             2900.0000
+CPU min MHz:                             800.0000
+BogoMIPS:                                3990.58
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ht tm pbe syscall nx rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx est tm2 ssse3 cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic popcnt tsc_deadline_timer aes xsave avx lahf_lm epb pti ssbd ibrs ibpb stibp tpr_shadow flexpriority ept vpid xsaveopt dtherm ida arat pln pts vnmi md_clear flush_l1d
+Virtualization:                          VT-x
+L1d cache:                               128 KiB (4 instances)
+L1i cache:                               128 KiB (4 instances)
+L2 cache:                                1 MiB (4 instances)
+Enforcing
+00:02.0 VGA compatible controller: Intel Corporation 2nd Generation Core Processor Family Integrated Graphics Controller (rev 09)
+	Subsystem: Acer Incorporated [ALI] Device 0511
+	Kernel driver in use: i915
+	Kernel modules: i915
+00:16.0 Communication controller: Intel Corporation 6 Series/C200 Series Chipset Family MEI Controller #1 (rev 04)
+--
+01:00.0 VGA compatible controller: NVIDIA Corporation GF108M [GeForce GT 540M] (rev a1)
+	Subsystem: Acer Incorporated [ALI] Device 0512
+	Kernel driver in use: nouveau
+	Kernel modules: nouveau
+01:00.1 Audio device: NVIDIA Corporation GF108 High Definition Audio Controller (rev a1)
+kwin 6.8.3
+1
+Session: wayland, wayland: wayland-1, Xwayland: :0
+/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+ffprobe version 7.1.5-0+deb13u1 Copyright (c) 2007-2026 the FFmpeg developers
+work/baseline/squashfs-root
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+ffprobe version 7.1.5-0+deb13u1 Copyright (c) 2007-2026 the FFmpeg developers

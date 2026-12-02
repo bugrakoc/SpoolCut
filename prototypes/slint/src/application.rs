@@ -572,6 +572,8 @@ impl App {
     }
 
     fn geometry(&mut self) {
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("timeline_geometry");
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -746,6 +748,8 @@ impl App {
     }
 
     fn display_position(&self) {
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("ui_playback_properties");
         let Some(ui) = self.ui.upgrade() else {
             return;
         };
@@ -1251,6 +1255,40 @@ impl App {
                         "renderer": preview.graphics, "mpv_api": preview.player.version, "decode": "cpu"
                     }),
                 );
+                #[cfg(feature = "diagnostics")]
+                event(
+                    "mpv_effective_options",
+                    &serde_json::json!(
+                        [
+                            "hwdec",
+                            "scale",
+                            "cscale",
+                            "dscale",
+                            "correct-downscaling",
+                            "linear-downscaling",
+                            "sigmoid-upscaling",
+                            "deband",
+                            "interpolation",
+                            "video-sync",
+                            "video-timing-offset",
+                            "fbo-format",
+                            "gpu-dumb-mode",
+                            "target-prim",
+                            "target-trc",
+                            "target-peak",
+                            "tone-mapping",
+                            "dither-depth",
+                            "vd-lavc-threads",
+                            "ao"
+                        ]
+                        .into_iter()
+                        .filter_map(|name| preview
+                            .player
+                            .option_text(name)
+                            .map(|value| (name, value)))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                    ),
+                );
             } else if preview.failed() {
                 self.status(&preview.graphics);
             }
@@ -1374,10 +1412,17 @@ thread_local! {
 }
 
 fn inspect_source(path: PathBuf, cancel: &AtomicBool) -> Result<Source> {
+    #[cfg(feature = "diagnostics")]
+    let probe_start = Instant::now();
     let path = path
         .canonicalize()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let media = Arc::new(media::inspect(&path, cancel)?);
+    #[cfg(feature = "diagnostics")]
+    event(
+        "source_probe",
+        &serde_json::json!({"elapsed_ms": probe_start.elapsed().as_secs_f64() * 1000.0}),
+    );
     Ok(Source {
         path,
         media: Some(media),

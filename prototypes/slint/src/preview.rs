@@ -94,12 +94,16 @@ impl Preview {
         // Weak upgrades only on the UI thread. The worker can notify cheaply
         // even if Slint is busy resizing or rendering.
         move || {
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::RENDER_CALLBACKS.fetch_add(1, Ordering::Relaxed);
             dirty.store(true, Ordering::Release);
             if !pending.swap(true, Ordering::AcqRel) {
                 let pending = pending.clone();
                 let reset = pending.clone();
                 if state
                     .upgrade_in_event_loop(move |ui| {
+                        #[cfg(feature = "diagnostics")]
+                        crate::diagnostics::count("render_callback_ui_dispatch", 0);
                         pending.store(false, Ordering::Release);
                         ui.invoke_preview_update();
                     })
@@ -175,6 +179,8 @@ impl Preview {
                 }
             }
         } else if self.ready() {
+            #[cfg(feature = "diagnostics")]
+            crate::diagnostics::count("preview_redraw_request", 0);
             ui.window().request_redraw();
         }
     }
@@ -211,6 +217,8 @@ impl Preview {
                 }
             }
             slint::RenderingState::BeforeRendering => {
+                #[cfg(feature = "diagnostics")]
+                crate::diagnostics::count("femtovg_before_rendering", 0);
                 if let Presentation::OpenGl(output) = &mut self.output {
                     let size = Self::size(ui);
                     if self.dirty.swap(false, Ordering::AcqRel)
@@ -331,6 +339,11 @@ mod gl {
                 let previous = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
                 let resized = self.size != size;
                 if resized {
+                    #[cfg(feature = "diagnostics")]
+                    crate::diagnostics::count(
+                        "gl_texture_storage",
+                        size.0 as usize * size.1 as usize * 4,
+                    );
                     gl.bind_texture(glow::TEXTURE_2D, Some(texture));
                     gl.tex_image_2d(
                         glow::TEXTURE_2D,

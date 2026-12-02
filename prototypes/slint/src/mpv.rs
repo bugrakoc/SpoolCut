@@ -63,6 +63,8 @@ struct Api {
     option: unsafe extern "C" fn(*mut Handle, *const c_char, *const c_char) -> c_int,
     command: unsafe extern "C" fn(*mut Handle, u64, *const *const c_char) -> c_int,
     property: unsafe extern "C" fn(*mut Handle, *const c_char, c_int, *mut c_void) -> c_int,
+    #[cfg(feature = "diagnostics")]
+    free: unsafe extern "C" fn(*mut c_void),
     property_async:
         unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int, *mut c_void) -> c_int,
     wait: unsafe extern "C" fn(*mut Handle, f64) -> *const Event,
@@ -97,6 +99,8 @@ impl Api {
             option: symbol!("mpv_set_option_string"),
             command: symbol!("mpv_command_async"),
             property: symbol!("mpv_get_property"),
+            #[cfg(feature = "diagnostics")]
+            free: symbol!("mpv_free"),
             property_async: symbol!("mpv_set_property_async"),
             wait: symbol!("mpv_wait_event"),
             error: symbol!("mpv_error_string"),
@@ -165,7 +169,13 @@ fn library_location() -> Result<PathBuf, String> {
 impl Player {
     pub fn new(mute: bool) -> Result<Self, String> {
         let path = library_location()?;
-        let api = Api::load(&path)?;
+        let api = {
+            #[cfg(feature = "diagnostics")]
+            let _phase = crate::diagnostics::time("mpv_library_load");
+            Api::load(&path)?
+        };
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("mpv_client_init");
         // Each call uses the loaded library's registered ABI. Once created,
         // Player owns the non-null handle even if an option fails.
         let version = unsafe { (api.version)() };
@@ -184,6 +194,12 @@ impl Player {
             notify: None,
             version: format!("{}.{} ({})", version >> 16, version & 65535, path.display()),
         };
+        #[cfg(feature = "diagnostics")]
+        if std::env::var_os("SPOOLCUT_SLINT_TEST_MPV_FAST").is_some() {
+            player.api.check(unsafe {
+                (player.api.option)(handle.as_ptr(), c"profile".as_ptr(), c"fast".as_ptr())
+            })?;
+        }
         for (name, value) in [
             (c"vo", c"libmpv"),
             (c"hwdec", c"no"),
@@ -226,6 +242,8 @@ impl Player {
         params: &mut [Param],
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), String> {
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("mpv_render_context_create");
         if self.render.is_some() {
             return Err("Preview renderer already initialized".into());
         }
@@ -315,6 +333,8 @@ impl Player {
     }
 
     fn draw(&self, params: &mut [Param]) -> Result<(), String> {
+        #[cfg(feature = "diagnostics")]
+        let _phase = crate::diagnostics::time("mpv_render");
         let context = self.render.ok_or("Preview renderer is unavailable")?;
         self.api
             .check(unsafe { (self.api.render)(context.as_ptr(), params.as_mut_ptr()) })
@@ -412,6 +432,30 @@ impl Player {
         Some(value)
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub fn option_text(&self, name: &str) -> Option<String> {
+        let property = CString::new(format!("options/{name}")).ok()?;
+        let mut value: *mut c_char = null_mut();
+        // MPV_FORMAT_STRING stores an owned libmpv string in the out pointer.
+        // Copy it while it is live, then release it with the same library.
+        unsafe {
+            self.api
+                .check((self.api.property)(
+                    self.handle.as_ptr(),
+                    property.as_ptr(),
+                    1,
+                    std::ptr::from_mut(&mut value).cast(),
+                ))
+                .ok()?;
+            let value = NonNull::new(value)?;
+            let text = CStr::from_ptr(value.as_ptr())
+                .to_string_lossy()
+                .into_owned();
+            (self.api.free)(value.as_ptr().cast());
+            Some(text)
+        }
+    }
+
     pub fn events(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
         loop {
@@ -478,6 +522,10 @@ impl SoftwareFrame {
     ) -> Result<slint::Image, String> {
         let stride = (width as usize * 4).next_multiple_of(64);
         let len = stride * height as usize;
+        #[cfg(feature = "diagnostics")]
+        if self.storage.capacity() < len / 64 {
+            crate::diagnostics::count("software_staging_growth_requested", len);
+        }
         self.storage
             .resize(len / 64, AlignedRow { _bytes: [0; 64] });
         let pointer = self.storage.as_mut_ptr().cast::<u8>();
@@ -497,6 +545,13 @@ impl SoftwareFrame {
         ])?;
         // All blocks are contiguous, initialized and sized to the padded stride.
         let bytes = unsafe { std::slice::from_raw_parts(self.storage.as_ptr().cast::<u8>(), len) };
+        #[cfg(feature = "diagnostics")]
+        let _convert = crate::diagnostics::time("software_rgb_copy");
+        #[cfg(feature = "diagnostics")]
+        crate::diagnostics::count(
+            "software_image_allocated_and_copied",
+            width as usize * height as usize * 3,
+        );
         let mut frame = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(width, height);
         for (input, output) in bytes
             .chunks_exact(stride)

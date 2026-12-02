@@ -12,6 +12,7 @@ resolver = "3"
 [features]
 default = ["opengl"]
 opengl = ["slint/renderer-femtovg", "dep:glow"]
+diagnostics = []
 
 [dependencies]
 glow = { version = "=0.18.0", optional = true }

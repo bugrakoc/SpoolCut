@@ -279,6 +279,8 @@ impl Validation {
         let ui = app.ui.upgrade()?;
         match self.phase {
             0 => {
+                #[cfg(feature = "diagnostics")]
+                crate::diagnostics::report("startup");
                 event(
                     "idle_start",
                     &serde_json::json!({ "elapsed_ms": self.started.elapsed().as_millis(), "viewport": [ui.get_preview_width(), ui.get_preview_height()] }),
@@ -286,11 +288,15 @@ impl Validation {
                 self.phase(1);
             }
             1 if self.phase_start.elapsed() >= idle => {
+                #[cfg(feature = "diagnostics")]
+                crate::diagnostics::report("empty_idle");
                 event("probe_start", &serde_json::json!({}));
                 app.import(vec![file]);
                 self.phase(2);
             }
             2 if !ui.get_busy() && ui.get_has_frame() => {
+                #[cfg(feature = "diagnostics")]
+                crate::diagnostics::report("probe_and_first_picture_ready");
                 app.add(0);
                 if app.spans.is_empty() {
                     return Some(Err(format!(
@@ -307,6 +313,8 @@ impl Validation {
                 self.phase(3);
             }
             3 if self.phase_start.elapsed() >= duration => {
+                #[cfg(feature = "diagnostics")]
+                crate::diagnostics::report("playback");
                 if app.playing {
                     app.toggle();
                 }

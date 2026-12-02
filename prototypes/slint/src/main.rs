@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod application;
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
 mod edit;
 mod export;
 mod media;
@@ -58,8 +60,16 @@ fn run_gui(run: Run, gui: Gui, video: VideoMode) -> process::Result<bool> {
             id,
         )
     });
-    builder.select().map_err(|e| e.to_string())?;
-    let ui = Editor::new().map_err(|e| e.to_string())?;
+    {
+        #[cfg(feature = "diagnostics")]
+        let _phase = diagnostics::time("slint_backend_select");
+        builder.select().map_err(|e| e.to_string())?;
+    }
+    let ui = {
+        #[cfg(feature = "diagnostics")]
+        let _phase = diagnostics::time("slint_component_create");
+        Editor::new().map_err(|e| e.to_string())?
+    };
     let mute = matches!(run, Run::Smoke(..)) || std::env::var_os("SPOOLCUT_SLINT_MUTE").is_some();
     let preview = Preview::attach(&ui, video, mute, software)?;
     if std::env::var_os("SPOOLCUT_SLINT_GUI_FALLBACK").is_some() {
@@ -102,6 +112,8 @@ fn run_gui(run: Run, gui: Gui, video: VideoMode) -> process::Result<bool> {
         }
     });
     let result = ui.run();
+    #[cfg(feature = "diagnostics")]
+    diagnostics::report("main_loop_end");
     let ready = app.borrow().first_ready.is_some();
     app.borrow_mut().shutdown();
     if let Err(error) = result {
