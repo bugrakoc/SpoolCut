@@ -54,22 +54,42 @@ jobs:
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
           python3 prototypes/egui/scripts/package.py prototypes/egui/target/release/spoolcut-egui-prototype dist-rust-egui
           (cd dist-rust-egui && sha256sum -c *.sha256)
-      - name: Relocate and verify the bundled renderers and keyboard
+      - name: Verify the relocated AppImage, software video, keyboard and export
         run: |
-          workspace="$PWD"
           mkdir -p 'dist-rust-egui/Relocated ü'
           cp dist-rust-egui/*.AppImage 'dist-rust-egui/Relocated ü/SpoolCut egui.AppImage'
-          image="$workspace/dist-rust-egui/Relocated ü/SpoolCut egui.AppImage"
-          fixtures="$workspace/prototypes/egui/fixtures"
-          for mode in software opengl; do
-            SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO="$mode" xvfb-run -a -s '-screen 0 1280x800x24' \
-              "$image" --appimage-extract-and-run --smoke "$fixtures" > "dist-rust-egui/render-$mode.log" 2>&1 || {
-                cat "dist-rust-egui/render-$mode.log"
-                exit 1
-              }
-          done
+          image="$PWD/dist-rust-egui/Relocated ü/SpoolCut egui.AppImage"
+          fixtures="$PWD/prototypes/egui/fixtures"
+          SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software xvfb-run -a -s '-screen 0 1280x800x24' \
+            env PATH=/usr/bin:/bin "$image" --appimage-extract-and-run --smoke "$fixtures" \
+            > dist-rust-egui/render-software.log 2>&1 || {
+              cat dist-rust-egui/render-software.log
+              exit 1
+            }
           xvfb-run -a -s '-screen 0 1280x800x24' python3 prototypes/egui/scripts/verify-package-keyboard.py \
-            "$image" "$fixtures" > dist-rust-egui/keyboard.log
+            "$image" "$fixtures" > dist-rust-egui/keyboard.log 2>&1 || {
+              cat dist-rust-egui/keyboard.log
+              exit 1
+            }
+          python3 prototypes/egui/scripts/verify-packaged-export.py "$image" \
+            > dist-rust-egui/export.log 2>&1 || {
+              cat dist-rust-egui/export.log
+              exit 1
+            }
+      - name: Diagnose forced libmpv OpenGL video on Debian llvmpipe
+        id: forced_gl
+        continue-on-error: true
+        run: |
+          image="$PWD/dist-rust-egui/Relocated ü/SpoolCut egui.AppImage"
+          fixtures="$PWD/prototypes/egui/fixtures"
+          SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=opengl xvfb-run -a -s '-screen 0 1280x800x24' \
+            "$image" --appimage-extract-and-run --smoke "$fixtures" > dist-rust-egui/render-opengl.log 2>&1 || {
+              cat dist-rust-egui/render-opengl.log
+              exit 1
+            }
+      - name: Report the forced renderer outcome
+        run: |
+          echo 'Debian llvmpipe with forced libmpv OpenGL video: ${{ steps.forced_gl.outcome }}' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: SpoolCut-Rust-egui-Prototype-Linux-x86_64
