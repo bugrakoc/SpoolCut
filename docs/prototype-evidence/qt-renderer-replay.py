@@ -13,20 +13,23 @@ from bench import X11, launch, terminate
 
 
 def replay(args):
-    x11 = X11(args.xdotool)
-    env = dict(os.environ, QT_QPA_PLATFORM="xcb", SPOOLCUT_QT_PREVIEW="opengl",
+    x11 = X11(args.xdotool) if args.backend == "xcb" else None
+    env = dict(os.environ, QT_QPA_PLATFORM=args.backend, SPOOLCUT_QT_PREVIEW="opengl",
                SPOOLCUT_QT_TEST_AUDIO_NULL="1", SPOOLCUT_QT_COUNTER_AUTOPLAY="1",
                LD_PRELOAD=str(args.observer.resolve()))
-    env.pop("WAYLAND_DISPLAY", None)
+    if x11:
+        env.pop("WAYLAND_DISPLAY", None)
     env.pop("LIBGL_ALWAYS_SOFTWARE", None)
     env.pop("GALLIUM_DRIVER", None)
     args.output.mkdir(parents=True, exist_ok=True)
     raw = args.output / "qt-replay.log"
     with raw.open("w") as log:
-        process, _ = launch(args.baseline.resolve(), env, log, [args.fixture.resolve()])
+        arguments = ["-qwindowgeometry", "1047x653", args.fixture.resolve()]
+        process, _ = launch(args.baseline.resolve(), env, log, arguments)
         try:
-            window = x11.window(process)
-            x11.command("windowsize", window, 1047, 653, check=True)
+            if x11:
+                window = x11.window(process)
+                x11.command("windowsize", window, 1047, 653, check=True)
             deadline = time.monotonic() + 15.0
             start = None
             while start is None and process.poll() is None:
@@ -52,6 +55,7 @@ def replay(args):
         raise RuntimeError("Qt did not present enough of the timed playback window")
     report = {
         "duration_seconds": 9,
+        "backend": args.backend,
         "num_counter_samples": len(data),
         "last_source_position_s": float(data[-1]["position"]),
         "presentation_drop_count": max(int(row["video_drop"]) for row in data),
@@ -69,4 +73,5 @@ if __name__ == "__main__":
     for key in ("baseline", "observer", "fixture", "output"):
         parser.add_argument(f"--{key}", type=Path, required=True)
     parser.add_argument("--xdotool", default="xdotool")
+    parser.add_argument("--backend", choices=("xcb", "wayland"), default="xcb")
     replay(parser.parse_args())

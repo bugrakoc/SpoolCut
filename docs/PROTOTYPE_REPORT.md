@@ -125,7 +125,8 @@ also recorded. That scan can include GUI colors and clip the top edge.
 | Playback PSS / RSS, median | 193.6 / 198.3 MiB | 172.7 / 177.2 MiB | 238.3 / 272.9 MiB |
 | Peak sampled RSS | 198.3 MiB | 177.4 MiB | 272.9 MiB |
 | Changed picture samples during 60 seconds | 58 / 58 | 58 / 58 | 58 / 58 |
-| Right-key to verified target patch, median (range) | 55.5 (52.3–59.1) ms | 43.7 (38.3–55.9) ms | 85.6 (77.3–88.0) ms |
+| Right-key to verified target patch, median (range) | 53.8 (40.2–57.3) ms | 44.0 (41.4–54.8) ms | 87.2 (77.3–97.9) ms |
+| Ctrl+wheel to sampled timeline change, median (range) | 30.4 (23.4–44.4) ms | 39.1 (31.8–44.3) ms | 49.1 (43.1–78.4) ms |
 
 The repeat startup increase for egui was about 17% relative to Qt.
 The comparisons triggered review for playback CPU, sampled RSS and
@@ -139,14 +140,16 @@ For the verified target seek, a reference pass captured five settled
 keyframe patches. A second native Right-key sequence compared the
 first exact pixel-patch match with those targets at 10 ms polling
 resolution. The timings include input delivery. Compositor flip
-timestamps were unavailable. The earlier Fedora source-build comparison
+timestamps were unavailable. Pointer zoom uses the same X11 polling
+interval and captures ruler, clip and keyframe geometry. The earlier Fedora source-build comparison
 had median playback CPU of 91.9%, 98.8% and 194.0%. Its changed-picture
 seek medians were 53.5, 45.0 and 73.5 ms for Qt, Slint and egui.
 
 - [Exact-package 1080p raw samples](prototype-evidence/paired-final-package.csv)
 - [Exact-package conditions](prototype-evidence/paired-final-package-conditions.json)
 - [Exact-package ranges](prototype-evidence/paired-final-package-summary.json)
-- [Five verified target samples](prototype-evidence/seek-target-trial.json)
+- [Five verified targets and pointer zoom samples](prototype-evidence/seek-target-final.json)
+- [Initial target seek trial and narrow zoom sample](prototype-evidence/seek-target-trial.json)
 - [Fedora source-build samples](prototype-evidence/paired-1080p.csv)
 - [Host and toolchain inventory](prototype-evidence/host-inventory.txt)
 
@@ -171,14 +174,11 @@ counter run used its default 806 × 397 target.
 | 1080p seek-to-render callback median | Unavailable | 51 ms | 133 ms |
 | 4K seek-to-render callback median | Unavailable | 164 ms | 396 ms |
 
-The 4K software run did not reproduce the 112 presentation drops from
-Slint's previously recorded Intel OpenGL workload. The earlier result
-used a different presentation path and a different GUI driver. This
-experiment establishes a matched CPU-presentation comparison. It leaves
-the original hardware result open until all three candidates can use
-the same physical graphics path and capture equivalent counters.
-Qt also selects libmpv's fast profile. Property sampling and command
-delivery vary across the three implementations.
+The 4K software run produced far fewer presentation drops than Slint's
+previous Intel OpenGL workload. The accelerated trials below test the
+same source with the GPU presentation path restored. Qt selects
+libmpv's fast profile. Property sampling and command delivery vary
+across the three implementations.
 
 - [Qt 1080p counters](prototype-evidence/qt-counters-hevc-1080p.txt)
 - [Qt 4K counters](prototype-evidence/qt-counters-hevc-4k.txt)
@@ -189,23 +189,43 @@ delivery vary across the three implementations.
 - [Matched 1080p resource samples](prototype-evidence/paired-hevc-1080p.csv)
 - [Matched 4K resource samples](prototype-evidence/paired-hevc-4k.csv)
 
-### Accelerated 4K trial
+### Accelerated 4K trials
 
-Isolated KWin Xwayland exposed hardware-accelerated NVC1 via Nouveau
-on the same laptop. With CPU decode and libmpv OpenGL video, Slint
-reported 142 presentation drops and egui reported 145 in separate
-nine-second trials. Their maximum sampled absolute A/V differences
-were 47.6 and 39.1 ms respectively. Both presented markedly fewer
-frames than in the software-video trial. The observed slowdown crosses
-GUI frameworks. The Xwayland desktop did not deliver the synthetic
-Space key to any of the three windows. Qt produced an initial OpenGL
-picture in a 771 × 353 render target. Its timed counters require a
-separate renderer replay.
+With CPU decode and libmpv OpenGL video, both Rust prototypes dropped
+frames on both legacy GPUs. The 110 Slint drops on Intel reproduce
+the earlier 112-drop workload within two frames. The released Qt
+renderer reached about nine seconds of source playback with zero
+observed drops on both GPUs.
+
+| Nine-second accelerated 4K trial | Qt 0.6.0 | Slint 757196c | egui 131d21b |
+| --- | ---: | ---: | ---: |
+| Intel HD 3000 presentation drops | 0 | 110 | 105 |
+| Intel HD 3000 max sampled absolute A/V difference | 27.3 ms | 47.6 ms | 41.6 ms |
+| Nouveau NVC1 presentation drops | 0 | 142 | 145 |
+| Nouveau NVC1 max sampled absolute A/V difference | 27.3 ms | 47.6 ms | 39.1 ms |
+
+The isolated Xwayland desktop initially failed to deliver a synthetic
+Space key to any of the three windows. The Qt replay then unpaused
+the existing libmpv session programmatically in the released binary.
+Slint and egui used their built-in benchmark entry points. The Nouveau
+trials used X11. All three Intel trials used native Wayland. Qt also
+reproduced the zero-drop result on Intel Xwayland. Qt and Slint used
+771 × 353, while egui's
+built-in counter run used 806 × 397. Qt selects libmpv's fast profile.
+The comparable Rust drop counts warrant investigation of shared libmpv
+configuration and composition costs before assigning the slowdown to
+either Rust GUI framework.
 
 - [Nouveau hardware identification](prototype-evidence/nouveau-renderer.txt)
-- [Xwayland native-key trial](prototype-evidence/accelerated-xwayland-input-trial.csv)
-- [Slint accelerated counters](prototype-evidence/slint-nouveau-4k.jsonl)
-- [egui accelerated counters](prototype-evidence/egui-nouveau-4k.txt)
+- [Intel hardware identification](prototype-evidence/intel-renderer.txt)
+- [Initial Xwayland input trial](prototype-evidence/accelerated-xwayland-input-trial.csv)
+- [Qt Nouveau renderer samples](prototype-evidence/qt-nouveau-4k.txt)
+- [Qt Intel native Wayland renderer samples](prototype-evidence/qt-intel-wayland-4k.txt)
+- [Qt Intel Xwayland renderer samples](prototype-evidence/qt-intel-4k.txt)
+- [Slint Nouveau counters](prototype-evidence/slint-nouveau-4k.jsonl)
+- [Slint Intel counters](prototype-evidence/slint-intel-4k.jsonl)
+- [egui Nouveau counters](prototype-evidence/egui-nouveau-4k.txt)
+- [egui Intel counters](prototype-evidence/egui-intel-4k.txt)
 
 ### Ten-minute shared-project soak
 
@@ -389,6 +409,17 @@ providing the independent software GL driver.
 | `linux/SpoolCut-Rust-egui-Prototype-Linux-x86_64.AppImage` | `e041c20fe8fd1ab68d4c78e40fab0c1236179cfae5c2f31870a1f65e165eb2d9` |
 | `windows/SpoolCut-Rust-egui-Prototype-Windows-x86_64.zip` | `4abb484de865df390a2e5aaa73581460633ad5ea4b0c18a9b48c53f70a7b7015` |
 
+The corresponding-source archives were downloaded and checksum verified.
+Both contain the exact revision, vendored Cargo configuration and
+offline build instructions. The Windows revision file uses CRLF.
+
+| Local source archive under `prototypes/egui/dist/131d21b/` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `linux/sources/SpoolCut-Rust-egui-Prototype-Linux-sources.tar.zst` | 764,293,959 | `a55400bf9a3f2cae45c89dbf3e7656d201f0012feab2e8cbd8d28554dab43b87` |
+| `windows/sources/SpoolCut-Rust-egui-Prototype-Windows-sources.tar.zst` | 1,725,728,419 | `4d92e5077c2e27e543ddc17a0b2037455dcce978ac7f79cbf1394ef5d52dc1d0` |
+
+- [Reference binary sizes and SHA-256](prototype-evidence/reference-package-sha256.txt)
+- [Corresponding-source verification](prototype-evidence/corresponding-source-verification.json)
 - [ELF and glibc audit](prototype-evidence/linux-appimage-abi.txt)
 - [Packaged OpenGL playback on Intel Wayland](prototype-evidence/appimage-wayland-intel.txt)
 - [Normal AppImage FUSE startup](prototype-evidence/appimage-fuse-startup.txt)
@@ -439,3 +470,6 @@ the established Qt regressions, Windows 11 and the physical GPU targets.
 Remaining production work includes broad native-speed and retimed export
 parity, cross-container audio constraints and real camera verification.
 The experiment uses synthetic media and publishes Actions artifacts.
+The binary and source package revision is fixed at `131d21b`. The
+branch also carries the evidence and handoff commits.
+[Final branch history](https://github.com/bugrakoc/SpoolCut/commits/prototype/rust-egui)

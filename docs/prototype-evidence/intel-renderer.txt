@@ -1,0 +1,6 @@
+direct rendering: Yes
+    Device: Mesa Intel(R) HD Graphics 3000 (SNB GT2) (0x116)
+    Accelerated: yes
+OpenGL renderer string: Mesa Intel(R) HD Graphics 3000 (SNB GT2)
+OpenGL core profile version string: 3.3 (Core Profile) Mesa 26.2.7
+OpenGL ES profile version string: OpenGL ES 3.0 Mesa 26.2.7

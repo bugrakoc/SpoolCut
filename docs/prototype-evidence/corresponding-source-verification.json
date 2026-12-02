@@ -1,0 +1,20 @@
+[
+  {
+    "platform": "Linux",
+    "filename": "SpoolCut-Rust-egui-Prototype-Linux-sources.tar.zst",
+    "bytes": 764293959,
+    "sha256": "a55400bf9a3f2cae45c89dbf3e7656d201f0012feab2e8cbd8d28554dab43b87",
+    "source_revision": "131d21b93a1d9070afb73aceb2d5c572d3e9a0b5",
+    "vendored_offline_build": true,
+    "windows_crlf_in_archive_metadata": false
+  },
+  {
+    "platform": "Windows",
+    "filename": "SpoolCut-Rust-egui-Prototype-Windows-sources.tar.zst",
+    "bytes": 1725728419,
+    "sha256": "4d92e5077c2e27e543ddc17a0b2037455dcce978ac7f79cbf1394ef5d52dc1d0",
+    "source_revision": "131d21b93a1d9070afb73aceb2d5c572d3e9a0b5",
+    "vendored_offline_build": true,
+    "windows_crlf_in_archive_metadata": true
+  }
+]
