@@ -91,6 +91,7 @@ the isolated runtime socket pathname for KDE's KIO workers.
 - [Rust results](prototype-evidence/rust-validation.txt)
 - [Qt differential](prototype-evidence/fixture-differential.json)
 - [KDE portal and native edit results](prototype-evidence/kde-portal.jsonl)
+- [Synthetic HEVC preview](prototype-evidence/screenshots/wayland-synthetic-hevc.png)
 - [Exact fixtures](prototype-evidence/fixture-manifest.json)
 - [Reproduction commands](prototype-evidence/REPRODUCE.md)
 
@@ -179,6 +180,28 @@ sampling and command delivery when interpreting these counts.
 - [Matched 1080p resource samples](prototype-evidence/paired-hevc-1080p.csv)
 - [Matched 4K resource samples](prototype-evidence/paired-hevc-4k.csv)
 
+### Ten-minute shared-project soak
+
+Each editor opened the same 650-second project with ten instances of the
+same 65-second 1080p AVC/AAC source on independent cuts. The first 600
+seconds were sampled on the same Xvfb configuration as the paired run.
+Qt, Slint and egui all reached the end of the 600-second sample window.
+
+| Soak metric | Qt 0.6.0 | Slint 757196c | egui |
+| --- | ---: | ---: | ---: |
+| Changed preview samples | 574 / 574 | 575 / 575 | 577 / 577 |
+| Median CPU, % of one core | 104.6% | 104.8% | 194.1% |
+| Median PSS | 258.9 MiB | 224.6 MiB | 298.1 MiB |
+| Peak sampled RSS | 269.9 MiB | 240.7 MiB | 353.1 MiB |
+
+Snapshot changes establish progress through the measured window.
+This protocol lacks frame-level gap and A/V measurements at clip joins.
+
+- [Soak project](prototype-evidence/shared-soak.spoolcut.json)
+- [Raw soak samples](prototype-evidence/shared-soak.csv)
+- [Soak conditions](prototype-evidence/shared-soak-conditions.json)
+- [Soak summary](prototype-evidence/shared-soak-summary.json)
+
 ## Developer experience
 
 The transferable Rust model supplies 1,912 lines for timing, editing,
@@ -220,6 +243,23 @@ This is an engineering assessment. It does not establish an advantage
 for full desktop maintenance. The Qt baseline remains the most mature
 platform shell, and the Slint software GUI avoids an OpenGL dependency
 on its CPU rendering path.
+
+| Maintenance area | Qt Widgets | Slint | egui |
+| --- | --- | --- | --- |
+| App and view state | Retained widgets and event dispatch through signals and slots | Declarative properties and generated Rust callbacks | Rust view reads the editor session directly each pass. Pointer gestures and timeline painting are application code. |
+| Media threading | Player events and timers integrate with Qt's event loop | Render notifier and queued callbacks hand off to the UI | libmpv event and render callbacks request eframe repaint. A bounded worker handles probe, project and export work. |
+| GL lifecycle | The toolkit owns the paint FBO and current context boundaries | Explicit notifier phases, borrowed texture ownership and a separate no-GL GUI option | A public root-context resolver and texture registration simplify the adapter. Context state restoration and startup fallback remain application responsibilities. |
+| API and compiler feedback | Stable Qt Widgets APIs and native build tooling already exercised by production | Pinned generated bindings and winit adapter require coordination during upgrades | eframe is pre-1.0. Its creation-context, texture and input APIs need regression checks on upgrades. Rust and Clippy diagnosed API and ownership mismatches during implementation. |
+| Test boundary | Core and desktop regressions cover a broader shipping scope | Exact Rust model can be tested independently of graphics | Same independent model tests, with additional native-window pixel oracles for the integrated renderer. |
+| Distribution | Mature production dependency and source bundle | Smaller Windows software GUI runtime | Windows CPU rasterization requires the isolated Mesa and LLVM package closure. Linux uses the system Mesa runtime for GUI rendering. |
+
+The adapter hands libmpv borrowed render parameters and pixel storage.
+Each native handle is freed by the library that created it. This keeps
+allocator ownership within the correct side of the ABI on MSVC/UCRT64.
+The app owns the shared desktop state on the UI thread. Media workers
+return values through a channel and receive cancellation via an atomic
+flag. Native file chooser operations have their own platform lifetime
+and the app does not join them during shutdown.
 
 ## Licensing and distribution
 

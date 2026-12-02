@@ -1,0 +1,116 @@
+{
+  "qt-0.6.0": {
+    "startup": {},
+    "first_preview": {
+      "milliseconds": {
+        "median": 1357.3975,
+        "range": [
+          1357.3975,
+          1357.3975
+        ]
+      }
+    },
+    "idle_loaded": {},
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 104.644,
+        "range": [
+          55.3014,
+          159.5433
+        ]
+      },
+      "rss_kib": {
+        "median": 269976.0,
+        "range": [
+          203800,
+          276340
+        ]
+      },
+      "pss_kib": {
+        "median": 265142.0,
+        "range": [
+          199154,
+          271515
+        ]
+      },
+      "changed_preview": 574,
+      "samples": 574
+    }
+  },
+  "rust-slint": {
+    "startup": {},
+    "first_preview": {
+      "milliseconds": {
+        "median": 765.6641,
+        "range": [
+          765.6641,
+          765.6641
+        ]
+      }
+    },
+    "idle_loaded": {},
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 104.8148,
+        "range": [
+          70.293,
+          131.2851
+        ]
+      },
+      "rss_kib": {
+        "median": 234620,
+        "range": [
+          185756,
+          246508
+        ]
+      },
+      "pss_kib": {
+        "median": 230027,
+        "range": [
+          181180,
+          241652
+        ]
+      },
+      "changed_preview": 575,
+      "samples": 575
+    }
+  },
+  "rust-egui": {
+    "startup": {},
+    "first_preview": {
+      "milliseconds": {
+        "median": 902.3966,
+        "range": [
+          902.3966,
+          902.3966
+        ]
+      }
+    },
+    "idle_loaded": {},
+    "playback": {
+      "cpu_pct_one_core": {
+        "median": 194.11,
+        "range": [
+          125.4162,
+          213.1726
+        ]
+      },
+      "rss_kib": {
+        "median": 340708,
+        "range": [
+          279152,
+          361572
+        ]
+      },
+      "pss_kib": {
+        "median": 305253,
+        "range": [
+          243834,
+          325993
+        ]
+      },
+      "changed_preview": 577,
+      "samples": 577
+    }
+  }
+}

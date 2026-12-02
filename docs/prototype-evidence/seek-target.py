@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Time X11 seek response to verified settled target patches."""
 import argparse
+import ctypes as C
 import hashlib
 import json
 import os
@@ -12,6 +13,39 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "prototypes/egui/scripts"))
 from bench import X11, launch, terminate, wait_for_picture
+
+
+def measure_zoom(x11, window, size):
+    """Time Ctrl+wheel to a changed timeline patch with the mouse stationary."""
+    _, height = size
+    y = height - 100
+
+    def patch():
+        image = x11.x11.XGetImage(x11.display, window, 440, y - 26, 400, 51, C.c_ulong(-1), 2)
+        if not image:
+            raise RuntimeError("Could not read the timeline pixels")
+        try:
+            return tuple(x11.x11.XGetPixel(image, x, row)
+                         for x in range(0, 400, 11) for row in range(0, 51, 3))
+        finally:
+            x11.x11.XDestroyImage(image)
+
+    x11.command("mousemove", "--window", window, 640, y, check=True)
+    time.sleep(0.7)
+    samples = []
+    for _ in range(5):
+        previous = patch()
+        began = time.monotonic()
+        x11.command("keydown", "ctrl", "click", "4", "keyup", "ctrl", check=True)
+        deadline = began + 2.0
+        while patch() == previous:
+            if time.monotonic() > deadline:
+                return {"error": "Ctrl+wheel did not change the sampled timeline", "partial_ms": samples}
+            time.sleep(0.01)
+        samples.append(round(1000 * (time.monotonic() - began), 2))
+        time.sleep(0.3)
+    return {"samples_ms": samples, "median_ms": statistics.median(samples),
+            "range_ms": [min(samples), max(samples)]}
 
 
 def measure(x11, executable, size, project, env, log):
@@ -69,6 +103,7 @@ def measure(x11, executable, size, project, env, log):
             "verified_target_ms": target_response,
             "target_median_ms": statistics.median(target_response),
             "target_range_ms": [min(target_response), max(target_response)],
+            "pointer_zoom": measure_zoom(x11, window, size),
         }
     finally:
         terminate(process)
