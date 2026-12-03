@@ -59,19 +59,20 @@ def interactions(args, x11, env, directory):
                 x11.command("mousemove", "--window", window, 12, 579, "mousedown", 1, check=True)
                 x11.command("mousemove", "--window", window, 24, 579, check=True)
                 time.sleep(.12)
+                x11.command("mousemove", "--window", window, 229, 579, check=True)
+                time.sleep(.15)
                 before = read_track(x11, window)
                 started = time.monotonic()
-                x11.command("mousemove", "--window", window, 229, 579, check=True)
+                x11.command("mouseup", 1, check=True)
                 while read_track(x11, window) == before:
                     if time.monotonic() - started > 2:
-                        raise RuntimeError("Native trim drag did not update the timeline")
+                        raise RuntimeError("Native trim commit did not update the timeline")
                     time.sleep(.01)
                 trim.append((time.monotonic() - started) * 1000)
-                x11.command("mouseup", 1, check=True)
                 time.sleep(.25)
                 x11.key(window, "ctrl+z")
                 time.sleep(.3)
-            return dict(resize=resize, drag_update_ms=trim,
+            return dict(resize=resize, trim_commit_ms=trim,
                         after_bursts_memory_kib=tree_sample(process.pid)[1:])
         finally:
             terminate(process)
@@ -112,13 +113,15 @@ def main():
     for field in ("app", "vfr", "avc", "output"):
         parser.add_argument(field, type=Path)
     parser.add_argument("--xdotool", default="xdotool")
+    parser.add_argument("--interaction-only", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, SPOOLCUT_EGUI_GUI="opengl", SPOOLCUT_EGUI_VIDEO="software",
                SPOOLCUT_EGUI_MUTE="1", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
     x11 = X11(args.xdotool)
-    rows = progression(args, x11, env)
-    (args.output / "visible-playback.json").write_text(json.dumps(rows, indent=2) + "\n")
+    if not args.interaction_only:
+        rows = progression(args, x11, env)
+        (args.output / "visible-playback.json").write_text(json.dumps(rows, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as directory:
         data = interactions(args, x11, env, Path(directory))
     (args.output / "interaction.json").write_text(json.dumps(data, indent=2) + "\n")

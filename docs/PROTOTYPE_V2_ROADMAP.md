@@ -10,7 +10,7 @@ The Qt and Slint workspaces are reference inputs.
 | P0 Baseline | Verified the original package checksums and reproduced the software playback comparison before modifying the app. [Samples](prototype-v2-evidence/p0-baseline-measurements.csv) |
 | P1 Memory | Reused aligned video staging and native texture storage. Matched Rust allocation bytes fell from 356 MB to 84 MB. [Allocator samples](prototype-v2-evidence/allocator-v2.txt) |
 | P2 CPU | Switched libmpv event wakeups to single-pass scheduling and sampled counters in diagnostics. The local software profile shows a 28% CPU reduction. [Local comparison](prototype-v2-evidence/local-v2-profile.json) |
-| P3 Startup | Profiled graphics, media loading, render initialization and probing. Removed an overlapping loader after the A/B median regressed. [Startup samples](prototype-v2-evidence/startup-ab.txt) |
+| P3 Startup | Profiled graphics, media loading, render initialization and probing. Removed the concurrent loader. Exact-package testing exposed a delay from waiting for playback readiness before providing a render target. The initial-load priming correction is `30a533c`. [Startup samples](prototype-v2-evidence/startup-ab.txt) |
 | P4 Accelerated video | Repeated legacy 4K and 1080p trials. The Qt-style profile cut 4K drops to two on both GPUs at its different quality settings. [Counters](prototype-v2-evidence/legacy-gpu-trials.txt) |
 | P5 Playback defects | Separated the clocks and retained EOF pictures. Local native smoke checked AVC/AAC and HEVC/PCM at pause and EOF, including a 4K source. [Smoke output](prototype-v2-evidence/local-render-smoke.txt) |
 | P6 Graphics fallback | Unified the llvmpipe child environment for explicit and direct Windows entry points. Package workflow tests both routes and records forced hardware behavior. |
@@ -18,7 +18,7 @@ The Qt and Slint workspaces are reference inputs.
 | P8 Rust and build | Inventory selected dependency features and rerun the controlled build timing exercise. |
 | P9 Regressions | The local lint and 15 default tests passed. The exact package and production oracle checks continue. [Validation](prototype-v2-evidence/local-validation.txt) |
 | P10 Benchmark | Retain matched raw samples and distinguish presentation counters from visible picture observations. |
-| P11 Distribution | The packaging pilot passed both hosted jobs. The [final candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47193733535) builds `f28c34d`. |
+| P11 Distribution | The packaging pilot passed both hosted jobs. Both jobs passed for the [`f28c34d` package trial](https://github.com/bugrakoc/SpoolCut/actions/runs/47193733535). The initial-load correction `30a533c` supersedes it in [run 47199069952](https://github.com/bugrakoc/SpoolCut/actions/runs/47199069952). |
 
 The local comparison ran on Fedora KDE 45, Intel i7-2630QM, 7.6 GiB RAM,
 Mesa 26.2.8, Intel HD 3000/i915 and GT 540M/Nouveau. The desktop session

@@ -1,0 +1,8 @@
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=129 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/primed-appdir/bin/../lib/libmpv.so.2) backend="X11" startup_ms=263
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=93 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=12/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]
