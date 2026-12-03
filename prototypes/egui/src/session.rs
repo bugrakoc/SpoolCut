@@ -71,8 +71,14 @@ impl Session {
     }
 
     pub fn can_render(&self) -> bool {
-        self.has_frame
-            && self.active.as_ref().is_some_and(|active| active.loaded)
+        // Give libmpv its target during the initial load. Waiting for
+        // PlaybackRestarted before consuming any render work delays the first
+        // picture and cold playback on software GL. The UI still waits for a
+        // valid frame before showing it. At a join, retain the old picture
+        // while the next file is loading.
+        self.active
+            .as_ref()
+            .is_some_and(|active| !self.has_frame || active.loaded)
             && !self.source_clock.as_ref().is_some_and(|clock| clock.ended)
     }
 
@@ -427,7 +433,8 @@ impl Session {
                     Ok(())
                 }
                 Notice::Eof => {
-                    if self.can_render()
+                    if self.has_frame
+                        && self.can_render()
                         && let Some(clock) = &mut self.source_clock
                     {
                         clock.finish();
@@ -443,7 +450,7 @@ impl Session {
                 self.status = error;
             }
         }
-        if counters && self.playing && self.can_render() {
+        if counters && self.playing && self.has_frame && self.can_render() {
             self.dropped = self
                 .dropped
                 .max(player.number(c"frame-drop-count").unwrap_or(0.0));
@@ -523,6 +530,29 @@ fn point_near(points: &[i64], target: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_primes_initial_load_and_retains_picture_during_join_and_eof() {
+        let mut session = Session::default();
+        assert!(!session.can_render());
+        session.active = Some(Active {
+            clip: Some(1),
+            loaded: false,
+            entry: None,
+            seek_after_load: None,
+        });
+        assert!(session.can_render());
+
+        session.has_frame = true;
+        assert!(!session.can_render());
+        assert!(session.keeps_picture());
+        session.active.as_mut().unwrap().loaded = true;
+        assert!(session.can_render());
+
+        session.active = None;
+        assert!(!session.can_render());
+        assert!(session.keeps_picture());
+    }
 
     #[test]
     fn source_preview_endpoint_is_independent_of_timeline_position() {
