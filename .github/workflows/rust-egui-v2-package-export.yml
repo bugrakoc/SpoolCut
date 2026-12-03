@@ -1,0 +1,60 @@
+name: Verify egui V2 Windows package export
+
+on:
+  push:
+    branches: [prototype/rust-egui-v2]
+    paths: ['.github/workflows/rust-egui-v2-package-export.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  portable-export:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download and verify the matching portable distribution
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $candidate = gh run list --workflow rust-egui-prototype-v2.yml --branch prototype/rust-egui-v2 --limit 1 --json databaseId,headSha | ConvertFrom-Json
+          if (!$candidate) { throw 'No V2 distribution run' }
+          git merge-base --is-ancestor $candidate.headSha HEAD
+          gh run watch $candidate.databaseId --exit-status --interval 30
+          $name = 'SpoolCut-Rust-egui-Prototype-V2-Windows-x86_64'
+          gh run download $candidate.databaseId --name $name --dir 'portable-audit'
+          $zip = Join-Path 'portable-audit' "$name.zip"
+          $expected = (Get-Content "$zip.sha256").Split()[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Distribution checksum mismatch'
+          }
+          $relocated = 'portable-audit/Relocated ü'
+          Expand-Archive -LiteralPath $zip -DestinationPath $relocated
+          $bundle = Join-Path $relocated 'SpoolCut-Rust-egui-Prototype-V2'
+          if ((Get-Content "$bundle/source-revision.txt") -ne $candidate.headSha) {
+            throw 'Distribution source revision mismatch'
+          }
+          $exe = (Resolve-Path "$bundle/bin/SpoolCut-egui-Prototype.exe").Path
+          $python = (Get-Command python).Source
+          $fixtures = "prototypes/egui/tests/media/*.mp4"
+          $before = Get-FileHash $fixtures
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python prototypes/egui/scripts/verify-packaged-export.py $exe |
+            Tee-Object 'portable-audit/export.json'
+          $after = Get-FileHash $fixtures
+          if (Compare-Object $before $after -Property Path, Hash) {
+            throw 'Source fixtures changed during export'
+          }
+          Write-Output "Verified portable Windows export at $($candidate.headSha)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoolCut-Rust-egui-Prototype-V2-Windows-export-verification
+          path: portable-audit/export.json
+          if-no-files-found: error
