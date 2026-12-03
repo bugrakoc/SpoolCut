@@ -15,7 +15,7 @@ import tempfile
 import tomllib
 import zipfile
 
-NAME = "SpoolCut-Rust-egui-Prototype"
+NAME = "SpoolCut-Rust-egui-Prototype-V2"
 ROOT = Path(__file__).resolve().parents[3]
 PROTOTYPE = ROOT / "prototypes/egui"
 
@@ -233,16 +233,18 @@ def windows(executable, dist, scratch, revision, prefix):
     files = native.installed_files()
     roots = [(executable, bin_dir / "SpoolCut-egui-Prototype.exe"), (dll, bin_dir / dll.name)]
     roots.extend((prefix / "bin" / name, bin_dir / name) for name in ("ffmpeg.exe", "ffprobe.exe"))
-    packages = native.copy_pe_runtime(prefix, bin_dir, roots, files)
     # Glutin's WGL core entry points are static imports. The alternate
     # executable starts in its own directory with Mesa's app-local DLLs.
-    # Normal startup uses the system OpenGL DLL and the installed GPU driver.
-    (bin_dir / "opengl32.dll").unlink(missing_ok=True)
+    # Resolve system OpenGL at the import boundary so its alternative Mesa
+    # implementation and transitive dependencies do not enter bin at all.
+    packages = native.copy_pe_runtime(prefix, bin_dir, roots, files, system_dlls={"opengl32.dll"})
     software = bundle / "software"
     mesa = ("opengl32.dll", "libgallium_wgl.dll")
     software_roots = [(executable, software / "SpoolCut-egui-Prototype.exe")]
     software_roots.extend((prefix / "bin" / name, software / name) for name in mesa)
     packages.update(native.copy_pe_runtime(prefix, software, software_roots, files))
+    if any((bin_dir / name).exists() for name in (*mesa, "libLLVM-23.dll")):
+        raise RuntimeError("Software-only Mesa runtime entered the system OpenGL closure")
     msys = prefix.parent
     database = native.package_database(msys)
     versions = dict(line.split(maxsplit=1) for line in native.run("pacman", "-Q", capture=True).decode().splitlines())

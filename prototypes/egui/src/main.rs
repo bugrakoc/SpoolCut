@@ -10,8 +10,8 @@ use preview::Mode;
 use spoolcut_egui_prototype::{export, media, process::Result, project};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::atomic::AtomicBool};
 
-const TITLE: &str = "SpoolCut Rust + egui Prototype";
-const APP_ID: &str = "io.github.bugrakoc.SpoolCut.EguiPrototype";
+const TITLE: &str = "SpoolCut Rust + egui Prototype V2";
+const APP_ID: &str = "io.github.bugrakoc.SpoolCut.EguiPrototypeV2";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gui {
@@ -47,11 +47,17 @@ fn video() -> Result<Mode> {
 fn start_software(args: &[OsString], fallback: bool) -> Result<()> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(windows)]
-    let executable = current
-        .parent()
-        .ok_or("Missing executable directory")?
-        .join("../software")
-        .join(current.file_name().ok_or("Missing executable name")?);
+    let executable = if bundled_software()? {
+        current
+    } else {
+        current
+            .parent()
+            .ok_or("Missing executable directory")?
+            .join("../software")
+            .join(current.file_name().ok_or("Missing executable name")?)
+            .canonicalize()
+            .map_err(|error| format!("Locate the bundled Mesa software editor: {error}"))?
+    };
     #[cfg(not(windows))]
     let executable = current;
     let mut command = std::process::Command::new(&executable);
@@ -69,7 +75,9 @@ fn start_software(args: &[OsString], fallback: bool) -> Result<()> {
                 "Software GUI requires the portable package containing Mesa llvmpipe".into(),
             );
         }
-        command.env("GLUTIN_WGL_OPENGL_DLL", driver);
+        command
+            .env("GLUTIN_WGL_OPENGL_DLL", driver)
+            .env_remove("MESA_LOADER_DRIVER_OVERRIDE");
     }
     if cfg!(target_os = "linux") {
         command
@@ -89,6 +97,13 @@ fn start_software(args: &[OsString], fallback: bool) -> Result<()> {
     } else {
         Err(format!("Software GUI exited with {result}"))
     }
+}
+
+#[cfg(windows)]
+fn bundled_software() -> Result<bool> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = exe.parent().ok_or("Missing executable directory")?;
+    Ok(directory.join("opengl32.dll").is_file() && directory.join("libgallium_wgl.dll").is_file())
 }
 
 fn entry(args: &[OsString]) -> Result<()> {
@@ -127,6 +142,15 @@ fn entry(args: &[OsString]) -> Result<()> {
     }
 
     let gui = gui()?;
+    #[cfg(windows)]
+    let gui = if bundled_software()? {
+        if gui == Gui::OpenGl {
+            return Err("System OpenGL mode requires the editor in the bin directory".into());
+        }
+        Gui::Software
+    } else {
+        gui
+    };
     if gui == Gui::Software && std::env::var_os("SPOOLCUT_EGUI_SOFTWARE_CHILD").is_none() {
         return start_software(args, false);
     }
@@ -153,6 +177,9 @@ fn entry(args: &[OsString]) -> Result<()> {
             tracing::warn!(%error, "gui_fallback");
             start_software(args, true)
         }
+        Err(error) if gui == Gui::OpenGl => Err(format!(
+            "System OpenGL startup failed: {error}. Try SPOOLCUT_EGUI_GUI=software."
+        )),
         other => other.map_err(|error| error.to_string()),
     }
 }

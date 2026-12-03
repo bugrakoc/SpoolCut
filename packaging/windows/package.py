@@ -48,10 +48,11 @@ def package_database(msys):
     return packages
 
 
-def copy_pe_runtime(prefix, bin_dir, roots, files):
+def copy_pe_runtime(prefix, bin_dir, roots, files, *, system_dlls=()):
     packages = set()
     owners = {path: package for package, paths in files.items() for path in paths}
-    known_dlls = {p.name.lower(): p for p in (prefix / "bin").glob("*.dll")}
+    known_dlls = {p.name.lower(): p for p in (prefix / "bin").glob("*.dll")
+                  if p.name.lower() not in system_dlls}
     pending = deque(roots)
     copied = set()
     while pending:
