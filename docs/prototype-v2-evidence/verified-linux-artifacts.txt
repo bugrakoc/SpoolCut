@@ -1,0 +1,5 @@
+d05ccf4b39e86f18665ad97e4cdba5fe9da8cdb7ecfd8c250f4d5ee69ea9aacd  SpoolCut-Rust-egui-Prototype-V2-Linux-x86_64.AppImage
+75668569a36700d49e36ff11eb6de39a25bad095756fc03b6e9e7f694bb0f2c2  SpoolCut-Rust-egui-Prototype-V2-Linux-sources.tar.zst
+99416568 /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/v2/f28c34d2c2dc8c43227020b2b4e8f164498a1643/linux/SpoolCut-Rust-egui-Prototype-V2-Linux-x86_64.AppImage
+765102801 /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/v2/f28c34d2c2dc8c43227020b2b4e8f164498a1643/linux/sources/SpoolCut-Rust-egui-Prototype-V2-Linux-sources.tar.zst
+Verified Linux binary and corresponding source at f28c34d2c2dc8c43227020b2b4e8f164498a1643

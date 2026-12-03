@@ -1,0 +1,87 @@
+{
+  "source_revision": "f28c34d2c2dc8c43227020b2b4e8f164498a1643",
+  "sha256": "f02b3c761a45495fdd07de86add2ef2b55710c54f18c0a7fcfc877617b3552a2",
+  "bytes": 139946006,
+  "extracted_bytes": 400348088,
+  "directories": {
+    "bin": {
+      "bytes": 202789653,
+      "zip_bytes": 79561297,
+      "files": 143
+    },
+    "software": {
+      "bytes": 194538502,
+      "zip_bytes": 59168799,
+      "files": 17
+    }
+  },
+  "msys2_packages": 119,
+  "rust_crates": 148,
+  "large_files": [
+    {
+      "path": "software/libLLVM-23.dll",
+      "bytes": 152428617,
+      "zip_bytes": 45170485
+    },
+    {
+      "path": "software/libgallium_wgl.dll",
+      "bytes": 23634738,
+      "zip_bytes": 6270715
+    },
+    {
+      "path": "bin/libx265-217.dll",
+      "bytes": 22658774,
+      "zip_bytes": 4165508
+    },
+    {
+      "path": "bin/avcodec-63.dll",
+      "bytes": 21433323,
+      "zip_bytes": 9867829
+    },
+    {
+      "path": "bin/librsvg-2-2.dll",
+      "bytes": 11712009,
+      "zip_bytes": 4810524
+    },
+    {
+      "path": "bin/libshaderc_shared.dll",
+      "bytes": 10657197,
+      "zip_bytes": 4084476
+    },
+    {
+      "path": "bin/libaom.dll",
+      "bytes": 9682038,
+      "zip_bytes": 3518565
+    },
+    {
+      "path": "bin/SpoolCut-egui-Prototype.exe",
+      "bytes": 9377280,
+      "zip_bytes": 3862328
+    },
+    {
+      "path": "software/SpoolCut-egui-Prototype.exe",
+      "bytes": 9377280,
+      "zip_bytes": 3862328
+    },
+    {
+      "path": "bin/libSvtAv1Enc-4.dll",
+      "bytes": 7994078,
+      "zip_bytes": 3268321
+    },
+    {
+      "path": "bin/avfilter-12.dll",
+      "bytes": 6905456,
+      "zip_bytes": 2868668
+    },
+    {
+      "path": "bin/libjxl.dll",
+      "bytes": 6307766,
+      "zip_bytes": 2340801
+    },
+    {
+      "path": "bin/libcrypto-4-x64.dll",
+      "bytes": 5593928,
+      "zip_bytes": 2110008
+    }
+  ]
+}

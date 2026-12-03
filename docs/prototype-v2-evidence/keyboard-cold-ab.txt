@@ -1,0 +1,8 @@
+[keyboard-ab-v1.EnHh9L]
+{"event": "packaged_x11_keyboard_and_vfr_passed", "samples": [{"elapsed_seconds": 0.555, "timeline_seconds": 0.463, "changed_preview": true}, {"elapsed_seconds": 1.103, "timeline_seconds": 1.031, "changed_preview": true}, {"elapsed_seconds": 2.486, "timeline_seconds": 2.131, "changed_preview": true}, {"elapsed_seconds": 2.963, "timeline_seconds": 2.633, "changed_preview": true}, {"elapsed_seconds": 3.556, "timeline_seconds": 3.231, "changed_preview": true}]}
+[keyboard-ab-v1.XllOn9]
+{"event": "packaged_x11_keyboard_and_vfr_passed", "samples": [{"elapsed_seconds": 0.553, "timeline_seconds": 0.5, "changed_preview": true}, {"elapsed_seconds": 1.103, "timeline_seconds": 1.031, "changed_preview": true}, {"elapsed_seconds": 2.483, "timeline_seconds": 2.197, "changed_preview": true}, {"elapsed_seconds": 2.963, "timeline_seconds": 2.666, "changed_preview": true}, {"elapsed_seconds": 3.556, "timeline_seconds": 3.231, "changed_preview": true}]}
+[keyboard-ab-v2.LaHUSc]
+RuntimeError: Space did not advance playback promptly: [{'elapsed_seconds': 0.557, 'timeline_seconds': 0.264, 'changed_preview': True}]
+[keyboard-ab-v2.O1NJAr]
+RuntimeError: Space did not advance playback promptly: [{'elapsed_seconds': 0.554, 'timeline_seconds': 0.33, 'changed_preview': True}]

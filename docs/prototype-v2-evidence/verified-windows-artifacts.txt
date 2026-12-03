@@ -1,0 +1,5 @@
+f02b3c761a45495fdd07de86add2ef2b55710c54f18c0a7fcfc877617b3552a2  SpoolCut-Rust-egui-Prototype-V2-Windows-x86_64.zip
+be26aac92f378d3e0dc2ec9c3efc00fb74cc605b6fe6f446d6b255a87eac70b6  SpoolCut-Rust-egui-Prototype-V2-Windows-sources.tar.zst
+139946006 /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/v2/f28c34d2c2dc8c43227020b2b4e8f164498a1643/windows/SpoolCut-Rust-egui-Prototype-V2-Windows-x86_64.zip
+1725932026 /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/v2/f28c34d2c2dc8c43227020b2b4e8f164498a1643/windows/sources/SpoolCut-Rust-egui-Prototype-V2-Windows-sources.tar.zst
+Verified Windows binary and corresponding source at f28c34d2c2dc8c43227020b2b4e8f164498a1643

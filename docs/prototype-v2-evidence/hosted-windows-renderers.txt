@@ -1,0 +1,39 @@
+[stderr]
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=862
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=129 client_and_renderer_ms=13 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.3.1 | libmpv software video decode="cpu" mpv=2.6 (D:\a\SpoolCut\SpoolCut\dist-rust-egui-v2\Relocated ü\SpoolCut-Rust-egui-Prototype-V2\software\../bin\libmpv-2.dll) backend="Win32" startup_ms=1005
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=231
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=103 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: repeat_trim first_in=24000 second_in=0 second_out=96000
+ INFO spoolcut_egui_prototype::validation: avc_aac_playback sample_rate=48000 transitions=1
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=132
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=144 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: hevc_pcm_clock sample_rate=48000
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=174 upper_red=89 lower_red=254
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=89 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="timeline-hevc-eof" colors=138 upper_red=79 lower_red=254
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=155
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-ready" colors=99 upper_red=90 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-paused" colors=125 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-eof" colors=115 upper_red=80 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=146
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-ready" colors=146 upper_red=94 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-paused" colors=153 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-eof" colors=152 upper_red=78 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]
+[auto-gui]
+ WARN spoolcut_egui_prototype: gui_fallback error=egui_glow: OpenGL: egui_glow requires opengl 2.0+.
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=28
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=118 client_and_renderer_ms=13 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.3.1 | libmpv software video decode="cpu" mpv=2.6 (D:\a\SpoolCut\SpoolCut\dist-rust-egui-v2\Relocated ü\SpoolCut-Rust-egui-Prototype-V2\software\../bin\libmpv-2.dll) backend="Win32" startup_ms=160
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=169
+[direct-mesa]
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=24
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=115 client_and_renderer_ms=13 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.3.1 | libmpv software video decode="cpu" mpv=2.6 (D:\a\SpoolCut\SpoolCut\dist-rust-egui-v2\Relocated ü\SpoolCut-Rust-egui-Prototype-V2\software\../bin\libmpv-2.dll) backend="Win32" startup_ms=155
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=164
+[system-gui]
+ERROR spoolcut_egui_prototype: spoolcut error=System OpenGL startup failed: egui_glow: OpenGL: egui_glow requires opengl 2.0+. . Try SPOOLCUT_EGUI_GUI=software.

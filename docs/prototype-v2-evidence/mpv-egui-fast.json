@@ -1,0 +1,24 @@
+{
+  "library": "libmpv.so.2",
+  "api": 131077,
+  "profile": "egui-fast",
+  "options": {
+    "hwdec": "no",
+    "vd-lavc-threads": "0",
+    "scale": "bilinear",
+    "dscale": "bilinear",
+    "cscale": "",
+    "correct-downscaling": "no",
+    "linear-downscaling": "no",
+    "sigmoid-upscaling": "no",
+    "deband": "no",
+    "interpolation": "no",
+    "dither-depth": "auto",
+    "hdr-compute-peak": "no",
+    "target-prim": "auto",
+    "target-trc": "auto",
+    "fbo-format": "auto",
+    "video-sync": "audio",
+    "video-timing-offset": "0.000000"
+  }
+}
