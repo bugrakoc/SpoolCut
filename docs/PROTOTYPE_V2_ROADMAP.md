@@ -14,10 +14,10 @@ and egui V1 `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`.
 | P3 Functional fixes | Both EOF codecs and the dialog Close control passed software, high-DPI Linux and hosted Windows smoke. Native X11 focus, copy, Return and Escape passed. |
 | P4 Slint performance | Measured the elimination of steady software image allocations in the profiled 4K workload and reduced UI metadata churn. |
 | P5 Startup and build | Recorded startup phases, a 596.36-second clean build, unchanged and incremental builds, and application-only profile and symbol experiments. Retained the V2 release profile. |
-| P6 Packaging | Independently named packages and corresponding-source archives built for Linux and Windows. Hosted runtime checks passed. Local extraction, checksum and provenance checks recorded with the packages. |
+| P6 Packaging | Linux and Windows binary and corresponding-source archives downloaded and checksum verified at `f4e1a34`. Both source archives identify the final revision. The previous verified packages are kept separately. |
 | P7 Regression | Default and software-only Rust suites, default/software/diagnostics Clippy, 16 Qt oracle cases, packaged export and native X11 progression passed. Local forced llvmpipe remains a known failure. |
 | P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. The downloaded AppImage completed the ten-minute shared-project soak. |
-| P9 Handoff | Both hosted jobs passed at `cdcf8711b741fe2ea5d1fe2d439691f060877168`. Binary packages downloaded and verified. Final evidence handoff follows the long-running local tests. |
+| P9 Handoff | Both hosted jobs passed at `cdcf871`. On the README rebuild `f4e1a34`, Windows and the supported Linux paths passed, and forced llvmpipe failed. The exact revision's Linux retry and final local package checks are in progress. |
 
 [V2 evidence](prototype-v2-evidence/) is separate from the
 [V1 reproduction record](prototype-evidence/REPRODUCE.md). The three requested

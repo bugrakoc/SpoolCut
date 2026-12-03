@@ -1,0 +1,9 @@
+SpoolCut Rust + Slint Prototype 0.2.0-prototype.2
+SpoolCut-Slint-V2-Source=f4e1a341c4a2542684d3d79f1480669d345dfe39
+  199 /home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/Verified Final Linux ü/squashfs-root/Debian-packages.tsv
+  365 /home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/Verified Final Linux ü/squashfs-root/Rust-crates.tsv
+  564 total
+extracted_regular_file_bytes 267465271
+runtime_library_files 214
+Minimum glibc by symbol versions: 2.39
+External ELF dependencies: ld-linux-x86-64.so.2, libEGL.so.1, libGL.so.1, libc.so.6, libdrm.so.2, libgbm.so.1, libm.so.6, libresolv.so.2, libvulkan.so.1, libwayland-client.so.0, libwayland-cursor.so.0, libwayland-egl.so.1

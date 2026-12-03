@@ -1,0 +1,42 @@
+linux	Exercise independent renderers on X11	﻿2026-12-03T05:47:41.8887076Z ##[group]Run status=0
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8887354Z ^[[36;1mstatus=0^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8887655Z ^[[36;1mSPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=opengl \^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8888275Z ^[[36;1m  xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8888867Z ^[[36;1mSPOOLCUT_SLINT_GUI=opengl SPOOLCUT_SLINT_VIDEO=software \^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8889436Z ^[[36;1m  xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8890017Z ^[[36;1mSPOOLCUT_SLINT_GUI=software SPOOLCUT_SLINT_VIDEO=software \^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8890586Z ^[[36;1m  xvfb-run -a -s "-screen 0 1280x800x24" target/release/spoolcut-slint-prototype --smoke fixtures || status=1^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8891081Z ^[[36;1mexit "$status"^[[0m
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8891398Z shell: sh -e {0}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8891594Z env:
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8891785Z   CARGO_BUILD_JOBS: 2
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8892145Z   SPOOLCUT_SLINT_BUILD_REVISION: f4e1a341c4a2542684d3d79f1480669d345dfe39
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8892504Z   LIBGL_ALWAYS_SOFTWARE: 1
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8892742Z   LP_NUM_THREADS: 2
+linux	Exercise independent renderers on X11	2026-12-03T05:47:41.8892941Z ##[endgroup]
+linux	Exercise independent renderers on X11	2026-12-03T05:47:42.0751277Z Error watching for xdg desktop settings: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)
+linux	Exercise independent renderers on X11	2026-12-03T05:47:42.1386562Z Cannot load libcuda.so.1
+linux	Exercise independent renderers on X11	2026-12-03T05:47:42.5886327Z {"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv OpenGL video","time_ms":609},"event":"renderer"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:46.6073727Z {"data":"avc: preview contained only 2 distinct colors","event":"validation_failed"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:46.6159305Z SpoolCut prototype: Validation failed
+linux	Exercise independent renderers on X11	2026-12-03T05:47:46.7625652Z Error watching for xdg desktop settings: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)
+linux	Exercise independent renderers on X11	2026-12-03T05:47:47.0213302Z {"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv software video","time_ms":347},"event":"renderer"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:47.2472227Z {"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:48.2304250Z {"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:49.2835181Z {"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:49.2836704Z {"data":{"clip_transitions":1,"frames_submitted":42,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint FemtoVG OpenGL (llvmpipe (LLVM 19.1.7, 256 bits) / OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1) | libmpv software video","seeks_and_resizes":12},"event":"hevc_audio_clock"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:52.9953638Z {"data":{"fixture":"HEVC/PCM","seconds":4},"event":"source_eof"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:53.0329820Z {"data":{"colors":587,"fixture":"hevc-paused-after-resize","height":500,"lower_red":254,"upper_red":47,"width":820},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:57.0760758Z {"data":{"fixture":"AVC/AAC","seconds":4},"event":"source_eof"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:57.2262559Z {"data":{"frames_submitted":232,"scale":1.0,"source_eof_codecs":["avc-aac","hevc-pcm"],"system_information_close":true},"event":"smoke_passed"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:57.3821650Z Error watching for xdg desktop settings: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)
+linux	Exercise independent renderers on X11	2026-12-03T05:47:57.4059703Z {"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":113},"event":"renderer"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:57.6165520Z {"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:58.3644772Z {"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:59.3976870Z {"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:47:59.3978228Z {"data":{"clip_transitions":1,"frames_submitted":47,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint software GUI | libmpv software video","seeks_and_resizes":12},"event":"hevc_audio_clock"}
+linux	Exercise independent renderers on X11	2026-12-03T05:48:03.1213860Z {"data":{"fixture":"HEVC/PCM","seconds":4},"event":"source_eof"}
+linux	Exercise independent renderers on X11	2026-12-03T05:48:03.1506944Z {"data":{"colors":587,"fixture":"hevc-paused-after-resize","height":500,"lower_red":254,"upper_red":47,"width":820},"event":"snapshot"}
+linux	Exercise independent renderers on X11	2026-12-03T05:48:07.1770278Z {"data":{"fixture":"AVC/AAC","seconds":4},"event":"source_eof"}
+linux	Exercise independent renderers on X11	2026-12-03T05:48:07.3021696Z {"data":{"frames_submitted":237,"scale":1.0,"source_eof_codecs":["avc-aac","hevc-pcm"],"system_information_close":true},"event":"smoke_passed"}
+linux	Exercise independent renderers on X11	2026-12-03T05:48:07.3230890Z ##[error]Process completed with exit code 1.

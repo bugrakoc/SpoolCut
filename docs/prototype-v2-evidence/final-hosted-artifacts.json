@@ -1,0 +1,56 @@
+{
+  "artifacts": [
+    {
+      "id": 15690432975,
+      "name": "SpoolCut-Rust-Slint-Prototype-V2-Windows-sources",
+      "size_in_bytes": 1469688360,
+      "expired": false,
+      "workflow_run": {
+        "id": 47043622538,
+        "repository_id": 1470117872,
+        "head_repository_id": 1470117872,
+        "head_branch": "prototype/rust-slint-v2",
+        "head_sha": "f4e1a341c4a2542684d3d79f1480669d345dfe39"
+      }
+    },
+    {
+      "id": 15690152867,
+      "name": "SpoolCut-Rust-Slint-Prototype-V2-Windows-x86_64",
+      "size_in_bytes": 84805245,
+      "expired": false,
+      "workflow_run": {
+        "id": 47043622538,
+        "repository_id": 1470117872,
+        "head_repository_id": 1470117872,
+        "head_branch": "prototype/rust-slint-v2",
+        "head_sha": "f4e1a341c4a2542684d3d79f1480669d345dfe39"
+      }
+    },
+    {
+      "id": 15690032364,
+      "name": "SpoolCut-Rust-Slint-Prototype-V2-Linux-sources",
+      "size_in_bytes": 785052729,
+      "expired": false,
+      "workflow_run": {
+        "id": 47043622538,
+        "repository_id": 1470117872,
+        "head_repository_id": 1470117872,
+        "head_branch": "prototype/rust-slint-v2",
+        "head_sha": "f4e1a341c4a2542684d3d79f1480669d345dfe39"
+      }
+    },
+    {
+      "id": 15688708494,
+      "name": "SpoolCut-Rust-Slint-Prototype-V2-Linux-x86_64",
+      "size_in_bytes": 103219923,
+      "expired": false,
+      "workflow_run": {
+        "id": 47043622538,
+        "repository_id": 1470117872,
+        "head_repository_id": 1470117872,
+        "head_branch": "prototype/rust-slint-v2",
+        "head_sha": "f4e1a341c4a2542684d3d79f1480669d345dfe39"
+      }
+    }
+  ]
+}

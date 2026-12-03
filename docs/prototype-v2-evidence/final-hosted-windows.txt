@@ -1,0 +1,5 @@
+windows	Check Rust and build the MSVC release candidate	2026-12-03T05:41:52.6914779Z test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+windows	Smoke-test the relocated app with system PATH	2026-12-03T05:52:43.2908188Z {"data":{"fixture":"HEVC/PCM","seconds":4},"event":"source_eof"}
+windows	Smoke-test the relocated app with system PATH	2026-12-03T05:52:43.2911254Z {"data":{"fixture":"AVC/AAC","seconds":4},"event":"source_eof"}
+windows	Smoke-test the relocated app with system PATH	2026-12-03T05:52:43.2913404Z {"data":{"frames_submitted":241,"scale":1.0,"source_eof_codecs":["avc-aac","hevc-pcm"],"system_information_close":true},"event":"smoke_passed"}
+windows	Smoke-test the relocated app with system PATH	2026-12-03T05:52:46.4617795Z {"verified": "Verified 96 copied packets and decoded frames, 4.000s", "output_sha256": "b8375c3207873bf24633b2f75faba934bb67d48bf8d1428ec8e72964cd575956", "sources_preserved": true, "existing_destination_preserved": true}

@@ -172,8 +172,16 @@ For the same software profiles, backend selection took about 46–48 ms,
 Slint component creation 3–7 ms, loading libmpv 136–138 ms, creating the
 client 6 ms, and creating its software context 9–10 ms. These are local
 CPU-side scopes with warm or prevailing caches. Media probing is a
-worker duration recorded separately. The timing to a visible picture
-comes from the external X11 capture. V2 made no idle redraw retries in
+worker duration recorded separately. Median V2 probe time across
+renderer runs was 274 ms for the 4K sample and 331 ms for the 1080p AVC
+sample. The timing to a visible picture comes from external X11 capture.
+
+At the fixed 771 × 353 OpenGL viewport the application allocated one
+1,088,652-byte RGBA8 target during setup and reused it through playback.
+The application did not copy pixels to the CPU in these runs. The
+measurements cover application-owned frame storage and CPU-side call
+scopes. External whole-process allocation and GPU profilers were
+unavailable on the laptop. V2 made no idle redraw retries in
 the measured intervals. It made 1–2 retries per 4K Intel run and 49–51
 per 4K Nouveau run, where pending frame delivery was slower. Average
 CPU-side time inside libmpv per V2 4K draw was about 13 ms on Intel and
@@ -223,6 +231,32 @@ differences, so the evidence supports similar latency. The absolute CPU
 levels differed across sessions. [AppImage paired conditions](prototype-v2-evidence/candidate-package-paired-conditions.json),
 [AppImage raw measurements](prototype-v2-evidence/candidate-package-paired.csv),
 [AppImage summary](prototype-v2-evidence/candidate-package-paired-summary.json).
+
+The final `f4e1a34` AppImage was measured in two 15-second playback runs,
+with the same target, native input, audio mode and rotating order. Each
+editor again had five warm startups and six first-picture trials.
+
+| Final package comparison | Qt 0.6.0 | Slint V1 | Slint V2 AppImage |
+| --- | ---: | ---: | ---: |
+| First observed startup, caches uncontrolled | 1,309 ms | 818 ms | 261 ms |
+| Repeat startup | 259 ms | 258 ms | 281 ms |
+| First sampled picture | 1,068 ms | 744 ms | 764 ms |
+| Empty idle CPU | 0.00% | 0.48% | 0.96% |
+| Empty idle PSS | 74.7 MiB | 71.8 MiB | 76.1 MiB |
+| Loaded idle CPU | 1.91% | 0.95% | 0.95% |
+| Loaded idle PSS | 172.5 MiB | 158.1 MiB | 163.3 MiB |
+| Playback CPU, one-core normalization | 142.0% | 142.2% | 139.3% |
+| Playback PSS | 194.0 MiB | 172.8 MiB | 177.2 MiB |
+| Peak sampled playback RSS | 199.5 MiB | 178.1 MiB | 182.0 MiB |
+
+Compared with V1, the final V2 sample used 2.0% less playback CPU and
+4.4 MiB more playback PSS. Repeat startup took 23 ms longer in that
+session. The previous package comparison had effectively equal repeat
+startup and slightly lower V2 PSS. The short idle CPU difference is
+near the resolution of the one-second sampler.
+[Final raw measurements](prototype-v2-evidence/final-package-paired.csv),
+[final conditions](prototype-v2-evidence/final-package-paired-conditions.json),
+[final summary](prototype-v2-evidence/final-package-paired-summary.json).
 
 The first verified target trial measured seek medians of 53.36 ms for
 Qt, 47.00 ms for V1 and 47.62 ms for V2. The timeline Ctrl+wheel medians
@@ -337,7 +371,7 @@ and 79.6 MiB idle private commit. The hosted Windows evaluation covers
 functionality and relocation. Comparable Windows 11 resource and latency
 measurements remain external validation work.
 
-Both hosted jobs passed on this revision. Linux ran Debian software
+Both hosted jobs passed on `cdcf871`. Linux ran Debian software
 smoke at normal and 150% scale, verified export, native X11 input,
 automatic llvmpipe selection and the independent renderer smoke.
 The forced renderer passed this hosted trial. The previous revision
@@ -351,6 +385,24 @@ and the revision embedded in the executable.
 [Windows job](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/job/143832033299),
 [Windows ZIP audit](prototype-v2-evidence/candidate-windows-zip-audit.json).
 
+On the README rebuild, Windows passed the hosted job. Linux passed
+relocation, software at both scales, export, native keyboard and
+automatic fallback. The forced OpenGL subtest reproduced an AVC preview
+with only two colors, and the independent-renderer step failed. The
+mixed and software subtests passed. [Final workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538),
+[first-attempt Linux failure](prototype-v2-evidence/final-hosted-linux-first-attempt.txt).
+
+The final AppImage's embedded revision and bundled launch instructions
+matched the candidate. The relocated copy passed native FUSE smoke,
+keyboard, verified export and X11 minimize/restore with numbered footage.
+The final ZIP passed CRC, revision, executable-name and library checks.
+[Final AppImage identity](prototype-v2-evidence/final-linux-package-identity.txt),
+[final FUSE smoke](prototype-v2-evidence/final-linux-fuse-smoke.txt),
+[final native keyboard](prototype-v2-evidence/final-linux-keyboard.jsonl),
+[final native minimize and restore](prototype-v2-evidence/final-package-minimize-x11.txt),
+[final Linux export](prototype-v2-evidence/final-linux-export.json),
+[final ZIP audit](prototype-v2-evidence/final-windows-zip-audit.json).
+
 The downloaded AppImage mounted through FUSE. The relocated copy passed
 the clean Debian software smoke, native X11 retimed VFR playhead, source
 oracle, Intel and Nouveau Wayland OpenGL smoke, forced EGL startup
@@ -363,7 +415,9 @@ and contain the candidate revision. [Clean Debian run](prototype-v2-evidence/can
 [Linux package and source checks](prototype-v2-evidence/candidate-package-linux-checks.txt),
 [Windows package and source checks](prototype-v2-evidence/candidate-package-windows-checks.txt).
 
-Local files are under
+Final local files are under
+`prototypes/slint/dist/v2/f4e1a341c4a2542684d3d79f1480669d345dfe39/`.
+The first V2 packages and measurements are retained separately under
 `prototypes/slint/dist/v2/cdcf8711b741fe2ea5d1fe2d439691f060877168/`.
 The binary and corresponding source files each have a matching
 `.sha256` file. The archives include the native licenses and the
@@ -373,18 +427,22 @@ the Vulkan loader. The software path exercises neither an OpenGL
 context nor a Vulkan device. The AppImage retains the matching Linux
 X11 keyboard library closure. Linux contains 214 library files, 198
 Debian inventory entries and 364 Rust inventory entries, the same counts
-as V1. Its extracted regular files occupy 267,465,046 bytes versus
+as V1. Its final extracted regular files occupy 267,465,271 bytes versus
 267,443,993 for V1. Windows contains 140 DLLs. Its extracted file payload
-is 213,653,548 bytes versus 213,623,461 for V1.
+is 213,653,749 bytes versus 213,623,461 for V1.
 
 | Artifact | Bytes | SHA-256 | Download |
 | --- | ---: | --- | --- |
-| Linux AppImage | 103,209,464 | `81f1dc7fb8151cd70f4457511daaf653027a6820467a9c24c8590cdb8bcccc04` | [Linux package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661144790) |
-| Windows ZIP | 84,803,312 | `3034aecec9ef7e24597c0e4a941f74c2b6ec33eee278bd0c1c862b31e0d86c72` | [Windows package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15663890021) |
-| Linux sources | 784,649,016 | `cd987c08444ecba3eb056b4113184dba2036ae1c3be8f9e76c6820ed74afc29b` | [Linux corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661970860) |
-| Windows sources | 1,469,643,165 | `2d84390245fe2e0663a3e65e9ecb6e51d5e8c101ec52a15c5d0dae9216eccba8` | [Windows corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661539382) |
+| Linux AppImage | 103,209,464 | `64041b10a90b0499049ce9680c978b868809df7ea76fed3fec225572c2baee88` | [Linux package](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538/artifacts/15688708494) |
+| Windows ZIP | 84,803,411 | `e70f8f58b52d3518820234062cf91f2fa577c85f9dae4bad82b188b4a652bfdb` | [Windows package](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538/artifacts/15690152867) |
+| Linux sources | 785,052,172 | `fc51136598395d374ab746a56292d4499d7564c9ddbb8dee00d991c16cf8b9bb` | [Linux corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538/artifacts/15690032364) |
+| Windows sources | 1,469,687,792 | `1d7caf5745a633d6113b4901e4a8047caed6b1d177b98c320cafc36c5228e8c2` | [Windows corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538/artifacts/15690432975) |
 
-The binary package size increased by 8,192 bytes on Linux and 23,011
+All four files matched their SHA-256 manifests locally. Both source
+archives contained the final candidate revision. [Linux final hashes](prototype-v2-evidence/final-package-linux-checks.txt),
+[Windows final hashes](prototype-v2-evidence/final-package-windows-checks.txt).
+
+The binary package size increased by 8,192 bytes on Linux and 23,110
 bytes on Windows. The inherited compressed AppImage and Deflate ZIP
 layouts preserve the native dependency closures. The software GUI,
 accessibility support, media components and platform dialogs are included.
