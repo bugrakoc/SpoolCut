@@ -5,7 +5,8 @@
 
 use eframe::{Frame, egui, glow};
 use glow::HasContext;
-use spoolcut_egui_prototype::mpv::{Player, SoftwareFrame};
+use spoolcut_egui_prototype::mpv::{Player, PlayerLibrary, SoftwareFrame, SoftwarePixels};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -23,25 +24,42 @@ pub struct Preview {
     mode: Mode,
     output: Output,
     force_draw: bool,
+    pub profile: Option<RenderProfile>,
+}
+
+#[derive(Debug, Default)]
+pub struct RenderProfile {
+    render: Duration,
+    upload: Duration,
+    upload_bytes: usize,
+    software_image_allocations: u64,
+    texture_allocations: u64,
 }
 
 enum Output {
     #[cfg(feature = "opengl")]
     Gl(GlTarget),
-    Software {
-        buffer: SoftwareFrame,
-        rgb: Vec<u8>,
-        texture: Option<egui::TextureHandle>,
-    },
+    Software(SoftwareTarget),
 }
 
 fn repaint(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
     let ctx = ctx.clone();
-    move || ctx.request_repaint()
+    // egui schedules a second pass after an immediate (zero-delay) request.
+    // mpv notifications require a single pass. Its own update and event queues
+    // merge work that arrives before the render thread takes it.
+    move || {
+        ctx.request_repaint_after_for(std::time::Duration::from_micros(1), egui::ViewportId::ROOT)
+    }
 }
 
 impl Preview {
-    pub fn new(cc: &eframe::CreationContext<'_>, mode: Mode, mute: bool) -> Result<Self, String> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        mode: Mode,
+        library: PlayerLibrary,
+        mute: bool,
+        fast: bool,
+    ) -> Result<Self, String> {
         let gl = cc.gl.as_ref().ok_or("eframe did not create a GL context")?;
         // CreationContext provides a current root GL context.
         let info = unsafe {
@@ -56,7 +74,7 @@ impl Preview {
         } else {
             mode
         };
-        let mut player = Player::new(mute)?;
+        let mut player = library.create(mute, fast)?;
         player.set_wakeup(repaint(&cc.egui_ctx));
         let mut preview = Self {
             player,
@@ -67,6 +85,7 @@ impl Preview {
             mode,
             output: software(),
             force_draw: true,
+            profile: None,
         };
 
         if mode != Mode::Software {
@@ -123,33 +142,46 @@ impl Preview {
         ctx: &egui::Context,
         _frame: &mut Frame,
         rect: egui::Rect,
+        can_render: bool,
+        keeps_picture: bool,
     ) -> Result<Option<egui::TextureId>, String> {
         let ppp = ctx.pixels_per_point();
         let size = bounded_size(rect.width() * ppp, rect.height() * ppp);
-        let video_dirty = self.player.update_renderer();
-        if self.force_draw || self.size != size || video_dirty {
+        self.force_draw |= self.player.update_renderer();
+        if !keeps_picture {
+            if self.size != [0, 0] {
+                self.clear(_frame)?;
+            }
+            return Ok(None);
+        }
+        if can_render && (self.force_draw || self.size != size) {
             let result = match &mut self.output {
                 #[cfg(feature = "opengl")]
-                Output::Gl(target) => target.draw(&self.player, _frame, size),
-                Output::Software {
-                    buffer,
-                    rgb,
-                    texture,
-                } => buffer.draw(&self.player, size[0], size[1], rgb).map(|()| {
-                    let image = egui::ColorImage::from_rgb(size.map(|n| n as usize), rgb);
-                    if let Some(texture) = texture {
-                        texture.set(image, egui::TextureOptions::LINEAR);
-                    } else {
-                        *texture =
-                            Some(ctx.load_texture("video", image, egui::TextureOptions::LINEAR));
+                Output::Gl(target) => {
+                    let began = self.profile.as_ref().map(|_| Instant::now());
+                    let resized = target.size != size;
+                    let result = target.draw(&self.player, _frame, size);
+                    if let Some((profile, began)) = self.profile.as_mut().zip(began) {
+                        profile.render += began.elapsed();
+                        profile.texture_allocations += u64::from(resized);
                     }
-                }),
+                    result
+                }
+                Output::Software(target) => target.draw(
+                    &self.player,
+                    ctx,
+                    _frame,
+                    self.size,
+                    size,
+                    self.profile.as_mut(),
+                ),
             };
             #[cfg(feature = "opengl")]
             if let Err(error) = &result
                 && matches!(self.output, Output::Gl(_))
                 && self.mode == Mode::Auto
             {
+                self.clear(_frame)?;
                 self.shutdown(_frame.gl().map(std::sync::Arc::as_ref));
                 self.info
                     .push_str(&format!(" | OpenGL draw failed ({error})"));
@@ -165,8 +197,27 @@ impl Preview {
         Ok(match &self.output {
             #[cfg(feature = "opengl")]
             Output::Gl(target) => target.texture.map(|(_, id)| id),
-            Output::Software { texture, .. } => texture.as_ref().map(egui::TextureHandle::id),
+            Output::Software(target) => target.id(),
         })
+    }
+
+    fn clear(&mut self, _frame: &Frame) -> Result<(), String> {
+        match &mut self.output {
+            #[cfg(feature = "opengl")]
+            Output::Gl(target) => target.clear(_frame)?,
+            Output::Software(target) => target.clear(_frame)?,
+        }
+        self.size = [0, 0];
+        self.force_draw = true;
+        Ok(())
+    }
+
+    pub fn buffer_bytes(&self) -> usize {
+        match &self.output {
+            #[cfg(feature = "opengl")]
+            Output::Gl(_) => 0,
+            Output::Software(target) => target.buffer.capacity_bytes(),
+        }
     }
 
     pub fn shutdown(&mut self, _gl: Option<&glow::Context>) {
@@ -182,11 +233,182 @@ impl Preview {
 }
 
 fn software() -> Output {
-    Output::Software {
-        buffer: SoftwareFrame::default(),
-        rgb: Vec::new(),
-        texture: None,
+    Output::Software(SoftwareTarget::default())
+}
+
+#[derive(Default)]
+struct SoftwareTarget {
+    buffer: SoftwareFrame,
+    native: Option<(glow::NativeTexture, egui::TextureId)>,
+    managed: Option<egui::TextureHandle>,
+}
+
+impl SoftwareTarget {
+    fn id(&self) -> Option<egui::TextureId> {
+        self.native
+            .map(|(_, id)| id)
+            .or_else(|| self.managed.as_ref().map(egui::TextureHandle::id))
     }
+
+    fn draw(
+        &mut self,
+        player: &Player,
+        ctx: &egui::Context,
+        frame: &mut Frame,
+        previous: [u32; 2],
+        size: [u32; 2],
+        mut profile: Option<&mut RenderProfile>,
+    ) -> Result<(), String> {
+        let gl = frame.gl().ok_or("Missing root GL context")?.clone();
+        let version = gl.version();
+        let began = profile.as_ref().map(|_| Instant::now());
+        let SoftwarePixels { bytes, stride } = self.buffer.draw(player, size[0], size[1])?;
+        let upload = began.map(|began| {
+            if let Some(profile) = &mut profile {
+                profile.render += began.elapsed();
+            }
+            Instant::now()
+        });
+        if (version.is_embedded && version.major >= 3) || (version.major, version.minor) >= (3, 3) {
+            // GL 3.3 and ES 3.0 support row length and opaque alpha swizzle.
+            // The input remains borrowed until the synchronous upload returns.
+            // The painter owns the registered texture until context teardown.
+            unsafe {
+                let bound = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+                let unpack_buffer = gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING);
+                let alignment = gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
+                let row_length = gl.get_parameter_i32(glow::UNPACK_ROW_LENGTH);
+                let (texture, _) = match self.native {
+                    Some(pair) => pair,
+                    None => {
+                        let texture = gl.create_texture()?;
+                        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                        configure_texture(&gl);
+                        gl.tex_parameter_i32(
+                            glow::TEXTURE_2D,
+                            glow::TEXTURE_SWIZZLE_A,
+                            glow::ONE as i32,
+                        );
+                        *self
+                            .native
+                            .insert((texture, frame.register_native_glow_texture(texture)))
+                    }
+                };
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+                gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
+                let [w, h] = size.map(|value| value as i32);
+                if previous == size {
+                    gl.tex_sub_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        0,
+                        0,
+                        w,
+                        h,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(bytes)),
+                    );
+                } else {
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        glow::RGBA8 as i32,
+                        w,
+                        h,
+                        0,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(bytes)),
+                    );
+                }
+                gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, row_length);
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, alignment);
+                gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, unpack_buffer);
+                gl.bind_texture(glow::TEXTURE_2D, bound);
+            }
+        } else {
+            if let Some(profile) = &mut profile {
+                profile.software_image_allocations += 1;
+            }
+            let [width, height] = size.map(|value| value as usize);
+            let pixels = bytes
+                .chunks_exact(stride)
+                .flat_map(|row| {
+                    row[..width * 4]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&[r, g, b, _]| egui::Color32::from_rgb(r, g, b))
+                })
+                .collect();
+            let image = egui::ColorImage::new([width, height], pixels);
+            let options = egui::TextureOptions::LINEAR;
+            match &mut self.managed {
+                Some(texture) if previous == size => texture.set_partial([0, 0], image, options),
+                Some(texture) => texture.set(image, options),
+                None => self.managed = Some(ctx.load_texture("video", image, options)),
+            }
+        }
+        if let Some((profile, upload)) = profile.zip(upload) {
+            profile.upload += upload.elapsed();
+            profile.upload_bytes += (size[0] * size[1] * 4) as usize;
+            profile.texture_allocations += u64::from(previous != size);
+        }
+        Ok(())
+    }
+
+    fn clear(&mut self, frame: &Frame) -> Result<(), String> {
+        self.buffer = SoftwareFrame::default();
+        self.managed = None;
+        clear_texture(frame, self.native)
+    }
+}
+
+unsafe fn configure_texture(gl: &glow::Context) {
+    // The caller has the root context current and the preview texture bound.
+    unsafe {
+        for (parameter, value) in [
+            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+            (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
+        }
+    }
+}
+
+fn clear_texture(
+    frame: &Frame,
+    texture: Option<(glow::NativeTexture, egui::TextureId)>,
+) -> Result<(), String> {
+    let gl = frame.gl().ok_or("Missing root GL context")?;
+    if let Some((texture, _)) = texture {
+        // Release image storage and preserve the painter-owned texture name.
+        unsafe {
+            let bound = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            let unpack_buffer = gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING);
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                1,
+                1,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.bind_texture(glow::TEXTURE_2D, bound);
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, unpack_buffer);
+        }
+    }
+    Ok(())
 }
 
 fn bounded_size(w: f32, h: f32) -> [u32; 2] {
@@ -208,6 +430,12 @@ struct GlTarget {
 
 #[cfg(feature = "opengl")]
 impl GlTarget {
+    fn clear(&mut self, frame: &Frame) -> Result<(), String> {
+        clear_texture(frame, self.texture)?;
+        self.size = [0, 0];
+        Ok(())
+    }
+
     fn draw(&mut self, player: &Player, frame: &mut Frame, size: [u32; 2]) -> Result<(), String> {
         let gl = frame.gl().ok_or("Missing root GL context")?.clone();
         // eframe's pre-paint clear leaves the root context current. The
@@ -263,14 +491,7 @@ impl GlTarget {
                         glow::UNSIGNED_BYTE,
                         glow::PixelUnpackData::Slice(None),
                     );
-                    for (parameter, value) in [
-                        (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-                        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-                    ] {
-                        gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
-                    }
+                    configure_texture(&gl);
                     gl.bind_texture(glow::TEXTURE_2D, None);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                     gl.framebuffer_texture_2d(

@@ -61,6 +61,16 @@ struct EndFile {
     entry: i64,
 }
 
+#[repr(C)]
+struct PropertyEvent {
+    _name: *const c_char,
+    format: c_int,
+    data: *const c_void,
+}
+
+const CLOCK_PROPERTY: u64 = 2;
+const EOF_PROPERTY: u64 = 3;
+
 struct Api {
     _library: Library,
     version: unsafe extern "C" fn() -> std::ffi::c_ulong,
@@ -72,6 +82,7 @@ struct Api {
     property: unsafe extern "C" fn(*mut Handle, *const c_char, c_int, *mut c_void) -> c_int,
     property_async:
         unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int, *mut c_void) -> c_int,
+    observe: unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int,
     wakeup: unsafe extern "C" fn(*mut Handle, Option<Callback>, *mut c_void),
     wait: unsafe extern "C" fn(*mut Handle, f64) -> *const Event,
     error: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -123,6 +134,7 @@ impl Api {
             command: symbol!("mpv_command_async"),
             property: symbol!("mpv_get_property"),
             property_async: symbol!("mpv_set_property_async"),
+            observe: symbol!("mpv_observe_property"),
             wakeup: symbol!("mpv_set_wakeup_callback"),
             wait: symbol!("mpv_wait_event"),
             error: symbol!("mpv_error_string"),
@@ -150,6 +162,8 @@ pub enum Notice {
     Loaded,
     Restarted,
     End(i64),
+    Clock(f64),
+    Eof,
     LoadError(String),
     Error(String),
 }
@@ -161,6 +175,13 @@ pub struct Player {
     render_notify: Option<Box<Notification>>,
     event_notify: Option<Box<Notification>>,
     pub version: String,
+}
+
+/// The dynamic library and immutable entry points can be loaded while eframe
+/// creates the window. The mpv client and render handles stay on the UI thread.
+pub struct PlayerLibrary {
+    api: Api,
+    version: String,
 }
 
 fn library_location() -> Result<PathBuf, String> {
@@ -193,12 +214,10 @@ fn library_location() -> Result<PathBuf, String> {
     Ok(PathBuf::from(names[0]))
 }
 
-impl Player {
-    pub fn new(mute: bool) -> Result<Self, String> {
+impl PlayerLibrary {
+    pub fn load() -> Result<Self, String> {
         let path = library_location()?;
         let api = Api::load(&path)?;
-        // Each call uses the loaded library's registered ABI. Once created,
-        // Player owns the non-null handle even if an option fails.
         let version = unsafe { (api.version)() };
         if version >> 16 != 2 || version & 65535 < 3 {
             return Err(format!(
@@ -207,15 +226,28 @@ impl Player {
                 version & 65535
             ));
         }
-        let handle = NonNull::new(unsafe { (api.create)() }).ok_or("mpv_create failed")?;
-        let player = Self {
+        Ok(Self {
             api,
+            version: format!("{}.{} ({})", version >> 16, version & 65535, path.display()),
+        })
+    }
+
+    pub fn create(self, mute: bool, fast: bool) -> Result<Player, String> {
+        // Player owns the non-null handle even if an option fails.
+        let handle = NonNull::new(unsafe { (self.api.create)() }).ok_or("mpv_create failed")?;
+        let player = Player {
+            api: self.api,
             handle,
             render: None,
             render_notify: None,
             event_notify: None,
-            version: format!("{}.{} ({})", version >> 16, version & 65535, path.display()),
+            version: self.version,
         };
+        if fast {
+            player.api.check(unsafe {
+                (player.api.option)(handle.as_ptr(), c"profile".as_ptr(), c"fast".as_ptr())
+            })?;
+        }
         for (name, value) in [
             (c"vo", c"libmpv"),
             (c"hwdec", c"no"),
@@ -250,9 +282,19 @@ impl Player {
         player
             .api
             .check(unsafe { (player.api.init)(handle.as_ptr()) })?;
+        for (id, name, format) in [
+            (CLOCK_PROPERTY, c"time-pos", 5),
+            (EOF_PROPERTY, c"eof-reached", 3),
+        ] {
+            player.api.check(unsafe {
+                (player.api.observe)(handle.as_ptr(), id, name.as_ptr(), format)
+            })?;
+        }
         Ok(player)
     }
+}
 
+impl Player {
     fn init_render(
         &mut self,
         params: &mut [Param],
@@ -411,6 +453,10 @@ impl Player {
         );
         if let Some(end) = end {
             options.push_str(&format!(",end={end:.9}"));
+        } else {
+            // Source preview retains its decoder and image at EOF. Timeline
+            // loads still emit end-file events to advance to the next cut.
+            options.push_str(",keep-open=yes");
         }
         self.command_with_id(1, &["loadfile", &path, "replace", "-1", &options])
     }
@@ -447,42 +493,51 @@ impl Player {
         Some(value)
     }
 
-    pub fn events(&self) -> Vec<Notice> {
-        let mut notices = Vec::new();
+    pub fn next_event(&self) -> Option<Notice> {
         loop {
             // The event and data are owned by mpv until the next wait call.
             let event = unsafe { &*(self.api.wait)(self.handle.as_ptr(), 0.0) };
-            match event.id {
-                0 => break,
+            let notice = match event.id {
+                0 => return None,
                 5 if event.reply == 1 && event.error < 0 => {
-                    notices.push(Notice::LoadError(self.api.check(event.error).unwrap_err()))
+                    Notice::LoadError(self.api.check(event.error).unwrap_err())
                 }
-                4 | 5 if event.error < 0 => {
-                    notices.push(Notice::Error(self.api.check(event.error).unwrap_err()))
-                }
-                6 if !event.data.is_null() => {
-                    notices.push(Notice::Started(unsafe { *event.data.cast::<i64>() }));
-                }
+                4 | 5 if event.error < 0 => Notice::Error(self.api.check(event.error).unwrap_err()),
+                6 if !event.data.is_null() => Notice::Started(unsafe { *event.data.cast::<i64>() }),
                 7 if !event.data.is_null() => {
                     let end = unsafe { &*event.data.cast::<EndFile>() };
-                    if end.reason == 0 {
-                        notices.push(Notice::End(end.entry));
-                    }
-                    if end.reason == 4 {
-                        notices.push(Notice::LoadError(
+                    match end.reason {
+                        0 => Notice::End(end.entry),
+                        4 => Notice::LoadError(
                             self.api
                                 .check(end.error)
                                 .err()
                                 .unwrap_or_else(|| "Playback failed".into()),
-                        ));
+                        ),
+                        _ => continue,
                     }
                 }
-                8 => notices.push(Notice::Loaded),
-                21 => notices.push(Notice::Restarted),
-                _ => {}
-            }
+                8 => Notice::Loaded,
+                21 => Notice::Restarted,
+                22 if !event.data.is_null() => {
+                    let property = unsafe { &*event.data.cast::<PropertyEvent>() };
+                    if property.data.is_null() {
+                        continue;
+                    }
+                    match (event.reply, property.format) {
+                        (CLOCK_PROPERTY, 5) => {
+                            Notice::Clock(unsafe { *property.data.cast::<f64>() })
+                        }
+                        (EOF_PROPERTY, 3) if unsafe { *property.data.cast::<c_int>() != 0 } => {
+                            Notice::Eof
+                        }
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            return Some(notice);
         }
-        notices
     }
 }
 
@@ -508,14 +563,22 @@ pub struct SoftwareFrame {
     storage: Vec<AlignedRow>,
 }
 
+pub struct SoftwarePixels<'a> {
+    pub bytes: &'a [u8],
+    pub stride: usize,
+}
+
 impl SoftwareFrame {
+    pub fn capacity_bytes(&self) -> usize {
+        self.storage.capacity() * std::mem::size_of::<AlignedRow>()
+    }
+
     pub fn draw(
         &mut self,
         player: &Player,
         width: u32,
         height: u32,
-        rgb: &mut Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<SoftwarePixels<'_>, String> {
         if !(1..=1920).contains(&width) || !(1..=1080).contains(&height) {
             return Err("Software preview size outside 1920 × 1080 limit".into());
         }
@@ -523,6 +586,10 @@ impl SoftwareFrame {
         let len = stride * height as usize;
         self.storage
             .resize(len / 64, AlignedRow { _bytes: [0; 64] });
+        // Release a much larger obsolete target after a window restore.
+        if self.storage.capacity() > 2 * self.storage.len() {
+            self.storage.shrink_to_fit();
+        }
         let pointer = self.storage.as_mut_ptr().cast::<u8>();
         let mut dimensions = [width as c_int, height as c_int];
         let mut stride = stride;
@@ -540,13 +607,6 @@ impl SoftwareFrame {
         ])?;
         // All blocks are contiguous, initialized and sized to the padded stride.
         let bytes = unsafe { std::slice::from_raw_parts(self.storage.as_ptr().cast::<u8>(), len) };
-        rgb.clear();
-        rgb.reserve(width as usize * height as usize * 3);
-        for row in bytes.chunks_exact(stride) {
-            for rgb0 in row[..width as usize * 4].as_chunks::<4>().0 {
-                rgb.extend_from_slice(&rgb0[..3]);
-            }
-        }
-        Ok(())
+        Ok(SoftwarePixels { bytes, stride })
     }
 }

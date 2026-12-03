@@ -13,6 +13,7 @@ use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use spoolcut_egui_prototype::{
     edit::{Edit, Source},
     export, media,
+    mpv::PlayerLibrary,
     process::{self, Result},
     project,
     timing::Time,
@@ -39,10 +40,32 @@ pub enum Run {
 }
 
 pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
+    let start = Instant::now();
+    let diagnostic = !matches!(run, Run::Editor(_));
+    let fast = matches!(run, Run::Benchmark(..))
+        && std::env::var_os("SPOOLCUT_EGUI_BENCHMARK_FAST").is_some();
+    let size = if matches!(run, Run::Benchmark(..)) {
+        [1065.0, 631.0]
+    } else {
+        [1100.0, 675.0]
+    };
+    // A failed system OpenGL attempt on Windows must remain cheap. It
+    // should not start loading the media libraries before invoking Mesa.
+    let load_in_parallel = !(cfg!(windows) && gui == Gui::Auto)
+        && !(diagnostic && std::env::var_os("SPOOLCUT_EGUI_SERIAL_START").is_some());
+    let load_library = move || {
+        let began = Instant::now();
+        let library = PlayerLibrary::load();
+        if diagnostic {
+            tracing::info!(load_ms = began.elapsed().as_millis(), "startup_libmpv");
+        }
+        library
+    };
+    let loader = load_in_parallel.then(|| std::thread::spawn(load_library));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id(APP_ID)
-            .with_inner_size([1100.0, 675.0])
+            .with_inner_size(size)
             .with_min_inner_size([720.0, 490.0])
             .with_drag_and_drop(true)
             .with_icon(
@@ -55,14 +78,27 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
         ..Default::default()
     };
     let mute = !matches!(run, Run::Editor(_)) || std::env::var_os("SPOOLCUT_EGUI_MUTE").is_some();
-    let start = Instant::now();
     let result = std::rc::Rc::new(std::cell::RefCell::new(None));
     let outcome = result.clone();
     eframe::run_native(
         TITLE,
         options,
         Box::new(move |cc| {
-            let preview = Preview::new(cc, mode, mute)?;
+            let graphics_ms = start.elapsed().as_millis();
+            let library = match loader {
+                Some(loader) => loader.join().map_err(|_| "libmpv loader panicked")?,
+                None => load_library(),
+            }?;
+            let media_start = Instant::now();
+            let preview = Preview::new(cc, mode, library, mute, fast)?;
+            if diagnostic {
+                tracing::info!(
+                    graphics_ms,
+                    client_and_renderer_ms = media_start.elapsed().as_millis(),
+                    profile = if fast { "fast" } else { "default" },
+                    "startup_phases"
+                );
+            }
             if gui == Gui::Software && !preview.info.contains("llvmpipe") {
                 return Err(format!("Expected Mesa llvmpipe, got {}", preview.info).into());
             }
@@ -145,9 +181,11 @@ impl Editor {
         let (startup, validation, project_import) = match run {
             Run::Startup => (true, None, None),
             Run::Smoke(dir) => (false, Some(Validation::smoke(dir)), None),
-            Run::Benchmark(path, play, idle) => {
-                (false, Some(Validation::benchmark(path, play, idle)), None)
-            }
+            Run::Benchmark(path, play, idle) => (
+                false,
+                Some(Validation::benchmark(path, play, idle, &ctx)),
+                None,
+            ),
             Run::Editor(paths) => (false, None, Some(paths)),
         };
         Self {
@@ -191,11 +229,17 @@ impl Editor {
         let ctx = self.ctx.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
+        let diagnostic = self.validation.is_some() && !dialog;
+        let task_name = diagnostic.then(|| label.to_owned());
         match std::thread::Builder::new()
             .name("spoolcut-egui-media".into())
             .spawn(move || {
+                let began = diagnostic.then(Instant::now);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&flag)))
                     .unwrap_or_else(|_| Err("Media worker panicked".into()));
+                if let Some((began, name)) = began.zip(task_name) {
+                    tracing::info!(%name, worker_ms = began.elapsed().as_millis(), "media_worker");
+                }
                 let _ = send.send(result);
                 ctx.request_repaint();
             }) {
@@ -673,11 +717,23 @@ impl Editor {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         self.preview_rect = rect;
         ui.painter().rect_filled(rect, 3.0, egui::Color32::BLACK);
-        match self.preview.draw(ui.ctx(), frame, rect) {
+        match self.preview.draw(
+            ui.ctx(),
+            frame,
+            rect,
+            self.session.can_render(),
+            self.session.keeps_picture(),
+        ) {
             Ok(Some(id)) if self.session.has_frame => {
+                // An ended timeline has no live render target. Fit the retained
+                // picture inside the new bounds without stretching it.
+                let [width, height] = self.preview.size;
+                let ratio = egui::vec2(width as f32, height as f32);
+                let scale = (rect.width() / ratio.x).min(rect.height() / ratio.y);
+                let picture = egui::Rect::from_center_size(rect.center(), ratio * scale);
                 ui.painter().image(
                     id,
-                    rect,
+                    picture,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
@@ -715,11 +771,8 @@ impl Editor {
                 self.session.jump(&self.preview.player, true);
             }
             ui.separator();
-            ui.monospace(format!(
-                "{} / {}",
-                clock(self.session.position),
-                clock(self.session.duration())
-            ));
+            let (position, duration) = self.session.preview_clock();
+            ui.monospace(format!("{} / {}", clock(position), clock(duration)));
         });
     }
 
@@ -792,7 +845,10 @@ impl eframe::App for Editor {
         if let Some(paths) = self.project_import.take() {
             self.import(paths);
         }
-        self.session.tick(&self.preview.player);
+        self.session.tick(
+            &self.preview.player,
+            self.validation.as_ref().is_some_and(Validation::counters),
+        );
         if self.session.playing {
             // Video repaint comes from the mpv callback. This low-frequency
             // clock also handles the interval between audio/video events.
@@ -857,7 +913,7 @@ impl eframe::App for Editor {
                     }
                 });
         }
-        if self.startup && self.preview.frames > 0 {
+        if self.startup {
             tracing::info!(
                 startup_ms = self.initial.elapsed().as_millis(),
                 "first_paint"

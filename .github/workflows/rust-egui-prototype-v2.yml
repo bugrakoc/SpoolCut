@@ -169,8 +169,34 @@ jobs:
           Get-Content dist-rust-egui-v2/stderr.txt
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
           if (!(Select-String -Path dist-rust-egui-v2/stderr.txt -Pattern 'llvmpipe') -or
-              !(Select-String -Path dist-rust-egui-v2/stderr.txt -Pattern 'smoke_pass')) {
+              !(Select-String -Path dist-rust-egui-v2/stderr.txt -Pattern 'smoke_pass') -or
+              @(Select-String -Path dist-rust-egui-v2/stderr.txt -Pattern 'source_duration_eof_pass').Count -ne 2) {
             throw "Missing software GUI or composed-preview evidence"
+          }
+          $software = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut-egui-Prototype.exe |
+            Where-Object { $_.Directory.Name -eq 'software' }).FullName
+          Remove-Item Env:SPOOLCUT_EGUI_GUI
+          Remove-Item Env:SPOOLCUT_EGUI_VIDEO
+          $env:GALLIUM_DRIVER = 'd3d12'
+          $direct = Start-Process -FilePath $software -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist-rust-egui-v2/direct-mesa.txt'
+          if ($direct.ExitCode -ne 0 -or
+              !(Select-String -Path dist-rust-egui-v2/direct-mesa.txt -Pattern 'llvmpipe.*software video')) {
+            Get-Content dist-rust-egui-v2/direct-mesa.txt
+            throw "Direct software editor did not select llvmpipe"
+          }
+          Remove-Item Env:GALLIUM_DRIVER
+          $auto = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist-rust-egui-v2/auto-gui.txt'
+          if ($auto.ExitCode -ne 0 -or
+              !(Select-String -Path dist-rust-egui-v2/auto-gui.txt -Pattern 'first_paint')) {
+            Get-Content dist-rust-egui-v2/auto-gui.txt
+            throw "Automatic renderer startup failed"
+          }
+          $env:SPOOLCUT_EGUI_GUI = 'opengl'
+          $system = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist-rust-egui-v2/system-gui.txt'
+          if ($system.ExitCode -ne 0 -and
+              !(Select-String -Path dist-rust-egui-v2/system-gui.txt -Pattern 'Try SPOOLCUT_EGUI_GUI=software')) {
+            Get-Content dist-rust-egui-v2/system-gui.txt
+            throw "Unsupported system GL mode failed without a diagnostic"
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -178,7 +204,7 @@ jobs:
           path: |
             dist-rust-egui-v2/*.zip
             dist-rust-egui-v2/*.zip.sha256
-            dist-rust-egui-v2/stderr.txt
+            dist-rust-egui-v2/*.txt
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

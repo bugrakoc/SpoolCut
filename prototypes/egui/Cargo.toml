@@ -12,6 +12,7 @@ resolver = "3"
 [features]
 default = ["opengl"]
 opengl = []
+allocation-profile = []
 
 [dependencies]
 eframe = { version = "=0.38.0", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "clipboard", "default_fonts", "persistence"] }

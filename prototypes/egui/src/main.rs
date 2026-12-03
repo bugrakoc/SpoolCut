@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(feature = "allocation-profile")]
+mod alloc_profile;
 mod app;
 mod preview;
 mod session;

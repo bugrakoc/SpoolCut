@@ -6,7 +6,11 @@ use eframe::egui;
 use spoolcut_egui_prototype::{process::Result, timing::Time};
 use std::{
     path::PathBuf,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -25,6 +29,10 @@ pub struct Validation {
     frames: u64,
     restarts: u64,
     seeks: Vec<u128>,
+    source_duration: Time,
+    source_fixture: usize,
+    repaint_requests: Arc<AtomicU64>,
+    passes: u64,
 }
 
 impl Validation {
@@ -32,8 +40,22 @@ impl Validation {
         Self::new(Workload::Smoke(dir))
     }
 
-    pub fn benchmark(path: PathBuf, playing: Duration, idle: Duration) -> Self {
-        Self::new(Workload::Benchmark(path, playing, idle))
+    pub fn benchmark(
+        path: PathBuf,
+        playing: Duration,
+        idle: Duration,
+        ctx: &egui::Context,
+    ) -> Self {
+        let benchmark = Self::new(Workload::Benchmark(path, playing, idle));
+        let requests = benchmark.repaint_requests.clone();
+        ctx.set_repaint_observer(move |_| {
+            requests.fetch_add(1, Ordering::Relaxed);
+        });
+        benchmark
+    }
+
+    pub fn counters(&self) -> bool {
+        matches!(self.workload, Workload::Benchmark(..)) && self.phase == 3
     }
 
     fn new(workload: Workload) -> Self {
@@ -47,12 +69,18 @@ impl Validation {
             frames: 0,
             restarts: 0,
             seeks: Vec::new(),
+            source_duration: Time::ZERO,
+            source_fixture: 0,
+            repaint_requests: Arc::default(),
+            passes: 0,
         }
     }
 
     fn enter(&mut self, phase: u8) {
         self.phase = phase;
         self.phase_start = Instant::now();
+        self.passes = 0;
+        self.repaint_requests.store(0, Ordering::Relaxed);
     }
 
     pub fn tick(&mut self, app: &mut Editor, ctx: &egui::Context) -> Result<bool> {
@@ -66,7 +94,17 @@ impl Validation {
                 self.phase, app.session.status
             ));
         }
-        ctx.request_repaint_after(Duration::from_millis(25));
+        self.passes += 1;
+        let interval = match self.workload {
+            Workload::Benchmark(_, play, _) if self.phase == 3 => play
+                .saturating_sub(self.phase_start.elapsed())
+                .max(Duration::from_millis(1)),
+            Workload::Benchmark(_, _, idle) if self.phase == 2 && app.session.has_frame => idle
+                .saturating_sub(self.phase_start.elapsed())
+                .max(Duration::from_millis(1)),
+            _ => Duration::from_millis(25),
+        };
+        ctx.request_repaint_after(interval);
         match &self.workload {
             Workload::Smoke(path) => self.smoke_tick(app, ctx, path.clone()),
             Workload::Benchmark(path, playing, idle) => {
@@ -168,13 +206,127 @@ impl Validation {
                     && self.capture(app, ctx, "hevc-after-seek")?
                 {
                     tracing::info!(frames = app.preview.frames, restarts = app.session.restarts,
-                        requests = self.shots, viewport = ?app.preview.size, "smoke_pass");
+                        requests = self.shots, viewport = ?app.preview.size, "resize_seek_pass");
+                    if cfg!(windows) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    }
+                    app.session.toggle(&app.preview.player);
+                    self.enter(11);
+                }
+            }
+            6 if !app.busy() && app.session.has_frame => {
+                let (position, duration) = app.session.preview_clock();
+                let id = app
+                    .session
+                    .selected_source
+                    .as_ref()
+                    .ok_or("Missing source")?;
+                let expected = app.session.edit.sources[id].available()?.duration();
+                if position != Time::ZERO
+                    || duration <= Time::ZERO
+                    || Some(duration) != expected
+                    || app.session.duration() != Time::ZERO
+                {
+                    return Err(format!(
+                        "Source clock before playback: {position} / {duration}"
+                    ));
+                }
+                self.source_duration = duration;
+                if self.capture(app, ctx, self.source_sample()[0])? {
+                    app.session.toggle(&app.preview.player);
+                    self.enter(7);
+                }
+            }
+            7 if app.session.playing => {
+                let (position, duration) = app.session.preview_clock();
+                if duration != self.source_duration {
+                    return Err("Source duration changed during playback".into());
+                }
+                if position > Time::new(1, 4).unwrap() {
+                    app.session.pause(&app.preview.player);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        1160.0, 710.0,
+                    )));
+                    self.enter(8);
+                }
+            }
+            8 if self.phase_start.elapsed() >= Duration::from_millis(150) => {
+                if self.capture(app, ctx, self.source_sample()[1])? {
+                    app.session.jump(&app.preview.player, true);
+                    if app.session.preview_clock().1 != self.source_duration {
+                        return Err("Source duration changed after seek".into());
+                    }
+                    app.session.toggle(&app.preview.player);
+                    self.enter(9);
+                }
+            }
+            9 if !app.session.playing => {
+                let (position, duration) = app.session.preview_clock();
+                if position != self.source_duration || duration != self.source_duration {
+                    return Err(format!(
+                        "Source clock at end of file: {position} / {duration}"
+                    ));
+                }
+                self.frames = app.preview.frames;
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(980.0, 625.0)));
+                self.enter(10);
+            }
+            10 if self.phase_start.elapsed() >= Duration::from_millis(150) => {
+                if !self.capture(app, ctx, self.source_sample()[2])? {
+                    return Ok(false);
+                }
+                if app.preview.frames != self.frames {
+                    return Err("Restoring an ended preview rerendered the retained image".into());
+                }
+                tracing::info!(duration = %self.source_duration, "source_duration_eof_pass");
+                self.source_fixture += 1;
+                let next = ["avc-aac.mp4", "hevc-pcm.mov", "bench-4k-hevc-pcm.mov"]
+                    .get(self.source_fixture)
+                    .map(|name| dir.join(name));
+                if let Some(input) = next.filter(|path| path.is_file()) {
+                    self.open_source_only(app, input);
+                    self.enter(6);
+                } else {
+                    tracing::info!(viewport = ?app.preview.size, "smoke_pass");
                     return Ok(true);
                 }
+            }
+            11 if !app.session.playing && app.session.position == app.session.duration() => {
+                self.frames = app.preview.frames;
+                if cfg!(windows) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(990.0, 620.0)));
+                self.enter(12);
+            }
+            12 if self.phase_start.elapsed() >= Duration::from_millis(150) => {
+                if !self.capture(app, ctx, "timeline-hevc-eof")? {
+                    return Ok(false);
+                }
+                if app.preview.frames != self.frames {
+                    return Err("Restoring an ended timeline rerendered the retained image".into());
+                }
+                tracing::info!("timeline_eof_pass");
+                self.open_source_only(app, dir.join("avc-aac.mp4"));
+                self.enter(6);
             }
             _ => {}
         }
         Ok(false)
+    }
+
+    fn open_source_only(&self, app: &mut Editor, path: PathBuf) {
+        app.session.edit = Default::default();
+        app.edit_result(Ok(()));
+        app.import(vec![path]);
+    }
+
+    fn source_sample(&self) -> [&'static str; 3] {
+        match self.source_fixture {
+            0 => ["source-avc-ready", "source-avc-paused", "source-avc-eof"],
+            1 => ["source-hevc-ready", "source-hevc-paused", "source-hevc-eof"],
+            _ => ["source-4k-ready", "source-4k-paused", "source-4k-eof"],
+        }
     }
 
     fn capture(&mut self, app: &Editor, ctx: &egui::Context, name: &'static str) -> Result<bool> {
@@ -230,16 +382,25 @@ impl Validation {
             }
             2 if app.session.has_frame && self.phase_start.elapsed() >= idle => {
                 tracing::info!(first_loaded_ms = app.initial.elapsed().saturating_sub(idle).as_millis(),
-                    viewport = ?app.preview.size, "benchmark_viewport");
+                    viewport = ?app.preview.size, ui_passes = self.passes, "benchmark_viewport");
                 app.session.toggle(&app.preview.player);
                 self.frames = app.preview.frames;
+                app.preview.profile = Some(Default::default());
+                #[cfg(feature = "allocation-profile")]
+                crate::alloc_profile::begin();
                 self.enter(3);
             }
             3 if self.phase_start.elapsed() >= duration => {
                 app.session.pause(&app.preview.player);
+                #[cfg(feature = "allocation-profile")]
+                crate::alloc_profile::report();
                 tracing::info!(elapsed_ms = self.phase_start.elapsed().as_millis(), frames = app.preview.frames - self.frames,
                     video_drop_count = app.session.dropped, decoder_drop_count = app.session.decoder_dropped,
-                    max_av_sync_s = app.session.max_av_sync, viewport = ?app.preview.size, "benchmark_playback");
+                    max_av_sync_s = app.session.max_av_sync, viewport = ?app.preview.size,
+                    sourceclock_s = app.session.position.seconds(),
+                    buffer_bytes = app.preview.buffer_bytes(), ui_passes = self.passes,
+                    repaint_requests = self.repaint_requests.load(Ordering::Relaxed),
+                    render_profile = ?app.preview.profile.take(), "benchmark_playback");
                 self.enter(4);
             }
             4 => {
@@ -297,7 +458,9 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
         sum / 25
     };
     let (upper, lower) = (red(0.1), red(0.9));
-    let valid = palette.len() >= 16 && lower > upper + 35;
+    // The 4K test pattern has different features in the corner sample. The
+    // standard AVC and HEVC fixtures still check the original orientation.
+    let valid = palette.len() >= 16 && (name.starts_with("source-4k-") || lower > upper + 35);
     if valid {
         tracing::info!(
             fixture = name,

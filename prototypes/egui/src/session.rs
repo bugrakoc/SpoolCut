@@ -24,6 +24,20 @@ struct Load {
     speed: Time,
 }
 
+struct SourceClock {
+    id: String,
+    duration: Time,
+    position: Time,
+    ended: bool,
+}
+
+impl SourceClock {
+    fn finish(&mut self) {
+        self.position = self.duration;
+        self.ended = true;
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
     pub edit: Edit,
@@ -38,6 +52,7 @@ pub struct Session {
     pub dropped: f64,
     pub decoder_dropped: f64,
     pub max_av_sync: f64,
+    source_clock: Option<SourceClock>,
     active: Option<Active>,
     loading: bool,
     queued_load: Option<Load>,
@@ -46,6 +61,23 @@ pub struct Session {
 impl Session {
     pub fn duration(&self) -> Time {
         self.spans.last().map_or(Time::ZERO, |span| span.end)
+    }
+
+    pub fn preview_clock(&self) -> (Time, Time) {
+        self.source_clock.as_ref().map_or_else(
+            || (self.position, self.duration()),
+            |clock| (clock.position, clock.duration),
+        )
+    }
+
+    pub fn can_render(&self) -> bool {
+        self.has_frame
+            && self.active.as_ref().is_some_and(|active| active.loaded)
+            && !self.source_clock.as_ref().is_some_and(|clock| clock.ended)
+    }
+
+    pub fn keeps_picture(&self) -> bool {
+        self.has_frame || self.active.is_some()
     }
 
     pub fn replace(&mut self, player: &Player, edit: Edit) {
@@ -90,6 +122,40 @@ impl Session {
     }
 
     pub fn jump(&mut self, player: &Player, ahead: bool) {
+        if let Some(clock) = &mut self.source_clock {
+            if self.has_frame
+                && let Some(media) = self.edit.sources[&clock.id].media.as_ref()
+            {
+                let index = media.boundaries.partition_point(|&pts| {
+                    media.source_clock(pts).is_some_and(|time| {
+                        if ahead {
+                            time <= clock.position
+                        } else {
+                            time < clock.position
+                        }
+                    })
+                });
+                let index = if ahead {
+                    Some(index)
+                } else {
+                    index.checked_sub(1)
+                };
+                if let Some(target) = index
+                    .and_then(|index| media.boundaries.get(index))
+                    .filter(|&&pts| pts < media.end)
+                    .and_then(|&pts| media.source_clock(pts))
+                {
+                    match player.seek(target.seconds()) {
+                        Ok(()) => {
+                            clock.position = target;
+                            clock.ended = false;
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+            return;
+        }
         let target = self
             .spans
             .iter()
@@ -177,6 +243,7 @@ impl Session {
             self.stop(player);
             self.status = error;
         } else {
+            self.source_clock = None;
             self.position = time;
         }
     }
@@ -225,8 +292,15 @@ impl Session {
             .selected_source
             .as_ref()
             .ok_or("Select media to preview")?;
-        let source = &self.edit.sources[id];
-        source.available()?;
+        let id = id.clone();
+        let source = &self.edit.sources[&id];
+        let duration = match source.available() {
+            Ok(media) => media.duration().unwrap_or_default(),
+            Err(error) => {
+                self.stop(player);
+                return Err(error);
+            }
+        };
         self.load(
             player,
             Load {
@@ -237,9 +311,13 @@ impl Session {
                 speed: Time::ONE,
             },
         )?;
-        if self.spans.is_empty() {
-            self.position = Time::ZERO;
-        }
+        self.has_frame = false;
+        self.source_clock = Some(SourceClock {
+            id,
+            duration,
+            position: Time::ZERO,
+            ended: false,
+        });
         Ok(())
     }
 
@@ -269,7 +347,14 @@ impl Session {
                 Ok(())
             }
         } else if self.edit.sequence.clips.is_empty() {
-            if self
+            if let Some(clock) = &mut self.source_clock
+                && clock.ended
+                && self.active.is_some()
+            {
+                clock.ended = false;
+                clock.position = Time::ZERO;
+                player.seek(0.0).and_then(|()| player.pause(false))
+            } else if self
                 .active
                 .as_ref()
                 .is_some_and(|active| active.clip.is_none())
@@ -299,10 +384,11 @@ impl Session {
             let _ = player.command(&["stop"]);
         }
         self.has_frame = false;
+        self.source_clock = None;
     }
 
-    pub fn tick(&mut self, player: &Player) {
-        for notice in player.events() {
+    pub fn tick(&mut self, player: &Player, counters: bool) {
+        while let Some(notice) = player.next_event() {
             let result = match notice {
                 Notice::Started(entry) => {
                     if let Some(active) = &mut self.active {
@@ -336,6 +422,19 @@ impl Session {
                     }
                     Ok(())
                 }
+                Notice::Clock(seconds) => {
+                    self.update_clock(seconds);
+                    Ok(())
+                }
+                Notice::Eof => {
+                    if self.can_render()
+                        && let Some(clock) = &mut self.source_clock
+                    {
+                        clock.finish();
+                        self.playing = false;
+                    }
+                    Ok(())
+                }
                 Notice::Error(error) => Err(error),
             };
             if let Err(error) = result {
@@ -344,31 +443,7 @@ impl Session {
                 self.status = error;
             }
         }
-        if self.playing && self.active.as_ref().is_some_and(|active| active.loaded) {
-            if let Some(time) = player.number(c"time-pos") {
-                let time = Time::new((time * 1_000_000.0).round() as i64, 1_000_000).unwrap();
-                self.position = self
-                    .active
-                    .as_ref()
-                    .and_then(|active| {
-                        let id = active.clip?;
-                        let index = self
-                            .edit
-                            .sequence
-                            .clips
-                            .iter()
-                            .position(|clip| clip.id == id)?;
-                        let clip = &self.edit.sequence.clips[index];
-                        let media = self.edit.sources[&clip.source].media.as_ref()?;
-                        let pts = time
-                            .checked_div(media.base)?
-                            .round()
-                            .checked_add(media.start)?
-                            .clamp(clip.start, clip.end);
-                        edit::timeline_at(clip, self.spans[index], media, pts)
-                    })
-                    .unwrap_or(time);
-            }
+        if counters && self.playing && self.can_render() {
             self.dropped = self
                 .dropped
                 .max(player.number(c"frame-drop-count").unwrap_or(0.0));
@@ -381,8 +456,39 @@ impl Session {
         }
     }
 
+    fn update_clock(&mut self, seconds: f64) {
+        if !self.playing || self.active.as_ref().is_none_or(|active| !active.loaded) {
+            return;
+        }
+        let time = Time::new((seconds * 1_000_000.0).round() as i64, 1_000_000).unwrap();
+        if let Some(clock) = &mut self.source_clock {
+            clock.position = time.clamp(Time::ZERO, clock.duration);
+        } else if let Some(position) = self.active.as_ref().and_then(|active| {
+            let id = active.clip?;
+            let index = self
+                .edit
+                .sequence
+                .clips
+                .iter()
+                .position(|clip| clip.id == id)?;
+            let clip = &self.edit.sequence.clips[index];
+            let media = self.edit.sources[&clip.source].media.as_ref()?;
+            let pts = time
+                .checked_div(media.base)?
+                .round()
+                .checked_add(media.start)?
+                .clamp(clip.start, clip.end);
+            edit::timeline_at(clip, self.spans[index], media, pts)
+        }) {
+            self.position = position;
+        }
+    }
+
     fn advance(&mut self, player: &Player) {
         let active = self.active.take();
+        if let Some(clock) = &mut self.source_clock {
+            clock.finish();
+        }
         if self.playing
             && let Some(id) = active.and_then(|active| active.clip)
             && let Some(index) = self
@@ -412,4 +518,29 @@ fn point_near(points: &[i64], target: i64) -> Option<i64> {
             .copied(),
         target,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_preview_endpoint_is_independent_of_timeline_position() {
+        let duration = Time::new(1001, 240).unwrap();
+        let mut session = Session {
+            position: Time::ONE,
+            source_clock: Some(SourceClock {
+                id: "source".into(),
+                duration,
+                position: Time::ZERO,
+                ended: false,
+            }),
+            ..Session::default()
+        };
+        assert_eq!(session.preview_clock(), (Time::ZERO, duration));
+        session.source_clock.as_mut().unwrap().finish();
+        assert_eq!(session.preview_clock(), (duration, duration));
+        assert_eq!(session.position, Time::ONE);
+        assert_eq!(session.duration(), Time::ZERO);
+    }
 }
