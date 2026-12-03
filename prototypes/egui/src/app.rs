@@ -49,19 +49,6 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
     } else {
         [1100.0, 675.0]
     };
-    // A failed system OpenGL attempt on Windows must remain cheap. It
-    // should not start loading the media libraries before invoking Mesa.
-    let load_in_parallel = !(cfg!(windows) && gui == Gui::Auto)
-        && !(diagnostic && std::env::var_os("SPOOLCUT_EGUI_SERIAL_START").is_some());
-    let load_library = move || {
-        let began = Instant::now();
-        let library = PlayerLibrary::load();
-        if diagnostic {
-            tracing::info!(load_ms = began.elapsed().as_millis(), "startup_libmpv");
-        }
-        library
-    };
-    let loader = load_in_parallel.then(|| std::thread::spawn(load_library));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id(APP_ID)
@@ -85,10 +72,11 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let graphics_ms = start.elapsed().as_millis();
-            let library = match loader {
-                Some(loader) => loader.join().map_err(|_| "libmpv loader panicked")?,
-                None => load_library(),
-            }?;
+            let began = Instant::now();
+            let library = PlayerLibrary::load()?;
+            if diagnostic {
+                tracing::info!(load_ms = began.elapsed().as_millis(), "startup_libmpv");
+            }
             let media_start = Instant::now();
             let preview = Preview::new(cc, mode, library, mute, fast)?;
             if diagnostic {
@@ -164,6 +152,7 @@ pub struct Editor {
     validation: Option<Validation>,
     outcome: Outcome,
     startup: bool,
+    diagnostics: bool,
     project_import: Option<Vec<PathBuf>>,
     backend: &'static str,
 }
@@ -178,6 +167,7 @@ impl Editor {
         backend: &'static str,
     ) -> Self {
         let session = Session::default();
+        let diagnostics = !matches!(run, Run::Editor(_));
         let (startup, validation, project_import) = match run {
             Run::Startup => (true, None, None),
             Run::Smoke(dir) => (false, Some(Validation::smoke(dir)), None),
@@ -201,6 +191,7 @@ impl Editor {
             validation,
             outcome,
             startup,
+            diagnostics,
             project_import,
             backend,
         }
@@ -229,7 +220,7 @@ impl Editor {
         let ctx = self.ctx.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
-        let diagnostic = self.validation.is_some() && !dialog;
+        let diagnostic = self.diagnostics && !dialog;
         let task_name = diagnostic.then(|| label.to_owned());
         match std::thread::Builder::new()
             .name("spoolcut-egui-media".into())
@@ -913,7 +904,7 @@ impl eframe::App for Editor {
                     }
                 });
         }
-        if self.startup {
+        if self.startup && self.outcome.borrow().is_none() {
             tracing::info!(
                 startup_ms = self.initial.elapsed().as_millis(),
                 "first_paint"
@@ -922,7 +913,7 @@ impl eframe::App for Editor {
         }
         if let Some(mut validation) = self.validation.take() {
             if self.outcome.borrow().is_none() {
-                match validation.tick(self, &ctx) {
+                match validation.tick(self, &ctx, frame.info().cpu_usage) {
                     Ok(false) => {}
                     Ok(true) => self.finish(Ok(())),
                     Err(error) => self.finish(Err(error)),

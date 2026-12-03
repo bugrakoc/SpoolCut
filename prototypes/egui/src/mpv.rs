@@ -177,8 +177,8 @@ pub struct Player {
     pub version: String,
 }
 
-/// The dynamic library and immutable entry points can be loaded while eframe
-/// creates the window. The mpv client and render handles stay on the UI thread.
+/// The dynamic library and its entry points are retained for the lifetime of
+/// the UI-thread client and render handles.
 pub struct PlayerLibrary {
     api: Api,
     version: String,

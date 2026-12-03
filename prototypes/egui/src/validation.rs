@@ -33,6 +33,7 @@ pub struct Validation {
     source_fixture: usize,
     repaint_requests: Arc<AtomicU64>,
     passes: u64,
+    previous_frame_cpu_s: f64,
 }
 
 impl Validation {
@@ -73,6 +74,7 @@ impl Validation {
             source_fixture: 0,
             repaint_requests: Arc::default(),
             passes: 0,
+            previous_frame_cpu_s: 0.0,
         }
     }
 
@@ -80,10 +82,16 @@ impl Validation {
         self.phase = phase;
         self.phase_start = Instant::now();
         self.passes = 0;
+        self.previous_frame_cpu_s = 0.0;
         self.repaint_requests.store(0, Ordering::Relaxed);
     }
 
-    pub fn tick(&mut self, app: &mut Editor, ctx: &egui::Context) -> Result<bool> {
+    pub fn tick(
+        &mut self,
+        app: &mut Editor,
+        ctx: &egui::Context,
+        previous_frame_cpu_s: Option<f32>,
+    ) -> Result<bool> {
         let limit = match self.workload {
             Workload::Smoke(_) => Duration::from_secs(80),
             Workload::Benchmark(_, playing, idle) => playing + idle + Duration::from_secs(70),
@@ -95,6 +103,9 @@ impl Validation {
             ));
         }
         self.passes += 1;
+        if self.passes > 1 {
+            self.previous_frame_cpu_s += f64::from(previous_frame_cpu_s.unwrap_or_default());
+        }
         let interval = match self.workload {
             Workload::Benchmark(_, play, _) if self.phase == 3 => play
                 .saturating_sub(self.phase_start.elapsed())
@@ -399,6 +410,7 @@ impl Validation {
                     max_av_sync_s = app.session.max_av_sync, viewport = ?app.preview.size,
                     sourceclock_s = app.session.position.seconds(),
                     buffer_bytes = app.preview.buffer_bytes(), ui_passes = self.passes,
+                    eframe_cpu_scope_s = self.previous_frame_cpu_s,
                     repaint_requests = self.repaint_requests.load(Ordering::Relaxed),
                     render_profile = ?app.preview.profile.take(), "benchmark_playback");
                 self.enter(4);

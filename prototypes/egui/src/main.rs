@@ -165,25 +165,23 @@ fn entry(args: &[OsString]) -> Result<()> {
         Some(arg) if arg.starts_with("--") => return Err(format!("Unknown option {arg}")),
         _ => app::Run::Editor(args.iter().map(PathBuf::from).collect()),
     };
-    let result = app::run(run, gui, video()?);
-    match result {
-        Err(error)
-            if gui == Gui::Auto
-                && matches!(
-                    &error,
-                    eframe::Error::Glutin(_)
-                        | eframe::Error::NoGlutinConfigs(..)
-                        | eframe::Error::OpenGL(_)
-                ) =>
-        {
+    match app::run(run, gui, video()?) {
+        Err(error) if gui == Gui::Auto && graphics_startup_failed(&error) => {
             tracing::warn!(%error, "gui_fallback");
             start_software(args, true)
         }
-        Err(error) if gui == Gui::OpenGl => Err(format!(
+        Err(error) if gui == Gui::OpenGl && graphics_startup_failed(&error) => Err(format!(
             "System OpenGL startup failed: {error}. Try SPOOLCUT_EGUI_GUI=software."
         )),
         other => other.map_err(|error| error.to_string()),
     }
+}
+
+fn graphics_startup_failed(error: &eframe::Error) -> bool {
+    matches!(
+        error,
+        eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_)
+    )
 }
 
 fn duration(args: &[OsString], index: usize, default: u64) -> Result<std::time::Duration> {
