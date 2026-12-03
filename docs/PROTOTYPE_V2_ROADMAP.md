@@ -16,7 +16,7 @@ and egui V1 `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`.
 | P5 Startup and build | Recorded startup phases and warm rebuild times. Controlled clean and incremental build experiment queued after the package soak. |
 | P6 Packaging | Independently named packages and corresponding-source archives built for Linux and Windows. Hosted runtime checks passed. Local extraction, checksum and provenance checks recorded with the packages. |
 | P7 Regression | Default and software-only Rust suites, default/software/diagnostics Clippy, 16 Qt oracle cases, packaged export and native X11 progression passed. Local forced llvmpipe remains a known failure. |
-| P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. Package soak pending. |
+| P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. The downloaded AppImage completed the ten-minute shared-project soak. |
 | P9 Handoff | Both hosted jobs passed at `cdcf8711b741fe2ea5d1fe2d439691f060877168`. Binary packages downloaded and verified. Final evidence handoff follows the long-running local tests. |
 
 [V2 evidence](prototype-v2-evidence/) is separate from the

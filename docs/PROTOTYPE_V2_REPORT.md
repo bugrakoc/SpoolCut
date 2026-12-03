@@ -121,8 +121,9 @@ driver work and GPU execution remain distinct from measured call times.
 | GT 540M Nouveau OpenGL | 0 | 145 | 143–144 | 140 → 2 | 139–142 |
 | Software video | 0 | 0 | 1–2 | 1 → 1 | 1–2 |
 
-The Qt counts use the reference release and observer from the V1
-comparison. The A/B trials alternated `default`, `fast`, `fast`, `default`
+The Qt counts were reproduced in this iteration by replaying the exact
+release on both GPUs with the 771 × 353 target. The A/B trials alternated
+`default`, `fast`, `fast`, `default`
 with the same media and isolated Wayland session. The reference Qt run
 reached about 9 s of source time. Instrumented Slint reached about 8.0–8.5 s,
 so the counts also reflect different source time covered. V1 did not
@@ -130,7 +131,16 @@ sample decoder drops. V2 measured zero decoder drops across the software,
 Intel and Nouveau 1080p and 4K trials. [Raw released V1 trials](prototype-v2-evidence/v1-renderer-benchmark.txt),
 [isolated V1 option and profile samples](prototype-v2-evidence/v1-profile-isolated-wayland.txt),
 [isolated V2 profiling and counter data](prototype-v2-evidence/candidate-profile-isolated-wayland.txt),
+[Qt Intel replay](prototype-v2-evidence/qt-replay-intel.json),
+[Qt Nouveau replay](prototype-v2-evidence/qt-replay-nouveau.json),
 [egui comparison and Qt reference trials](https://github.com/bugrakoc/SpoolCut/blob/prototype/rust-egui/docs/PROTOTYPE_REPORT.md).
+
+The matched 1080p HEVC Main 10/PCM trials used the egui evaluation fixture
+with SHA-256 `cb4dd8d34a49dd39cda28b28e1a0a500d73c0cec6109bcc7b8c7bb245325a7c2`.
+Both Slint versions had 0–1 Intel presentation drops and 32–33 Nouveau
+drops. V1 software reported one presentation drop in each run and V2
+reported zero and one. V2 measured zero decoder drops on all routes.
+[Raw 1080p HEVC samples](prototype-v2-evidence/1080p-hevc-repeats.txt).
 
 ## Optimization ledger
 
@@ -142,6 +152,7 @@ Intel and Nouveau 1080p and 4K trials. [Raw released V1 trials](prototype-v2-evi
 | Playback properties | V1 formatted source metadata and polled drop/A/V statistics on ordinary clock ticks. | Update changing clock properties separately and collect drop/A/V counters during benchmark runs. Coalesce resize-driven model updates. | The editing model and per-clip exact PTS mapping remain authoritative. Geometry updates follow edits and layout changes. | `74f51a1` |
 | Mesa software OpenGL | Forced video failed V1/V2 on local llvmpipe. Software video with a FemtoVG GUI passed. | Select software video automatically when the GL renderer reports llvmpipe. | Uses the existing supported fallback with the same viewport. Forced OpenGL remains testable and can fail. | `cdcf871` |
 | Qt `fast` preset | Repeated profile comparison showed a large drop reduction with different scaling and HDR options. | Retained only as a diagnostic experiment. | Preserves the default render quality and reduces platform-specific overrides. | `1a37b08` |
+| Desktop GL context | The default Slint context reports GLES on the test hosts. | Tested a request for desktop OpenGL 3.3 in a disposable copy. | All three llvmpipe smoke runs still failed. Legacy 4K presentation drops were 102 on Intel and 140 on Nouveau in one run each. The context override was discarded. | Disposable copy of `cdcf871` |
 
 In one matched software 4K profile, V1 allocated 209 RGB images and copied
 170,646,201 bytes during playback. V2 reused existing slots across 197
@@ -164,7 +175,10 @@ the measured intervals. It made 1–2 retries per 4K Intel run and 49–51
 per 4K Nouveau run, where pending frame delivery was slower. Average
 CPU-side time inside libmpv per V2 4K draw was about 13 ms on Intel and
 14 ms on Nouveau. GPU synchronization and exact compositor presentation
-latency require an external GPU trace.
+latency require an external GPU trace. In the desktop GL llvmpipe
+smoke, one libmpv render call exceeded one second within the startup
+and playback sequence. [Desktop OpenGL smoke](prototype-v2-evidence/desktop-gl-experiment-smoke.txt),
+[desktop OpenGL accelerated samples](prototype-v2-evidence/desktop-gl-experiment-legacy.txt).
 
 ## Tests, startup, build and distribution
 
@@ -198,18 +212,48 @@ Longer idle sampling would be needed to attribute the difference.
 [Paired conditions](prototype-v2-evidence/conditions.json),
 [raw resource and latency data](prototype-v2-evidence/measurements.csv).
 
+The same protocol with the downloaded V2 AppImage yielded median playback
+CPU of 93.8% for V2 and 95.9% for V1. Playback PSS was 172.3 MiB and
+172.9 MiB, respectively. Median first picture was 755 ms for V2 and 722 ms
+for V1 in this repeat. The two sessions gave opposite first-picture
+differences, so the evidence supports similar latency. The absolute CPU
+levels differed across sessions. [AppImage paired conditions](prototype-v2-evidence/candidate-package-paired-conditions.json),
+[AppImage raw measurements](prototype-v2-evidence/candidate-package-paired.csv),
+[AppImage summary](prototype-v2-evidence/candidate-package-paired-summary.json).
+
 The first verified target trial measured seek medians of 53.36 ms for
 Qt, 47.00 ms for V1 and 47.62 ms for V2. The timeline Ctrl+wheel medians
 were 37.52 ms, 34.20 ms and 42.51 ms respectively. Each median covers five
 native inputs. The 24% V2 zoom difference triggered a second trial with
-the Slint candidate order reversed. The seek target is a settled picture
-patch established by repeating the same keyframe sequence.
-[Verified seek and zoom samples](prototype-v2-evidence/verified-seek-zoom.json).
+the Slint candidate order reversed and the downloaded V2 AppImage.
+That trial measured median zoom at 31.66 ms in V2 and 32.19 ms in V1.
+Median seeks were 41.57 ms and 40.94 ms. The first zoom difference did
+not repeat. The seek target is a settled picture patch established by
+repeating the same keyframe sequence.
+[First verified seek and zoom samples](prototype-v2-evidence/verified-seek-zoom.json),
+[reversed order samples](prototype-v2-evidence/verified-seek-zoom-reversed.json).
 
 A five-repeat native trim measured mouse release to the clip boundary
 at the expected fitted timeline coordinate. The median was 28.51 ms in
 V1 and 26.82 ms in V2. Undo restored the original repeated-source clips
 between inputs. [Trim latency samples](prototype-v2-evidence/trim-latency.json).
+
+The downloaded Linux package completed a ten-minute run with the shared
+650-second project and null audio. The Qt and V1 columns use the raw V1
+handoff runs with the same project, fixture and Xvfb sampling procedure.
+The runs occurred in separate sessions. Picture changes measure sampled
+progress across the soak window.
+
+| Ten-minute soak | Qt 0.6.0 | Slint V1 | Slint V2 AppImage |
+| --- | ---: | ---: | ---: |
+| Changed picture samples | 570 / 570 | 571 / 571 | 571 / 571 |
+| Median CPU, one-core normalization | 156.5% | 147.2% | 143.8% |
+| Median PSS | 252.6 MiB | 226.9 MiB | 214.8 MiB |
+| Peak sampled RSS | 276.0 MiB | 261.2 MiB | 235.2 MiB |
+
+[Soak summary](prototype-v2-evidence/candidate-soak-summary.json),
+[V2 raw soak](prototype-v2-evidence/candidate-package-soak.csv),
+[shared project](prototype-evidence/shared-soak.spoolcut.json).
 
 The local release was compiled with the candidate revision embedded and
 Rust 1.100.1. Default tests passed 15 cases and the software-only variant
@@ -255,7 +299,11 @@ experiment. [Change inventory](prototype-v2-evidence/fit-restore-experiment.json
 
 ## Distribution and hosted validation
 
-The distribution candidate is `cdcf8711b741fe2ea5d1fe2d439691f060877168`.
+The first verified package build was
+`cdcf8711b741fe2ea5d1fe2d439691f060877168`. The final rebuild at
+`f4e1a341c4a2542684d3d79f1480669d345dfe39` corrects the bundled README's
+application ID and Windows executable name. These revisions use identical
+Rust, UI, workflow and packaging script inputs.
 Version `0.2.0-prototype.2` uses separate AppImage, ZIP and desktop identity
 names. The build and packager check the same Git revision. Both native
 packages retain codec-enabled media tools, corresponding source and
@@ -276,6 +324,18 @@ and the revision embedded in the executable.
 [Windows job](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/job/143832033299),
 [Windows ZIP audit](prototype-v2-evidence/candidate-windows-zip-audit.json).
 
+The downloaded AppImage mounted through FUSE. The relocated copy passed
+the clean Debian software smoke, native X11 retimed VFR playhead, source
+oracle, Intel and Nouveau Wayland OpenGL smoke, forced EGL startup
+recovery, and verified export. The source archives match their hashes
+and contain the candidate revision. [Clean Debian run](prototype-v2-evidence/candidate-package-clean-debian.txt),
+[native packaged keyboard](prototype-v2-evidence/candidate-package-keyboard.jsonl),
+[Intel Wayland](prototype-v2-evidence/candidate-package-intel-wayland.txt),
+[Nouveau Wayland](prototype-v2-evidence/candidate-package-nouveau-wayland.txt),
+[startup fallback](prototype-v2-evidence/candidate-package-renderer-fallback.txt),
+[Linux package and source checks](prototype-v2-evidence/candidate-package-linux-checks.txt),
+[Windows package and source checks](prototype-v2-evidence/candidate-package-windows-checks.txt).
+
 Local files are under
 `prototypes/slint/dist/v2/cdcf8711b741fe2ea5d1fe2d439691f060877168/`.
 The binary and corresponding source files each have a matching
@@ -284,14 +344,18 @@ locked Rust crate inventory. The Linux ELF audit lists a glibc 2.39
 symbol floor and host libraries including EGL, GL, DRM, GBM, Wayland and
 the Vulkan loader. The software path exercises neither an OpenGL
 context nor a Vulkan device. The AppImage retains the matching Linux
-X11 keyboard library closure. Windows contains 140 DLLs. Its extracted
-file payload is 213,653,548 bytes versus 213,623,461 for V1.
+X11 keyboard library closure. Linux contains 214 library files, 198
+Debian inventory entries and 364 Rust inventory entries, the same counts
+as V1. Its extracted regular files occupy 267,465,046 bytes versus
+267,443,993 for V1. Windows contains 140 DLLs. Its extracted file payload
+is 213,653,548 bytes versus 213,623,461 for V1.
 
 | Artifact | Bytes | SHA-256 | Download |
 | --- | ---: | --- | --- |
 | Linux AppImage | 103,209,464 | `81f1dc7fb8151cd70f4457511daaf653027a6820467a9c24c8590cdb8bcccc04` | [Linux package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661144790) |
 | Windows ZIP | 84,803,312 | `3034aecec9ef7e24597c0e4a941f74c2b6ec33eee278bd0c1c862b31e0d86c72` | [Windows package](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15663890021) |
 | Linux sources | 784,649,016 | `cd987c08444ecba3eb056b4113184dba2036ae1c3be8f9e76c6820ed74afc29b` | [Linux corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661970860) |
+| Windows sources | 1,469,643,165 | `2d84390245fe2e0663a3e65e9ecb6e51d5e8c101ec52a15c5d0dae9216eccba8` | [Windows corresponding sources](https://github.com/bugrakoc/SpoolCut/actions/runs/46983841923/artifacts/15661539382) |
 
 The binary package size increased by 8,192 bytes on Linux and 23,011
 bytes on Windows. The inherited compressed AppImage and Deflate ZIP

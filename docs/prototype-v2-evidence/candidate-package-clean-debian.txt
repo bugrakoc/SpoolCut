@@ -1,0 +1,10 @@
+Error watching for xdg desktop settings: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/tmp/appimage_extracted_9c733042c4cd8dbcd0ab71e30f6aabb6/bin/../lib/libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":369},"event":"renderer"}
+{"data":{"colors":1059,"fixture":"avc","height":675,"lower_red":254,"upper_red":90,"width":1100},"event":"snapshot"}
+{"data":{"sample_rate":48000.0},"event":"aac_audio_clock"}
+{"data":{"colors":1490,"fixture":"hevc","height":616,"lower_red":254,"upper_red":85,"width":1019},"event":"snapshot"}
+{"data":{"clip_transitions":1,"frames_submitted":43,"pcm_audio_clock_hz":48000.0,"playback_restarts":18,"renderer":"Slint software GUI | libmpv software video","seeks_and_resizes":12},"event":"hevc_audio_clock"}
+{"data":{"fixture":"HEVC/PCM","seconds":4},"event":"source_eof"}
+{"data":{"colors":587,"fixture":"hevc-paused-after-resize","height":500,"lower_red":254,"upper_red":47,"width":820},"event":"snapshot"}
+{"data":{"fixture":"AVC/AAC","seconds":4},"event":"source_eof"}
+{"data":{"frames_submitted":234,"scale":1.0,"source_eof_codecs":["avc-aac","hevc-pcm"],"system_information_close":true},"event":"smoke_passed"}

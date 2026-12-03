@@ -1,6 +1,8 @@
 # Reproduce Slint V2 validation
 
-Use Rust 1.100.1 and two Cargo jobs. The
+For the exact packages, start from a clean checkout at the distribution
+revision in the [V2 report](../PROTOTYPE_V2_REPORT.md). Use Rust 1.100.1
+and two Cargo jobs. The
 [V1 protocol](../prototype-evidence/REPRODUCE.md) gives the shared fixture
 generation commands and sample definitions. Use a codec-enabled FFmpeg,
 FFprobe and libmpv. Use the same FFmpeg for both candidates and check the

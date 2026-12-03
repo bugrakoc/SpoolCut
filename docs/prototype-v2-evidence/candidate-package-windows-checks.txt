@@ -1,0 +1,6 @@
+SpoolCut-Rust-Slint-Prototype-V2-Windows-sources.tar.zst: OK
+SpoolCut-Rust-Slint-Prototype-V2-Windows-x86_64.zip: OK
+1469643165 SpoolCut-Rust-Slint-Prototype-V2-Windows-sources.tar.zst
+124 SpoolCut-Rust-Slint-Prototype-V2-Windows-sources.tar.zst.sha256
+84803312 SpoolCut-Rust-Slint-Prototype-V2-Windows-x86_64.zip
+119 SpoolCut-Rust-Slint-Prototype-V2-Windows-x86_64.zip.sha256

@@ -1,0 +1,41 @@
+{
+  "revision": "d844a28eaaf3ed1a2e76e662a0e83494aa947371",
+  "baseline_revision": "2ac7a1f6f5ed00416d2cc334ffa0a5cf7ec6fbe6",
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "platform": "Linux-7.3.6-300.fc45.x86_64-x86_64-with-glibc2.44",
+  "renderer": "software",
+  "display": ":2",
+  "decode": "cpu",
+  "run_count": 5,
+  "play_runs": 3,
+  "play_seconds": 20.0,
+  "candidate": "/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/Verified Linux \u00fc/squashfs-root/AppRun",
+  "baseline": "/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/baseline/squashfs-root/AppRun",
+  "start_condition": "first X11 visible window with the expected PID and title",
+  "first_run_cache": "OS caches uncontrolled",
+  "slint_v1_revision": "757196c4f4fc5f36b8ac8af3cc886180dc25b220",
+  "launchers": {
+    "qt-0.6.0": "/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/baseline/squashfs-root/AppRun",
+    "slint-v1": "/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package \u00fc.vUTg88jh/squashfs-root/AppRun",
+    "slint-v2": "/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/Verified Linux \u00fc/squashfs-root/AppRun"
+  },
+  "client_sizes": {
+    "qt-0.6.0": [
+      1047,
+      653
+    ],
+    "slint-v1": [
+      1100,
+      675
+    ],
+    "slint-v2": [
+      1100,
+      675
+    ]
+  },
+  "playback_geometry": "771 x 353 preview target, using the V1 matched Qt/Slint client size calibration",
+  "audio": "libmpv null output",
+  "project": null,
+  "playback_check": "sampled differences in a small common preview patch"
+}

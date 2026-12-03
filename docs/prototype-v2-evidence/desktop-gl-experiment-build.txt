@@ -1,0 +1,3 @@
+   Compiling spoolcut-slint-prototype v0.2.0-prototype.2 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/v2/desktop-gl-experiment/prototypes/slint)
+    Finished `release` profile [optimized] target(s) in 26.02s
+wall_s=26.15 peak_process_rss_kib=714320

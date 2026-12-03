@@ -1,0 +1,2 @@
+Terminated                 glxinfo -B > "$SPOOLCUT_XWAYLAND_LOG"
+status=143

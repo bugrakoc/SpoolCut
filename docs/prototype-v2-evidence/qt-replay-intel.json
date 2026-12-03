@@ -1,0 +1,13 @@
+{
+  "duration_seconds": 9,
+  "backend": "wayland",
+  "num_counter_samples": 44,
+  "last_source_position_s": 9.0,
+  "presentation_drop_count": 0,
+  "decoder_drop_count": 0,
+  "max_abs_avsync_seconds": 0.027324,
+  "viewports": [
+    "771x353"
+  ],
+  "startup": "programmatic unpause through the existing libmpv session"
+}
