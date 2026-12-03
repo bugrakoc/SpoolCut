@@ -1,0 +1,6 @@
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/lib/libmpv.so.2) backend="X11" startup_ms=644
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1909 viewport=[771, 353]
+ INFO spoolcut_egui_prototype::alloc_profile: rust_allocator_begin live_bytes=6347194
+ INFO spoolcut_egui_prototype::alloc_profile: rust_allocator allocations=158742 allocated_bytes=356022105 live_bytes=7441719 peak_live_bytes=7617377
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9022 frames=215 video_drop_count=0.0 decoder_drop_count=0.0 max_av_sync_s=0.04145778401692714 viewport=[771, 353]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[81, 50, 61, 54, 88]

@@ -1,0 +1,39 @@
+NAME="Fedora Linux"
+VERSION="45 (KDE Plasma Desktop Edition)"
+RELEASE_TYPE=stable
+ID=fedora
+VERSION_ID=45
+VERSION_CODENAME=""
+PRETTY_NAME="Fedora Linux 45 (KDE Plasma Desktop Edition)"
+ANSI_COLOR="0;38;2;60;110;180"
+LOGO=fedora-logo-icon
+Linux 7.3.6-300.fc45.x86_64 x86_64 GNU/Linux
+CPU(s):                                  8
+Model name:                              Intel(R) Core(TM) i7-2630QM CPU @ 2.00GHz
+Thread(s) per core:                      2
+Core(s) per socket:                      4
+NUMA node0 CPU(s):                       0-7
+               total        used        free      shared  buff/cache   available
+Mem:           7.6Gi       2.6Gi       232Mi       287Mi       5.4Gi       5.0Gi
+Swap:          7.6Gi       1.3Gi       6.3Gi
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda3       222G   43G  179G  20% /home
+Session type wayland, Wayland wayland-1, X11 :0
+00:02.0 VGA compatible controller [0300]: Intel Corporation 2nd Generation Core Processor Family Integrated Graphics Controller [8086:0116] (rev 09)
+	Subsystem: Acer Incorporated [ALI] Device [1025:0511]
+	Kernel driver in use: i915
+	Kernel modules: i915
+--
+01:00.0 VGA compatible controller [0300]: NVIDIA Corporation GF108M [GeForce GT 540M] [10de:0df4] (rev a1)
+	Subsystem: Acer Incorporated [ALI] Device [1025:0512]
+	Kernel driver in use: nouveau
+	Kernel modules: nouveau
+mesa-dri-drivers-26.2.8-1.fc45.x86_64
+mesa-libGL-26.2.8-1.fc45.x86_64
+kwin-6.8.3-2.fc45.x86_64
+AC power 1
+Enforcing
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+rustc 1.100.1 (20ddd0171 2026-11-25)
+
+Test-only Xvfb is 1280x800x24. Null audio and CPU decode in the paired trials.

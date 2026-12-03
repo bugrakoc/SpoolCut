@@ -8,17 +8,17 @@ The Qt and Slint workspaces are reference inputs.
 | Milestone | Status |
 | --- | --- |
 | P0 Baseline | Verified the original package checksums and reproduced the software playback comparison before modifying the app. [Samples](prototype-v2-evidence/p0-baseline-measurements.csv) |
-| P1 Memory | Audit the staging buffer, texture ownership, libmpv allocations and Mesa mappings. |
-| P2 CPU | Isolate upload, libmpv presentation and egui painting. Measure callback and UI pass rates. |
-| P3 Startup | Measure release launch and first picture, then assess library loading and renderer fallback. |
-| P4 Accelerated video | Compare the same source range and viewport with Qt's libmpv configuration. Retain the forced Mesa diagnostic. |
-| P5 Playback defects | Separate source and timeline clocks, preserve the last valid picture on resize, and retest clip joins. |
-| P6 Graphics fallback | Verify the system OpenGL, explicit software and direct Mesa entry points. |
-| P7 Windows footprint | Resolve system OpenGL before traversing PE imports. Keep the complete app-local Mesa closure in its own directory. |
+| P1 Memory | Reused aligned video staging and native texture storage. Matched Rust allocation bytes fell from 356 MB to 84 MB. [Allocator samples](prototype-v2-evidence/allocator-v2.txt) |
+| P2 CPU | Switched libmpv event wakeups to single-pass scheduling and sampled counters in diagnostics. The local software profile shows a 28% CPU reduction. [Local comparison](prototype-v2-evidence/local-v2-profile.json) |
+| P3 Startup | Profiled graphics, media loading, render initialization and probing. Removed an overlapping loader after the A/B median regressed. [Startup samples](prototype-v2-evidence/startup-ab.txt) |
+| P4 Accelerated video | Repeated legacy 4K and 1080p trials. The Qt-style profile cut 4K drops to two on both GPUs at its different quality settings. [Counters](prototype-v2-evidence/legacy-gpu-trials.txt) |
+| P5 Playback defects | Separated the clocks and retained EOF pictures. Local native smoke checked AVC/AAC and HEVC/PCM at pause and EOF, including a 4K source. [Smoke output](prototype-v2-evidence/local-render-smoke.txt) |
+| P6 Graphics fallback | Unified the llvmpipe child environment for explicit and direct Windows entry points. Package workflow tests both routes and records forced hardware behavior. |
+| P7 Windows footprint | The pilot ZIP removed the duplicate Mesa import closure and passed the packaged Windows smoke. The complete isolated Mesa fallback remains in the bundle. |
 | P8 Rust and build | Inventory selected dependency features and rerun the controlled build timing exercise. |
-| P9 Regressions | Run the exact timing, editing, export and native rendering suite on the final candidate. |
+| P9 Regressions | The local lint and 15 default tests passed. The exact package and production oracle checks continue. [Validation](prototype-v2-evidence/local-validation.txt) |
 | P10 Benchmark | Retain matched raw samples and distinguish presentation counters from visible picture observations. |
-| P11 Distribution | Use a V2-only workflow and store binary and corresponding source artifacts by exact revision. |
+| P11 Distribution | The packaging pilot passed both hosted jobs. The [final candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47193733535) builds `f28c34d`. |
 
 The local comparison ran on Fedora KDE 45, Intel i7-2630QM, 7.6 GiB RAM,
 Mesa 26.2.8, Intel HD 3000/i915 and GT 540M/Nouveau. The desktop session
