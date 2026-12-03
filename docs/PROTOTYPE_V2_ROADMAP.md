@@ -16,10 +16,14 @@ and egui V1 `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`.
 | P5 Startup and build | Recorded startup phases, a 596.36-second clean build, unchanged and incremental builds, and application-only profile and symbol experiments. Retained the V2 release profile. |
 | P6 Packaging | Linux and Windows binary and corresponding-source archives downloaded and checksum verified at `f4e1a34`. Both source archives identify the final revision. The previous verified packages are kept separately. |
 | P7 Regression | Default and software-only Rust suites, default/software/diagnostics Clippy, 16 Qt oracle cases, packaged export and native X11 progression passed. Local forced llvmpipe remains a known failure. |
-| P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. The downloaded AppImage completed the ten-minute shared-project soak. |
-| P9 Handoff | Both hosted jobs passed at `cdcf871`. On the README rebuild `f4e1a34`, Windows and the supported Linux paths passed, and forced llvmpipe failed. The exact revision's Linux retry and final local package checks are in progress. |
+| P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 1080p and 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. The final AppImage completed the ten-minute shared-project soak with 571 changed picture samples. |
+| P9 Handoff | Both hosted jobs passed at `cdcf871`. On the final README rebuild `f4e1a34`, Windows and the supported Linux paths passed. Forced llvmpipe failed its pixel assertion on both hosted attempts. The final binaries and corresponding sources are verified locally. |
 
 [V2 evidence](prototype-v2-evidence/) is separate from the
 [V1 reproduction record](prototype-evidence/REPRODUCE.md). The three requested
 Windows comparison files were absent in the approved workspaces. Their
 reported defects and comparison results come from the maintainer brief.
+
+[Final report](PROTOTYPE_V2_REPORT.md) records the distribution and branch
+handoff, reproducible benchmark conditions and remaining physical RTX
+and Windows 11 validation.

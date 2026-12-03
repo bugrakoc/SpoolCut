@@ -281,15 +281,16 @@ handoff runs with the same project, fixture and Xvfb sampling procedure.
 The runs occurred in separate sessions. Picture changes measure sampled
 progress across the soak window.
 
-| Ten-minute soak | Qt 0.6.0 | Slint V1 | Slint V2 AppImage |
-| --- | ---: | ---: | ---: |
-| Changed picture samples | 570 / 570 | 571 / 571 | 571 / 571 |
-| Median CPU, one-core normalization | 156.5% | 147.2% | 143.8% |
-| Median PSS | 252.6 MiB | 226.9 MiB | 214.8 MiB |
-| Peak sampled RSS | 276.0 MiB | 261.2 MiB | 235.2 MiB |
+| Ten-minute soak | Qt 0.6.0 | Slint V1 | First V2 AppImage | Final V2 AppImage |
+| --- | ---: | ---: | ---: | ---: |
+| Changed picture samples | 570 / 570 | 571 / 571 | 571 / 571 | 571 / 571 |
+| Median CPU, one-core normalization | 156.5% | 147.2% | 143.8% | 144.3% |
+| Median PSS | 252.6 MiB | 226.9 MiB | 214.8 MiB | 228.9 MiB |
+| Peak sampled RSS | 276.0 MiB | 261.2 MiB | 235.2 MiB | 255.7 MiB |
 
-[Soak summary](prototype-v2-evidence/candidate-soak-summary.json),
-[V2 raw soak](prototype-v2-evidence/candidate-package-soak.csv),
+[Soak summary](prototype-v2-evidence/final-soak-summary.json),
+[first V2 raw soak](prototype-v2-evidence/candidate-package-soak.csv),
+[final V2 raw soak](prototype-v2-evidence/final-package-soak.csv),
 [shared project](prototype-evidence/shared-soak.spoolcut.json).
 
 The local release was compiled with the candidate revision embedded and
@@ -389,17 +390,30 @@ On the README rebuild, Windows passed the hosted job. Linux passed
 relocation, software at both scales, export, native keyboard and
 automatic fallback. The forced OpenGL subtest reproduced an AVC preview
 with only two colors, and the independent-renderer step failed. The
-mixed and software subtests passed. [Final workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538),
-[first-attempt Linux failure](prototype-v2-evidence/final-hosted-linux-first-attempt.txt).
+mixed and software subtests passed. The same-revision Linux retry
+repeated the two-color AVC failure and again passed mixed and software
+rendering. The forced renderer assertion remains an enforced CI check.
+[Final workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538),
+[first-attempt Linux failure](prototype-v2-evidence/final-hosted-linux-first-attempt.txt),
+[Linux retry](https://github.com/bugrakoc/SpoolCut/actions/runs/47043622538/job/144048106601),
+[retry logs](prototype-v2-evidence/final-hosted-linux-retry-failure.txt),
+[final Windows validation](prototype-v2-evidence/final-hosted-windows.txt).
 
 The final AppImage's embedded revision and bundled launch instructions
 matched the candidate. The relocated copy passed native FUSE smoke,
 keyboard, verified export and X11 minimize/restore with numbered footage.
+The final package also passed OpenGL smoke on Intel and Nouveau under
+isolated native Wayland, startup recovery with EGL unavailable, and the
+released CLI fixture comparison.
 The final ZIP passed CRC, revision, executable-name and library checks.
 [Final AppImage identity](prototype-v2-evidence/final-linux-package-identity.txt),
 [final FUSE smoke](prototype-v2-evidence/final-linux-fuse-smoke.txt),
 [final native keyboard](prototype-v2-evidence/final-linux-keyboard.jsonl),
 [final native minimize and restore](prototype-v2-evidence/final-package-minimize-x11.txt),
+[final Intel Wayland smoke](prototype-v2-evidence/final-package-intel-wayland.txt),
+[final Nouveau Wayland smoke](prototype-v2-evidence/final-package-nouveau-wayland.txt),
+[final startup recovery](prototype-v2-evidence/final-package-fallback.txt),
+[final production oracle](prototype-v2-evidence/final-package-production-oracle.json),
 [final Linux export](prototype-v2-evidence/final-linux-export.json),
 [final ZIP audit](prototype-v2-evidence/final-windows-zip-audit.json).
 
@@ -463,3 +477,8 @@ run with native input, audio and mixed DPI. The measured quality-preserving
 configuration does not yet approach Qt's accelerated 4K counter result.
 The [reproduction guide](prototype-v2-evidence/REPRODUCE.md) gives the
 exact playback, data capture, minimize/restore, EOF and layout procedure.
+
+The final evidence handoff is the tip of
+[`prototype/rust-slint-v2`](https://github.com/bugrakoc/SpoolCut/commits/prototype/rust-slint-v2/).
+The distributed binaries and corresponding sources embed the fixed
+candidate revision listed in the distribution section.
