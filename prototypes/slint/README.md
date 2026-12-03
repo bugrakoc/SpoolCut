@@ -1,12 +1,12 @@
-# SpoolCut Rust + Slint Prototype
+# SpoolCut Rust + Slint Prototype V2
 
 This GPLv3 experimental editor evaluates a native Slint timeline and
-libmpv preview. The app ID is `io.github.bugrakoc.SpoolCut.SlintPrototype`.
+libmpv preview. The app ID is `io.github.bugrakoc.SpoolCut.SlintPrototypeV2`.
 It uses the same project JSON fields as SpoolCut 0.6.0 for a verified subset.
 Save Copy always creates a new project.
 
 Launch the AppImage, or extract the Windows ZIP and open
-`bin/SpoolCut-Slint-Prototype.exe` with the included DLLs. Import a local
+`bin/SpoolCut-Slint-Prototype-V2.exe` with the included DLLs. Import a local
 H.264 or HEVC MP4/MOV, select it in the bin and click Add to timeline.
 Drag a clip edge to trim or drag its body to reorder it. Click the ruler
 to snap to a verified keyframe, or drag to scrub by frame. Ctrl+wheel
@@ -17,7 +17,7 @@ MKV and unverified timing import for preview when supported. Inspect
 preview limitations and current renderer under System Information.
 Export Demo accepts only the two samples in `tests/media`, one or two
 clips at native speed, and a new MP4 destination. See the
-[feasibility report](../../docs/PROTOTYPE_REPORT.md) for the evidence.
+[V2 report](https://github.com/bugrakoc/SpoolCut/blob/prototype/rust-slint-v2/docs/PROTOTYPE_V2_REPORT.md) for the evidence.
 
 ## Build and test
 
@@ -51,16 +51,17 @@ Set `SPOOLCUT_SLINT_GUI=auto|opengl|software` and
 `SPOOLCUT_SLINT_VIDEO=auto|opengl|software` independently. OpenGL video
 requires the OpenGL GUI in this build. Use `--no-default-features` for
 a build with the software renderer alone. Both modes use CPU decoding.
+A Linux OpenGL GUI using llvmpipe selects software video in automatic mode.
 A graphical session is required for `--smoke` and `--benchmark`.
 
 ## Distribution
 
-The branch workflow builds Debian 13 AppImage and MSVC Windows ZIP
+The V2 branch workflow builds Debian 13 AppImage and MSVC Windows ZIP
 packages, then tests relocation. Runtime dependencies and corresponding
 source are collected in separate artifacts. Keep matching sources and
-checksums with redistributed binaries. Slint is used under its GPLv3
-option. System graphics, display and portal dependencies remain
-external on Linux.
+checksums with redistributed binaries. `--source-revision` prints the
+revision embedded by the build. Slint is used under its GPLv3 option.
+System graphics, display and portal dependencies are external on Linux.
 
 ## Comparing candidates
 
