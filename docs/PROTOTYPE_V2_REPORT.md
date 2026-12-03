@@ -82,12 +82,15 @@ The native X11 regression reads frame numbers embedded in the footage
 and a separate timeline playhead in the editor at 12 Hz. It verifies
 progress across three joins, pointer movement, resize, pause, paused
 resize, resume and seek. The V2 software run found no qualifying freeze.
+An isolated X11 run with a window manager also verified playback clock
+and numbered-frame progression after native minimize and restore.
 The forced llvmpipe run returned one frame identity and one picture patch
 while the playhead advanced through more than twelve seconds. The
 automatic llvmpipe smoke passed end to end on the same host.
 Frame submissions and sparse screenshots cannot count all displayed or
 dropped frames. [V1 numbered footage samples](prototype-v2-evidence/v1-numbered-x11.jsonl),
 [V2 software samples](prototype-v2-evidence/candidate-numbered-x11-software.jsonl),
+[native minimize and restore](prototype-v2-evidence/candidate-package-minimize-x11-retry.txt),
 [forced llvmpipe samples](prototype-v2-evidence/candidate-numbered-x11-opengl.jsonl),
 [automatic llvmpipe smoke](prototype-v2-evidence/candidate-smoke-auto.txt).
 
@@ -270,14 +273,34 @@ Native X11 focus, diagnostics copy, Tab followed by Return, and Escape
 also passed. [Qt Core CTest output](prototype-v2-evidence/qt-production-ctest.txt),
 [native dialog keys](prototype-v2-evidence/candidate-native-modal-keys.jsonl).
 
-The initial warm-cache release rebuild with code and UI changes took
-28.06 s, with 706,440 KiB maximum per-process RSS. The unchanged rebuild
-took 0.61 s. The earlier controlled V1 study had a 624.94 s clean build,
-23.45 s incremental preview rebuild, 24.89 s UI-only rebuild and 0.64 s
-median no-change build. The V2 warm rebuild changed more than one file.
-The different change sizes limit the incremental build comparison.
-The build retains optimization level 2, the locked Cargo graph and Slint's
-accessibility and platform dialog features.
+The two-job offline build used a fresh target and a disposable full V2
+source snapshot. Incremental runs changed one preview comment or the
+same Fit caption used in the prior Qt and Rust comparison. The prior
+candidate timings come from that comparison. Maximum RSS is GNU time's
+per-process measure.
+
+| Build workload | Qt 0.6.0 prior | Slint V1 prior | egui V1 prior | Slint V2 |
+| --- | ---: | ---: | ---: | ---: |
+| Clean release | 89.15 s | 624.94 s | 479.51 s | 596.36 s |
+| Clean peak per-process RSS | 818.0 MiB | 1,093.5 MiB | 871.4 MiB | 1,094.6 MiB |
+| No-change median, five runs | 0.03 s | 0.64 s | 0.34 s | 0.61 s |
+| Incremental preview | 7.66 s | 23.45 s | 8.40 s | 23.35 s |
+| Incremental UI caption | 15.55 s | 24.89 s | 8.11 s | 25.67 s |
+
+The clean V2 run was 4.6% faster than the previous V1 measurement.
+Incremental costs were similar. Application-only optimization level 1
+took 24.12 s and produced a 31,836,200-byte executable. A single
+application code generation unit took 31.95 s and produced 30,705,424
+bytes, compared with 31,467,632 at the default settings. The extra
+compilation cost and modest size reduction did not justify changing
+the code generation setting. Thin and full LTO were left out of the
+measured comparison. The normal release retains optimization level 2,
+the locked graph, accessibility and platform dialogs.
+The level 1 runtime trial used about 11.4–11.5 s of process CPU across
+the 1080p playback and seek sequence, compared with 11.4–11.6 s at the
+default. Both variants reported zero drops in the two trial pairs.
+[Controlled build and symbol experiment](prototype-v2-evidence/controlled-build-v2.txt),
+[profile runtime trials](prototype-v2-evidence/build-profile-runtime-ab.txt).
 
 ## Maintainability exercise
 
@@ -308,7 +331,11 @@ Version `0.2.0-prototype.2` uses separate AppImage, ZIP and desktop identity
 names. The build and packager check the same Git revision. Both native
 packages retain codec-enabled media tools, corresponding source and
 license/dependency inventories. The Windows 11 VM CPU result supplied by
-the maintainer remains unverified.
+the maintainer remains unverified. The supplied V1 VM baseline measured
+127.1 ms repeat startup, 430.2 ms first picture, 98.2 MiB idle working set
+and 79.6 MiB idle private commit. The hosted Windows evaluation covers
+functionality and relocation. Comparable Windows 11 resource and latency
+measurements remain external validation work.
 
 Both hosted jobs passed on this revision. Linux ran Debian software
 smoke at normal and 150% scale, verified export, native X11 input,
@@ -361,9 +388,11 @@ The binary package size increased by 8,192 bytes on Linux and 23,011
 bytes on Windows. The inherited compressed AppImage and Deflate ZIP
 layouts preserve the native dependency closures. The software GUI,
 accessibility support, media components and platform dialogs are included.
-The release executables have normal release optimization settings and
-the Linux ELF has no debug sections. Removing runtime libraries or
-extra symbols was deferred to preserve diagnostics and ABI coverage.
+The Linux ELF has no debug sections. Stripping the remaining symbols in
+a disposable executable reduced its standalone Zstandard level 15 size
+by 770,250 bytes. That measurement excludes the AppImage packer's other
+files and block structure. Retaining the symbols preserves diagnostics
+at a small package-size cost.
 
 ## External validation and suitability
 

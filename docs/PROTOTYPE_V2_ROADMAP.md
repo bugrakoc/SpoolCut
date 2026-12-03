@@ -13,7 +13,7 @@ and egui V1 `131d21b93a1d9070afb73aceb2d5c572d3e9a0b5`.
 | P2 Accelerated playback | Matched the libmpv `fast` profile independently on Intel and Nouveau. Playback expanded from roughly half-rate submissions to near source rate in that experiment, with a quality trade-off. Default V2 retains its scaling settings and reports decoder and presentation counters separately. |
 | P3 Functional fixes | Both EOF codecs and the dialog Close control passed software, high-DPI Linux and hosted Windows smoke. Native X11 focus, copy, Return and Escape passed. |
 | P4 Slint performance | Measured the elimination of steady software image allocations in the profiled 4K workload and reduced UI metadata churn. |
-| P5 Startup and build | Recorded startup phases and warm rebuild times. Controlled clean and incremental build experiment queued after the package soak. |
+| P5 Startup and build | Recorded startup phases, a 596.36-second clean build, unchanged and incremental builds, and application-only profile and symbol experiments. Retained the V2 release profile. |
 | P6 Packaging | Independently named packages and corresponding-source archives built for Linux and Windows. Hosted runtime checks passed. Local extraction, checksum and provenance checks recorded with the packages. |
 | P7 Regression | Default and software-only Rust suites, default/software/diagnostics Clippy, 16 Qt oracle cases, packaged export and native X11 progression passed. Local forced llvmpipe remains a known failure. |
 | P8 Comparison | Rotated matched Qt/V1/V2 software trials and recorded 4K profiles, verified seek/zoom and trim timings. The disposable Fit/Restore model and native input tests passed. The downloaded AppImage completed the ten-minute shared-project soak. |
