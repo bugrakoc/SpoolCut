@@ -20,6 +20,7 @@ def choose_file(x11, editor, portal, key, path):
         x11.key(editor, key)
     else:
         x11.command('mousemove', '--window', editor, *key, 'click', 1, check=True)
+    retry_at = time.monotonic() + 1
     until = time.monotonic() + 6
     while time.monotonic() < until:
         windows = x11.command('search', '--onlyvisible', '--pid', portal.pid).stdout.splitlines()
@@ -34,6 +35,11 @@ def choose_file(x11, editor, portal, key, path):
             print(json.dumps({'event': 'kde_file_chooser', 'title': title, 'selection': path.name}))
             time.sleep(0.5)
             return
+        # Opening and relinking inspect media asynchronously. Retry Save Copy
+        # if the first shortcut arrived while the editor was still indexing.
+        if key == 'ctrl+shift+s' and time.monotonic() >= retry_at:
+            x11.key(editor, key)
+            retry_at = time.monotonic() + 1
         time.sleep(0.1)
     for window in x11.command('search', '--onlyvisible', '--name', '.').stdout.splitlines():
         title = x11.command('getwindowname', window).stdout.strip()
@@ -95,7 +101,7 @@ def check(package, fixture, x11, scratch, desktop, env):
                 raise RuntimeError('Dragging from the media bin did not insert the source clip')
             print(json.dumps({'event': 'internal_media_bin_drop_passed', 'source_cuts': clips}))
             choose_file(x11, window, desktop, 'ctrl+shift+o', project)
-            choose_file(x11, window, desktop, 'ctrl+s', copy)
+            choose_file(x11, window, desktop, 'ctrl+shift+s', copy)
             saved = wait_for_project(copy)
             if saved != initial or hashlib.sha256(project.read_bytes()).hexdigest() != project_hash:
                 raise RuntimeError('Project copy changed the input file or the exact source cuts')
@@ -105,15 +111,24 @@ def check(package, fixture, x11, scratch, desktop, env):
             x11.command('mousemove', '--window', window, 24, 579, 'sleep', '0.12',
                         'mousemove', '--window', window, 229, 579, 'sleep', '0.15',
                         'mouseup', 1, check=True)
-            choose_file(x11, window, desktop, 'ctrl+s', trimmed)
+            choose_file(x11, window, desktop, 'ctrl+shift+s', trimmed)
             edited = wait_for_project(trimmed)
             if (edited['clips'][0] != {'source': 'sample', 'in_pts': 24000, 'out_pts': 48000}
                     or edited['clips'][1] != initial['clips'][1]):
                 raise RuntimeError(f'Repeated-instance trim changed unexpected cuts {edited["clips"]}')
             print(json.dumps({'event': 'native_repeated_instance_trim_passed', 'source_cuts': edited['clips']}))
+            x11.key(window, 'ctrl+s')
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                if json.loads(project.read_text(encoding='utf-8')) == edited:
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError('Save did not update the opened project with the exact edited cuts')
+            print(json.dumps({'event': 'native_project_save_passed', 'source_cuts': edited['clips']}))
             choose_file(x11, window, desktop, 'ctrl+shift+o', broken_project)
             choose_file(x11, window, desktop, (42, 145), media)
-            choose_file(x11, window, desktop, 'ctrl+s', restored)
+            choose_file(x11, window, desktop, 'ctrl+shift+s', restored)
             if wait_for_project(restored) != initial:
                 raise RuntimeError('Relinking did not restore the media path and exact source interval')
             print(json.dumps({'event': 'missing_project_media_relinked', 'source_cuts': initial['clips']}))

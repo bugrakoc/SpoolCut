@@ -3,10 +3,10 @@ name: Rust egui development
 on:
   push:
     branches: [develop/rust-egui]
-    paths: ['prototypes/egui/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
+    paths: ['prototypes/egui/**', 'cpp/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
   pull_request:
     branches: [develop/rust-egui]
-    paths: ['prototypes/egui/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
+    paths: ['prototypes/egui/**', 'cpp/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
-            ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+            cmake ninja-build qt6-base-dev ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-xkb1 libdbus-1-3 fonts-dejavu-core x11-utils xvfb xauth xdotool \
             squashfs-tools xz-utils zstd
           sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
@@ -52,6 +52,16 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           python3 scripts/verify-fixtures.py target/release/spoolcut-egui-prototype fixtures
+      - name: Compare the Rust CLI with the 0.6.0 core
+        run: |
+          cmake -S . -B build-parity -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPOOLCUT_BUILD_DESKTOP=OFF
+          cmake --build build-parity --parallel 2 --target spoolcut spoolcut-core-tests
+          (cd prototypes/egui && SPOOLCUT_060_CLI="$GITHUB_WORKSPACE/build-parity/spoolcut" \
+            cargo test --locked --test qt_060_parity -- --ignored)
+          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
+            python3 cpp/tests/stream_copy.py "$scenario" --cli prototypes/egui/target/release/spoolcut \
+              --core-tests build-parity/spoolcut-core-tests
+          done
       - name: Package the AppImage and matching source
         run: |
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
@@ -74,7 +84,7 @@ jobs:
               cat dist-rust-egui-v2/keyboard.log
               exit 1
             }
-          python3 prototypes/egui/scripts/verify-packaged-export.py "$image" \
+          python3 prototypes/egui/scripts/verify-packaged-export.py "$image" "$fixtures/avc-aac-ntsc.mp4" \
             > dist-rust-egui-v2/export.log 2>&1 || {
               cat dist-rust-egui-v2/export.log
               exit 1
@@ -206,10 +216,10 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $python = (Get-Command python).Source
-          $exe = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut-egui-Prototype.exe |
+          $exe = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter spoolcut-cli.exe |
             Where-Object { $_.Directory.Name -eq 'bin' }).FullName
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & $python prototypes/egui/scripts/verify-packaged-export.py $exe |
+          & $python prototypes/egui/scripts/verify-packaged-export.py $exe prototypes/egui/fixtures/avc-aac-ntsc.mp4 |
             Tee-Object 'dist-rust-egui-v2/export.txt'
       - uses: actions/upload-artifact@v4
         with:

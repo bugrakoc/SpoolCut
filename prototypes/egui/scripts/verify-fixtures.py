@@ -22,7 +22,7 @@ if __name__ == "__main__":
         "short-tail.mp4": {"cfr": False, "nominal_fps": "24/1", "frames": 72, "end_pts": 71500},
         "avc-aac.mp4": {"audio_codec": "aac", "preview_only": None},
         "hevc-pcm.mov": {"video_codec": "hevc", "audio_codec": "pcm_s24le", "preview_only": None},
-        "avc-aac.mkv": {"safe_boundaries": []},
+        "avc-aac.mkv": {"audio_codec": "aac", "preview_only": None},
     }
     results = {}
     for name, fields in checks.items():
@@ -30,8 +30,7 @@ if __name__ == "__main__":
         observed = inspect([args.prototype.resolve()], path)
         for key, expected in fields.items():
             assert observed[key] == expected, (name, key, expected, observed[key])
-        if name != "avc-aac.mkv":
-            assert len(observed["safe_boundaries"]) >= 3, (name, observed)
+        assert len(observed["safe_boundaries"]) >= 3, (name, observed)
         result = {"prototype": observed}
         if args.baseline:
             try:

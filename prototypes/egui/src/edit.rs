@@ -38,6 +38,7 @@ pub struct Sequence {
     pub manual_rate: Option<Time>,
     pub automatic_rate: Option<Time>,
     pub selected: Option<u64>,
+    pub(crate) legacy_speeds: Option<BTreeMap<u64, u16>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +48,49 @@ pub struct Span {
     pub speed: Time,
 }
 
+pub(crate) fn validate_rate(rate: Time) -> Result<()> {
+    let (num, den) = rate.parts();
+    if rate <= Time::ZERO
+        || rate > Time::integer(120)
+        || num > i64::from(i32::MAX)
+        || den > i64::from(i32::MAX)
+    {
+        return Err("Timeline FPS must be positive and at most 120, with a 32-bit rational".into());
+    }
+    Ok(())
+}
+
 impl Sequence {
+    pub(crate) fn migrate(&mut self, sources: &BTreeMap<String, Source>) -> Result<()> {
+        let Some(speeds) = &self.legacy_speeds else {
+            return Ok(());
+        };
+        let mut inferred = None;
+        for clip in &self.clips {
+            let media = sources[&clip.source].available()?;
+            let speed = Time::new(i64::from(speeds[&clip.id]), 100).unwrap();
+            let effective = media
+                .nominal
+                .and_then(|rate| rate.checked_mul(speed))
+                .ok_or("Source nominal FPS is ambiguous for a legacy clip")?;
+            validate_rate(effective)?;
+            if inferred.is_some_and(|rate| rate != effective) {
+                return Err(
+                    "Legacy clips cannot share a timeline rate without changing playback speed"
+                        .into(),
+                );
+            }
+            inferred = Some(effective);
+        }
+        self.automatic_rate = inferred;
+        self.legacy_speeds = None;
+        Ok(())
+    }
+
     pub fn rate(&self, sources: &BTreeMap<String, Source>) -> Option<Time> {
+        if self.legacy_speeds.is_some() {
+            return None;
+        }
         self.manual_rate.or(self.automatic_rate).or_else(|| {
             sources
                 .get(&self.clips.first()?.source)?
@@ -61,19 +103,30 @@ impl Sequence {
     pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
         let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
         let speed = rate
-            .checked_div(media.nominal.ok_or("Source rate is ambiguous")?)
+            .checked_div(media.nominal.ok_or("Source nominal FPS is ambiguous")?)
             .ok_or(RANGE_ERROR)?;
         if !(Time::new(2, 5).unwrap()..=Time::integer(2)).contains(&speed) {
-            return Err("Playback ratio must be between 0.4× and 2×".into());
+            return Err("Playback ratio is outside the validated 0.4× to 2× range".into());
         }
-        if speed != Time::ONE && media.audio.is_some() {
-            return Err("Audio-backed footage requires its native frame rate".into());
+        if speed != Time::ONE {
+            if media.audio.is_some() {
+                return Err("Speed changes require a video-only source. Audio remains at its original speed.".into());
+            }
+            if let Some(reason) = media
+                .details
+                .as_ref()
+                .and_then(|details| details.retime_problem.as_ref())
+            {
+                return Err(reason.clone());
+            }
         }
         Ok(speed)
     }
 
     pub fn spans(&self, sources: &BTreeMap<String, Source>) -> Result<Vec<Span>> {
         let mut cursor = Time::ZERO;
+        let mut reference = None;
+        let mut checked = std::collections::HashSet::new();
         self.clips
             .iter()
             .map(|clip| {
@@ -81,6 +134,13 @@ impl Sequence {
                     .get(&clip.source)
                     .and_then(|s| s.media.as_deref())
                     .ok_or_else(|| format!("Timeline source {} is unavailable", clip.source))?;
+                if checked.insert(&clip.source) {
+                    if let Some(reference) = reference {
+                        crate::media::compatible(reference, media)?;
+                    } else {
+                        reference = Some(media);
+                    }
+                }
                 validate_cut(clip, media)?;
                 let speed = self.speed(sources, media)?;
                 let duration = media
@@ -165,7 +225,8 @@ impl Edit {
             .get(source)
             .ok_or("Select a source")?
             .available()?;
-        let (start, end) = (media.start, media.end);
+        let start = *media.boundaries.first().ok_or("Source has no safe cut")?;
+        let end = media.end;
         let clip = Clip {
             id: self.id(),
             source: source.into(),
@@ -181,6 +242,11 @@ impl Edit {
             .ok_or("Unknown clip source")?
             .available()?;
         let mut next = self.sequence.clone();
+        if next.legacy_speeds.is_some() {
+            return Err(
+                "Relink the original sources before adding clips to a legacy project".into(),
+            );
+        }
         next.selected = Some(clip.id);
         if next.clips.is_empty() {
             next.automatic_rate = self.sources[&clip.source].available()?.nominal;
@@ -203,6 +269,16 @@ impl Edit {
         let id = self.selected()?.id;
         let mut next = self.sequence.clone();
         next.clips.retain(|clip| clip.id != id);
+        if let Some(speeds) = &mut next.legacy_speeds {
+            speeds.remove(&id);
+            if next
+                .clips
+                .iter()
+                .all(|clip| self.sources[&clip.source].media.is_some())
+            {
+                next.migrate(&self.sources)?;
+            }
+        }
         next.selected = None;
         if next.clips.is_empty() {
             next.automatic_rate = None;
@@ -289,8 +365,8 @@ impl Edit {
         if self.sequence.manual_rate == rate {
             return Ok(());
         }
-        if rate.is_some_and(|rate| !(Time::ONE..=Time::integer(120)).contains(&rate)) {
-            return Err("Timeline rate must be between 1 and 120 fps".into());
+        if let Some(rate) = rate {
+            validate_rate(rate)?;
         }
         let mut next = self.sequence.clone();
         next.manual_rate = rate;
@@ -340,18 +416,25 @@ impl Edit {
         }
         let mut updated = self.sources.clone();
         updated.insert(id.into(), source);
-        for sequence in std::iter::once(&self.sequence)
-            .chain(&self.past)
-            .chain(&self.future)
+        let mut sequence = self.sequence.clone();
+        let mut past = self.past.clone();
+        let mut future = self.future.clone();
+        for candidate in std::iter::once(&mut sequence)
+            .chain(&mut past)
+            .chain(&mut future)
         {
-            if sequence
+            if candidate
                 .clips
                 .iter()
                 .all(|clip| updated[&clip.source].media.is_some())
             {
-                sequence.spans(&updated)?;
+                candidate.migrate(&updated)?;
+                candidate.spans(&updated)?;
             }
         }
+        self.sequence = sequence;
+        self.past = past;
+        self.future = future;
         self.sources = updated;
         Ok(())
     }
@@ -464,6 +547,7 @@ mod tests {
                 boundaries: vec![0, 24, 48, 72, 99],
                 cfr: false,
                 preview_only: None,
+                details: None,
             })),
         });
         (edit, id)

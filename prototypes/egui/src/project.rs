@@ -1,5 +1,5 @@
 use crate::{
-    edit::{Clip, Edit, Source, validate_cut},
+    edit::{Clip, Edit, Source, validate_cut, validate_rate},
     media,
     process::Result,
     timing::Time,
@@ -54,6 +54,7 @@ fn unique_sources<'de, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 struct FrameRate {
     mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rate: Option<String>,
 }
 
@@ -63,54 +64,94 @@ struct Entry {
     source: String,
     in_pts: i64,
     out_pts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_percent: Option<u16>,
 }
 
 pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
-    if path.metadata().map_err(|e| e.to_string())?.len() > 4_000_000 {
-        return Err("Project exceeds 4 MB".into());
-    }
-    let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let project: Document = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    load(path, false, cancel)
+}
+
+pub fn open_for_cli(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
+    load(path, true, cancel)
+}
+
+fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
+    let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+    let data = std::fs::read(&path).map_err(|error| error.to_string())?;
+    let project: Document = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
+    let explicit_fps = project.timeline_fps.is_some();
     let mut edit = Edit::default();
     if let Some(fps) = project.timeline_fps {
-        let rate = fps.rate.as_deref().map(str::parse).transpose()?;
-        if rate.is_some_and(|rate| !(Time::ONE..=Time::integer(120)).contains(&rate)) {
-            return Err("Unsupported project timeline rate".into());
-        }
+        let rate = fps
+            .rate
+            .as_deref()
+            .map(|text| {
+                if !text.contains('/') {
+                    return Err("Expected project FPS numerator/denominator".into());
+                }
+                let rate = text.parse::<Time>()?;
+                validate_rate(rate)?;
+                Ok::<_, String>(rate)
+            })
+            .transpose()?;
         match fps.mode.as_str() {
             "manual" if rate.is_some() => edit.sequence.manual_rate = rate,
             "automatic" | "auto" if rate.is_some() != project.clips.is_empty() => {
                 edit.sequence.automatic_rate = rate;
             }
-            _ => return Err("Unsupported project FPS mode".into()),
+            _ => return Err("Unsupported project FPS mode or assignment".into()),
+        }
+    } else if !project.clips.is_empty() {
+        edit.sequence.legacy_speeds = Some(BTreeMap::new());
+    }
+    for entry in &project.clips {
+        if entry.in_pts >= entry.out_pts {
+            return Err("in_pts must be less than out_pts".into());
+        }
+        if !project.sources.contains_key(&entry.source) {
+            return Err(format!("unknown source {}", entry.source));
+        }
+        if entry
+            .speed_percent
+            .is_some_and(|speed| !matches!(speed, 50 | 100 | 200))
+        {
+            return Err("speed_percent must be 50, 100 or 200".into());
+        }
+        if explicit_fps && entry.speed_percent.is_some() {
+            return Err("timeline FPS projects cannot contain per-clip speed settings".into());
         }
     }
-    if project
+    let referenced: std::collections::HashSet<_> = project
         .clips
         .iter()
-        .any(|entry| entry.in_pts >= entry.out_pts || !project.sources.contains_key(&entry.source))
-    {
-        return Err("Project has invalid source cuts or unknown source IDs".into());
-    }
+        .map(|entry| entry.source.as_str())
+        .collect();
     for (id, source) in project.sources {
         if cancel.load(Ordering::Relaxed) {
             return Err("Operation cancelled".into());
         }
-        let path = path.parent().unwrap().join(source);
-        let record = if path.is_file() {
-            let media = media::inspect(&path, cancel)?;
-            Source {
-                path,
-                media: Some(Arc::new(media)),
-                problem: None,
-            }
+        if cli && !referenced.contains(id.as_str()) {
+            continue;
+        }
+        let path = path
+            .parent()
+            .ok_or("Missing project directory")?
+            .join(source);
+        let (info, problem) = if cli {
+            (None, None)
         } else {
-            Source {
-                path,
-                media: None,
-                problem: Some("Missing source. Select it in the bin and relink.".into()),
+            match media::inspect(&path, cancel) {
+                Ok(info) if info.preview_only.is_none() => (Some(Arc::new(info)), None),
+                Ok(info) => (None, info.preview_only),
+                Err(error) if !cancel.load(Ordering::Relaxed) => (None, Some(error)),
+                Err(error) => return Err(error),
             }
+        };
+        let record = Source {
+            path,
+            media: info,
+            problem,
         };
         edit.sources.insert(id, record);
     }
@@ -124,10 +165,10 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
         if let Some(media) = &edit.sources[&clip.source].media {
             validate_cut(&clip, media)?;
         }
+        if let Some(speeds) = &mut edit.sequence.legacy_speeds {
+            speeds.insert(clip.id, entry.speed_percent.unwrap_or(100));
+        }
         edit.sequence.clips.push(clip);
-    }
-    if edit.sequence.clips.is_empty() && edit.sequence.automatic_rate.is_some() {
-        return Err("Empty timelines cannot store an assigned automatic FPS".into());
     }
     if edit
         .sequence
@@ -135,6 +176,7 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
         .iter()
         .all(|clip| edit.sources[&clip.source].media.is_some())
     {
+        edit.sequence.migrate(&edit.sources)?;
         edit.sequence.spans(&edit.sources)?;
     }
     if cancel.load(Ordering::Relaxed) {
@@ -144,11 +186,24 @@ pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
 }
 
 pub fn save(path: &Path, edit: &Edit) -> Result<()> {
+    write(path, edit, false)
+}
+
+pub fn replace(path: &Path, edit: &Edit) -> Result<()> {
+    write(path, edit, true)
+}
+
+fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
+    if edit.sequence.legacy_speeds.is_some() {
+        return Err(
+            "Relink the original sources to resolve legacy timeline rates before saving".into(),
+        );
+    }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let parent = std::path::absolute(parent).map_err(|error| error.to_string())?;
     let sources = edit
         .sources
         .iter()
@@ -165,29 +220,29 @@ pub fn save(path: &Path, edit: &Edit) -> Result<()> {
             source: clip.source.clone(),
             in_pts: clip.start,
             out_pts: clip.end,
+            speed_percent: None,
         })
         .collect();
     let rate = edit.sequence.rate(&edit.sources);
-    let timeline_fps = if edit.sequence.manual_rate.is_some() {
-        Some(FrameRate {
-            mode: "manual".into(),
-            rate: rate.map(|rate| rate.to_string()),
-        })
-    } else if rate.is_some() {
-        Some(FrameRate {
-            mode: "automatic".into(),
-            rate: rate.map(|rate| rate.to_string()),
-        })
-    } else {
-        None
-    };
+    if !edit.sequence.clips.is_empty() && rate.is_none() {
+        return Err("Cannot save this project before resolving its timeline FPS".into());
+    }
+    let timeline_fps = Some(FrameRate {
+        mode: if edit.sequence.manual_rate.is_some() {
+            "manual"
+        } else {
+            "automatic"
+        }
+        .into(),
+        rate: rate.map(|rate| rate.to_string()),
+    });
     let document = Document {
         timeline_fps,
         sources,
         clips,
     };
     let mut stage = tempfile::Builder::new()
-        .prefix(".spoolcut-slint-project-")
+        .prefix(".spoolcut-project-")
         .tempfile_in(parent)
         .map_err(|e| e.to_string())?;
     serde_json::to_writer_pretty(&mut stage, &document).map_err(|e| e.to_string())?;
@@ -195,13 +250,12 @@ pub fn save(path: &Path, edit: &Edit) -> Result<()> {
         .write_all(b"\n")
         .and_then(|_| stage.as_file().sync_all())
         .map_err(|e| e.to_string())?;
-    stage.persist_noclobber(path).map_err(|e| {
-        format!(
-            "Could not create new project {}: {}",
-            path.display(),
-            e.error
-        )
-    })?;
+    if replace {
+        stage.persist(path)
+    } else {
+        stage.persist_noclobber(path)
+    }
+    .map_err(|error| format!("Could not save project {}: {}", path.display(), error.error))?;
     Ok(())
 }
 

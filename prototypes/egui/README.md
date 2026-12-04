@@ -25,10 +25,50 @@ instance. The preview uses Space for play/pause and arrow keys for safe
 keyframes. Drag the ruler to scrub by frame. Ctrl+wheel zooms around the
 pointer. Drag either clip edge to trim or drag the clip body to reorder.
 
-The project subset uses exact source PTS and the production JSON field names.
-Save Copy refuses to replace an existing file. The export demonstration
-supports only the included allowlisted AVC fixtures. Export validates the
-packets, decoded frames and timing before publishing.
+Projects use the 0.6.0 JSON format with exact source PTS and rational
+timeline FPS. Open an existing project, relink missing media from the
+Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
+projects migrate when all clips agree on one timeline FPS. Relative
+source paths resolve from the project file.
+
+Choose **Export Video** for verified stream copy to MKV, MP4 or MOV.
+H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
+support mono or stereo 24-bit PCM. Compatible video-only footage can
+conform to the timeline rate between 0.4× and 2×, with codec level or
+tier promotion when the selected pictures need it. Export checks the
+staged packet hashes, stream configuration, timeline and audio samples
+before creating a new destination.
+
+## Command line
+
+Run `target/release/spoolcut` from a source build, the AppImage with
+`--cli` on Linux, or `bin/spoolcut-cli.exe` from the Windows archive.
+
+```sh
+spoolcut inspect source.mp4
+spoolcut plan project.spoolcut.json
+spoolcut export project.spoolcut.json output.mkv
+```
+
+Press Ctrl+C to cancel. Set `SPOOLCUT_FFMPEG` or `SPOOLCUT_FFPROBE` to
+override the bundled or installed media tools.
+
+## Compare with SpoolCut 0.6.0
+
+Generate the synthetic fixtures with codec-enabled FFmpeg and point the
+integration test at the verified 0.6.0 CLI or the extracted AppImage's
+`AppRun`.
+
+```sh
+python3 scripts/fixtures.py fixtures
+SPOOLCUT_060_CLI=/path/to/0.6.0/AppRun \
+  cargo test --locked --test qt_060_parity -- --ignored
+```
+
+The test compares complete inspection and plan JSON, project relocation
+and relinking, and H.264/AAC packet hashes and timing across all three
+export containers. The Linux workflow also runs the shared stream-copy
+suite against the Rust CLI.
 
 ## Rendering and diagnostics
 
@@ -66,6 +106,10 @@ graphics stack. Windows software OpenGL is shipped with its matching source
 and notices. No system driver installation is needed.
 
 ## Provenance
+
+The packet planner, verified muxing, and codec level and tier checks
+follow the 0.6.0 implementation in `cpp/core`. The Rust build uses FFmpeg
+and FFprobe directly at runtime.
 
 Copied from SpoolCut Rust + Slint candidate
 `757196c4f4fc5f36b8ac8af3cc886180dc25b220`, GPL-3.0-only:

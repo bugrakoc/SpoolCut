@@ -169,7 +169,7 @@ def linux(executable, dist, scratch, revision):
     xkb_x11 = native.LIB / "libxkbcommon-x11.so.0"
     runtime_libraries = (mpv, xkb_x11)
     files = {*(lib.resolve() for lib in runtime_libraries), ffmpeg, ffprobe}
-    for source in (executable, ffmpeg, ffprobe, *runtime_libraries):
+    for source in (executable, executable.with_name("spoolcut"), ffmpeg, ffprobe, *runtime_libraries):
         native.copy(source, app / ("lib" if source in runtime_libraries else "bin") / source.name)
         dependencies = output("ldd", source)
         if "not found" in dependencies:
@@ -200,6 +200,10 @@ def linux(executable, dist, scratch, revision):
 set -eu
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 export LD_LIBRARY_PATH="$base/lib"
+if [ "${1-}" = --cli ]; then
+    shift
+    exec "$base/bin/spoolcut" "$@"
+fi
 exec "$base/bin/spoolcut-egui-prototype" "$@"
 ''', encoding="utf-8")
     apprun.chmod(0o755)
@@ -231,7 +235,11 @@ def windows(executable, dist, scratch, revision, prefix):
     if dll is None:
         raise RuntimeError("MSYS2 libmpv API 2 DLL is missing")
     files = native.installed_files()
-    roots = [(executable, bin_dir / "SpoolCut-egui-Prototype.exe"), (dll, bin_dir / dll.name)]
+    roots = [
+        (executable, bin_dir / "SpoolCut-egui-Prototype.exe"),
+        (executable.with_name("spoolcut.exe"), bin_dir / "spoolcut-cli.exe"),
+        (dll, bin_dir / dll.name),
+    ]
     roots.extend((prefix / "bin" / name, bin_dir / name) for name in ("ffmpeg.exe", "ffprobe.exe"))
     # Glutin's WGL core entry points are static imports. The alternate
     # executable starts in its own directory with Mesa's app-local DLLs.

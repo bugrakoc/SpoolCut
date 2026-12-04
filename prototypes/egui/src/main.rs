@@ -9,8 +9,8 @@ mod timeline;
 mod validation;
 
 use preview::Mode;
-use spoolcut_egui_prototype::{export, media, process::Result, project};
-use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::atomic::AtomicBool};
+use spoolcut_egui_prototype::{cli, process::Result};
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 const TITLE: &str = "SpoolCut Rust + egui Prototype V2";
 const APP_ID: &str = "io.github.bugrakoc.SpoolCut.EguiPrototypeV2";
@@ -115,33 +115,6 @@ fn entry(args: &[OsString]) -> Result<()> {
             .ok_or("Missing path argument".to_owned())
     };
     let action = args.first().and_then(|arg| arg.to_str());
-    match action {
-        Some("--version") => {
-            println!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
-        Some("--inspect") => {
-            let m = media::inspect(&path(1)?, &AtomicBool::new(false))?;
-            println!(
-                "{}",
-                serde_json::json!({
-                    "video_codec": m.codec, "audio_codec": m.audio, "width": m.width,
-                    "height": m.height, "video_time_base": m.base.to_string(),
-                    "nominal_fps": m.nominal.map(|rate| rate.to_string()), "start_pts": m.start,
-                    "end_pts": m.end, "safe_boundaries": m.boundaries, "frames": m.frames.len(),
-                    "cfr": m.cfr, "preview_only": m.preview_only
-                })
-            );
-            return Ok(());
-        }
-        Some("--export") => {
-            let cancel = AtomicBool::new(false);
-            let edit = project::open(&path(1)?, &cancel)?;
-            println!("{}", export::export(&edit, &path(2)?, &cancel)?);
-            return Ok(());
-        }
-        _ => {}
-    }
 
     let gui = gui()?;
     #[cfg(windows)]
@@ -196,6 +169,16 @@ fn duration(args: &[OsString], index: usize, default: u64) -> Result<std::time::
 }
 
 fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(action) = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .filter(|action| cli::is_action(action))
+    {
+        #[cfg(windows)]
+        windows_console::attach();
+        return cli::run(if action == "--cli" { &args[1..] } else { &args });
+    }
     #[cfg(windows)]
     windows_console::attach();
     tracing_subscriber::fmt()
@@ -203,7 +186,6 @@ fn main() -> ExitCode {
         .with_ansi(false)
         .without_time()
         .init();
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
     match entry(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

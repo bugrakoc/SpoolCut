@@ -3,12 +3,16 @@ use crate::{
     timing::Time,
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
     process::Command,
-    sync::atomic::AtomicBool,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -26,6 +30,7 @@ pub struct Media {
     pub boundaries: Vec<i64>,
     pub cfr: bool,
     pub preview_only: Option<String>,
+    pub(crate) details: Option<Arc<Details>>,
 }
 
 impl Media {
@@ -62,20 +67,42 @@ impl Media {
 }
 
 #[derive(Deserialize)]
-pub struct Packet {
+pub(crate) struct Packet {
+    pub stream_index: usize,
     pub pts: Option<i64>,
     pub dts: Option<i64>,
     pub duration: Option<i64>,
     pub flags: String,
     pub pos: Option<String>,
-    pub size: Option<String>,
+    pub size: String,
     pub data_hash: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<Value>,
 }
 
-#[derive(Deserialize)]
-pub struct Stream {
+impl Packet {
+    pub fn key(&self) -> bool {
+        self.flags.contains('K')
+    }
+
+    pub fn usable(&self) -> bool {
+        !self.flags.contains(['C', 'D']) && self.side_data_list.is_empty()
+    }
+
+    pub fn bytes(&self) -> Result<usize> {
+        self.size
+            .parse::<usize>()
+            .ok()
+            .filter(|size| *size > 0)
+            .ok_or_else(|| "Invalid packet size".into())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Stream {
+    pub index: usize,
     pub codec_name: Option<String>,
-    codec_type: String,
+    pub codec_type: String,
     pub time_base: String,
     r_frame_rate: Option<String>,
     avg_frame_rate: Option<String>,
@@ -85,263 +112,1068 @@ pub struct Stream {
     height: Option<u32>,
     disposition: Option<Disposition>,
     pub extradata: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<Value>,
+    #[serde(flatten)]
+    fields: serde_json::Map<String, Value>,
 }
 
-#[derive(Deserialize)]
+impl Stream {
+    pub fn field(&self, name: &str) -> &Value {
+        self.fields.get(name).unwrap_or(&Value::Null)
+    }
+
+    pub fn base(&self) -> Result<Time> {
+        self.time_base
+            .parse::<Time>()
+            .ok()
+            .filter(|base| {
+                let (num, den) = base.parts();
+                *base > Time::ZERO && num <= i64::from(i32::MAX) && den <= i64::from(i32::MAX)
+            })
+            .ok_or_else(|| "Invalid stream time base".into())
+    }
+
+    pub fn configuration(&self) -> Result<Vec<u8>> {
+        self.extradata
+            .as_deref()
+            .map(|dump| parse_hexdump(dump).ok_or("Invalid decoder configuration"))
+            .transpose()
+            .map(|value| value.unwrap_or_default())
+            .map_err(str::to_owned)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct Disposition {
     attached_pic: u8,
+    #[serde(default)]
+    default: u8,
 }
 
 #[derive(Deserialize)]
-struct Probed {
-    streams: Vec<Stream>,
+pub(crate) struct Probed {
+    pub streams: Vec<Stream>,
+    pub format: Format,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Format {
+    pub duration: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Packets {
+    #[serde(default)]
     packets: Vec<Packet>,
 }
 
-fn probe(path: &Path) -> Result<Command> {
-    let mut command = Command::new(process::tool("ffprobe"));
+pub(crate) fn input(command: &mut Command, path: &Path) -> Result<()> {
     command.args([
-        "-v",
-        "error",
         "-protocol_whitelist",
         "file",
         "-f",
         process::media_format(path)?,
         "-i",
-        &process::local_input(path)?,
     ]);
-    Ok(command)
+    command.arg(
+        path.canonicalize()
+            .map_err(|error| format!("{}: {error}", path.display()))?,
+    );
+    Ok(())
 }
 
-pub fn streams(path: &Path, cancel: &AtomicBool) -> Result<Vec<Stream>> {
-    let mut command = probe(path)?;
-    command.args(["-show_streams", "-show_data", "-of", "json"]);
-    let data = process::run(command, cancel, Duration::from_secs(20), 1_000_000)?;
-    serde_json::from_slice::<Probed>(&data)
-        .map(|p| p.streams)
-        .map_err(|e| e.to_string())
+pub(crate) fn metadata(path: &Path, cancel: &AtomicBool) -> Result<Probed> {
+    let mut command = Command::new(process::tool("ffprobe"));
+    command.args(["-v", "error", "-show_entries",
+        "stream=index,codec_type,codec_name,codec_tag_string,profile,level,width,height,coded_width,coded_height,pix_fmt,field_order,color_space,color_range,color_transfer,color_primaries,chroma_location,sample_aspect_ratio,sample_fmt,sample_rate,channels,channel_layout,extradata,time_base,avg_frame_rate,r_frame_rate,start_pts,duration_ts:stream_disposition=attached_pic,default:stream_side_data=side_data_type:format=duration",
+        "-show_data", "-of", "json"]);
+    input(&mut command, path)?;
+    let data = process::run(command, cancel, Duration::from_secs(30), 4_000_000)?;
+    serde_json::from_slice(&data).map_err(|error| error.to_string())
 }
 
-pub fn packets(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Vec<Packet>> {
-    let mut command = probe(path)?;
-    command.args([
-        "-select_streams",
-        "V:0",
-        "-show_packets",
-        "-show_entries",
-        "packet=pts,dts,duration,flags,pos,size,data_hash",
-        "-of",
-        "json",
-    ]);
+pub(crate) fn packets(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Vec<Packet>> {
+    let mut command = Command::new(process::tool("ffprobe"));
+    command.args(["-v", "error", "-show_packets", "-show_entries",
+        "packet=stream_index,pts,dts,duration,flags,pos,size,data_hash:packet_side_data=side_data_type", "-of", "json"]);
     if hash {
         command.args(["-show_data_hash", "sha256"]);
     }
-    let data = process::run(command, cancel, Duration::from_secs(90), 40_000_000)?;
+    input(&mut command, path)?;
+    let data = process::run(command, cancel, Duration::from_secs(180), 180_000_000)?;
     serde_json::from_slice::<Packets>(&data)
         .map(|p| p.packets)
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Timing {
+    Unknown,
+    Constant,
+    Irregular,
+    Variable,
+}
+
+pub(crate) struct Index {
+    pub info: Media,
+    timing: Timing,
+    pub video: Stream,
+    pub audio: Option<Stream>,
+    pub video_packets: Vec<Packet>,
+    pub audio_packets: Vec<Packet>,
+    pub cuts: std::collections::BTreeMap<i64, usize>,
+    pub audio_rate: i64,
+    pub pcm_block: usize,
+    pub audio_samples: Vec<i64>,
+    pub video_header: Option<Arc<crate::video::Video>>,
+    pub retime_problem: Option<String>,
+    identity: Identity,
+}
+
+#[derive(Debug)]
+pub(crate) struct Details {
+    pub video: Stream,
+    pub audio: Option<Stream>,
+    pub header: Option<Arc<crate::video::Video>>,
+    pub retime_problem: Option<String>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Identity {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(windows)]
+    file_id: ([u64; 3], bool),
+}
+
+impl Identity {
+    fn read(file: &File) -> Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata().map_err(|error| error.to_string())?;
+        if !m.is_file() {
+            return Err("Expected a regular source file".into());
+        }
+        #[cfg(windows)]
+        let file_id = windows_file_identity(file)?;
+        Ok(Self {
+            len: m.len(),
+            modified: m.modified().map_err(|error| error.to_string())?,
+            #[cfg(unix)]
+            device: m.dev(),
+            #[cfg(unix)]
+            inode: m.ino(),
+            #[cfg(windows)]
+            file_id,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            handle: std::os::windows::io::RawHandle,
+            class: i32,
+            output: *mut u8,
+            length: u32,
+        ) -> i32;
+        fn GetFileInformationByHandle(
+            handle: std::os::windows::io::RawHandle,
+            output: *mut u32,
+        ) -> i32;
+    }
+
+    // FileIdInfo returns an eight-byte volume serial and a 16-byte file ID.
+    let mut result = [0u64; 3];
+    let handle = file.as_raw_handle();
+    // The borrowed handle stays open and each buffer has the layout and size of the requested information.
+    if unsafe { GetFileInformationByHandleEx(handle, 18, result.as_mut_ptr().cast(), 24) } != 0 {
+        return Ok((result, true));
+    }
+    // BY_HANDLE_FILE_INFORMATION has thirteen DWORDs, including three pairs for FILETIME.
+    let mut legacy = [0u32; 13];
+    if unsafe { GetFileInformationByHandle(handle, legacy.as_mut_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let file_id = (u64::from(legacy[11]) << 32) | u64::from(legacy[12]);
+    Ok(([u64::from(legacy[7]), file_id, 0], false))
+}
+
+impl Index {
+    pub fn check_source(&self, path: &Path) -> Result<()> {
+        let file = File::open(path).map_err(|error| error.to_string())?;
+        if Identity::read(&file)? != self.identity {
+            return Err(format!(
+                "Source changed or was replaced: {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn json(&self) -> Value {
+        let mut value = json!({
+            "video_codec": self.info.codec, "audio_codec": self.info.audio.as_deref().unwrap_or(""),
+            "video_time_base": rational(self.info.base), "safe_in_pts": self.cuts.keys().collect::<Vec<_>>(),
+            "video_end_pts": self.info.end, "frame_timing": match self.timing {
+                Timing::Unknown => "unknown", Timing::Constant => "cfr",
+                Timing::Irregular => "irregular", Timing::Variable => "vfr",
+            }
+        });
+        if let Some(rate) = self.info.nominal {
+            value["nominal_frame_rate"] = rational(rate);
+        }
+        if let Some(rate) = self.video.avg_frame_rate.as_deref().and_then(parse_rate) {
+            value["average_frame_rate"] = rational(rate);
+        }
+        value
+    }
+}
+
+pub(crate) fn rational(time: Time) -> Value {
+    let (numerator, denominator) = time.parts();
+    json!({"numerator": numerator, "denominator": denominator})
 }
 
 pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
-    let streams = streams(path, cancel)?;
-    let mut video = streams.iter().filter(|stream| {
-        stream.codec_type == "video"
-            && stream
-                .disposition
-                .as_ref()
-                .is_none_or(|d| d.attached_pic == 0)
-    });
-    let stream = video.next().ok_or("No video track")?;
-    let codec = stream.codec_name.as_deref().ok_or("Unknown video codec")?;
+    let mut index = read(path, false, cancel)?;
+    index.inspect_details(path, cancel)?;
+    Ok(index.info)
+}
+
+impl Index {
+    pub fn inspect_details(&mut self, path: &Path, cancel: &AtomicBool) -> Result<()> {
+        if self.info.preview_only.is_some() {
+            return Ok(());
+        }
+        if self.audio.is_none() && self.info.nominal.is_some() {
+            match crate::video::inspect(self, path, cancel) {
+                Ok(header) => self.video_header = Some(Arc::new(header)),
+                Err(reason) => {
+                    check_cancel(cancel)?;
+                    self.retime_problem = Some(reason);
+                }
+            }
+            self.check_source(path)?;
+        }
+        self.info.details = Some(Arc::new(Details {
+            video: self.video.clone(),
+            audio: self.audio.clone(),
+            header: self.video_header.clone(),
+            retime_problem: self.retime_problem.clone(),
+        }));
+        Ok(())
+    }
+}
+
+pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index> {
+    let mut file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let identity = Identity::read(&file)?;
+    let matroska = process::media_format(path)? == "matroska";
+    let mut streams = metadata(path, cancel)?.streams;
+    let mut video = streams
+        .extract_if(.., |stream| {
+            stream.codec_type == "video"
+                && stream
+                    .disposition
+                    .as_ref()
+                    .is_none_or(|d| d.attached_pic == 0)
+        })
+        .collect::<Vec<_>>();
+    let mut audio = streams
+        .into_iter()
+        .filter(|stream| stream.codec_type == "audio")
+        .collect::<Vec<_>>();
+    let unsupported_tracks = video.len() > 1 || audio.len() > 1;
+    let video = video.drain(..).next().ok_or("No video track")?;
+    let audio = audio.drain(..).next();
+    let codec = video.codec_name.as_deref().ok_or("Unknown video codec")?;
+    let hevc = codec == "hevc";
     if !matches!(codec, "h264" | "hevc") {
         return Err(format!("Unsupported video codec {codec}"));
     }
-    let audio: Vec<_> = streams
-        .iter()
-        .filter(|stream| stream.codec_type == "audio")
-        .collect();
-    let base: Time = stream.time_base.parse()?;
-    if base <= Time::ZERO {
-        return Err("Invalid video time base".into());
+    let base = video.base()?;
+    let mut video_packets = Vec::new();
+    let mut audio_packets = Vec::new();
+    for packet in packets(path, hash, cancel)? {
+        if packet.stream_index == video.index {
+            video_packets.push(packet);
+        } else if audio
+            .as_ref()
+            .is_some_and(|stream| stream.index == packet.stream_index)
+        {
+            audio_packets.push(packet);
+        }
     }
-    let packets = packets(path, false, cancel)?;
-    let mut frames: Vec<_> = packets.iter().filter_map(|packet| packet.pts).collect();
+    let mut frames: Vec<_> = video_packets
+        .iter()
+        .filter_map(|packet| packet.pts)
+        .collect();
     frames.sort_unstable();
     let start = *frames.first().ok_or("No video timestamps")?;
     let last = *frames.last().unwrap();
-    let tail = packets
+    let tail = video_packets
         .iter()
         .find(|packet| packet.pts == Some(last))
-        .and_then(|packet| packet.duration);
-    let end = stream
-        .start_pts
-        .zip(stream.duration_ts)
-        .and_then(|(start, duration)| start.checked_add(duration))
-        .filter(|end| *end > last)
-        .or_else(|| {
-            tail.filter(|duration| *duration > 0)
-                .and_then(|duration| last.checked_add(duration))
+        .and_then(|packet| packet.duration)
+        .filter(|duration| *duration > 0)
+        .and_then(|duration| last.checked_add(duration));
+    let end = (!matroska && audio.is_none())
+        .then(|| {
+            video
+                .start_pts
+                .zip(video.duration_ts)
+                .and_then(|(start, duration)| start.checked_add(duration))
+                .filter(|end| *end > last)
         })
+        .flatten()
+        .or(tail)
         .unwrap_or(last);
-    let nominal = nominal_rate(stream, &frames, base);
-    let cfr = nominal.is_some_and(|rate| {
-        let step = Time::ONE
-            .checked_div(rate)
-            .and_then(|time| time.checked_div(base));
-        step.is_some_and(|step| {
-            frames
-                .iter()
-                .copied()
-                .chain([end])
-                .enumerate()
-                .all(|(index, pts)| {
-                    step.checked_mul(Time::integer(index as i64))
-                        .is_some_and(|expected| {
-                            pts.checked_sub(start)
-                                .is_some_and(|delta| delta.abs_diff(expected.round()) <= 1)
-                        })
-                })
-        })
-    });
-
-    let mut media = Media {
-        width: stream.width.unwrap_or(0),
-        height: stream.height.unwrap_or(0),
-        codec: codec.into(),
-        audio: audio.first().and_then(|track| track.codec_name.clone()),
-        nominal,
-        base,
-        start,
-        end,
-        frames,
-        boundaries: Vec::new(),
-        cfr,
-        preview_only: None,
+    let (nominal, timing) = classify_timing(&video, &frames, end, base);
+    let mut index = Index {
+        info: Media {
+            width: video.width.unwrap_or(0),
+            height: video.height.unwrap_or(0),
+            codec: codec.into(),
+            audio: audio.as_ref().and_then(|track| track.codec_name.clone()),
+            nominal,
+            base,
+            start,
+            end,
+            frames,
+            boundaries: Vec::new(),
+            cfr: timing == Timing::Constant,
+            preview_only: None,
+            details: None,
+        },
+        timing,
+        video,
+        audio,
+        video_packets,
+        audio_packets,
+        identity,
+        video_header: None,
+        retime_problem: None,
+        cuts: Default::default(),
+        audio_samples: Vec::new(),
+        audio_rate: 0,
+        pcm_block: 0,
     };
-    let verified = if video.next().is_some()
-        || audio.len() > 1
-        || audio
-            .first()
-            .is_some_and(|track| !matches!(track.codec_name.as_deref(), Some("aac" | "pcm_s24le")))
-    {
-        Err("Unsupported track layout".into())
-    } else if process::media_format(path)? != "mov" {
-        Err("Matroska packet offsets do not verify closed IDRs in this prototype".into())
-    } else {
-        boundaries(path, stream, &media, &packets, cancel)
-    };
-    match verified {
-        Ok(points) => media.boundaries = points,
-        Err(reason) => media.preview_only = Some(reason),
-    }
-    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("Operation cancelled".into());
-    }
-    Ok(media)
-}
-
-fn nominal_rate(stream: &Stream, frames: &[i64], base: Time) -> Option<Time> {
-    [&stream.r_frame_rate, &stream.avg_frame_rate]
-        .into_iter()
-        .filter_map(|text| text.as_ref()?.parse::<Time>().ok())
-        .filter(|rate| *rate > Time::ZERO && *rate <= Time::integer(120))
-        .find(|rate| {
-            let Some(ticks) = Time::ONE
-                .checked_div(*rate)
-                .and_then(|time| time.checked_div(base))
-            else {
-                return false;
-            };
-            let intervals = frames.len().saturating_sub(1);
-            intervals > 0
-                && frames
-                    .windows(2)
-                    .filter(|w| {
-                        w[1].checked_sub(w[0])
-                            .is_some_and(|delta| delta.abs_diff(ticks.round()) <= 1)
-                    })
-                    .count()
-                    * 4
-                    >= intervals * 3
-        })
-}
-
-/// MP4/MOV sample offsets are byte offsets. Require valid avcC/hvcC,
-/// complete NAL framing, an IDR as the only VCL type in a key sample,
-/// monotonic DTS, and a strict partition in presentation order.
-fn boundaries(
-    path: &Path,
-    stream: &Stream,
-    media: &Media,
-    packets: &[Packet],
-    cancel: &AtomicBool,
-) -> Result<Vec<i64>> {
-    if media.nominal.is_none()
-        || media.end <= *media.frames.last().unwrap()
-        || media.frames.len() != packets.len()
-        || media.frames.windows(2).any(|w| w[0] == w[1])
-        || packets
-            .windows(2)
-            .any(|w| !matches!((w[0].dts, w[1].dts), (Some(a), Some(b)) if a < b))
-        || packets
-            .iter()
-            .any(|p| p.dts.is_none() || p.flags.contains('C') || p.flags.contains('D'))
-    {
-        return Err("Ambiguous video timing or invalid packets".into());
-    }
-    let hevc = media.codec == "hevc";
-    let config = stream
-        .extradata
-        .as_deref()
-        .and_then(parse_hexdump)
-        .ok_or("Missing decoder configuration")?;
-    let length = config
-        .get(if hevc { 21 } else { 4 })
-        .filter(|_| config.first() == Some(&1))
-        .map(|value| usize::from(value & 3) + 1)
-        .ok_or("Unsupported decoder configuration")?;
-    let mut right = vec![i64::MAX; packets.len() + 1];
-    for (index, packet) in packets.iter().enumerate().rev() {
-        right[index] = right[index + 1].min(packet.pts.unwrap());
-    }
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let (mut left, mut result) = (i64::MIN, Vec::new());
-    for (index, packet) in packets.iter().enumerate() {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("Operation cancelled".into());
+    let verified = (|| {
+        if unsupported_tracks
+            || !index.video.side_data_list.is_empty()
+            || index
+                .audio
+                .as_ref()
+                .is_some_and(|stream| !stream.side_data_list.is_empty())
+        {
+            return Err("Unsupported track layout or stream side data".into());
         }
-        let pts = packet.pts.unwrap();
-        if packet.flags.contains('K') && left < pts && right[index] == pts {
-            let offset = packet
-                .pos
-                .as_deref()
-                .and_then(|v| v.parse().ok())
-                .ok_or("Missing sample offset")?;
-            let size = packet
-                .size
-                .as_deref()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|size| (1..=32_000_000).contains(size))
-                .ok_or("Invalid sample size")?;
-            let mut bytes = vec![0; size];
-            file.seek(SeekFrom::Start(offset))
-                .and_then(|_| file.read_exact(&mut bytes))
-                .map_err(|e| e.to_string())?;
-            if closed_idr(&bytes, length, hevc) {
-                result.push(pts);
+        let tag = index.video.field("codec_tag_string").as_str();
+        if !matroska
+            && !(if hevc {
+                matches!(tag, Some("hvc1" | "hev1"))
+            } else {
+                matches!(tag, Some("avc1" | "avc3"))
+            })
+        {
+            return Err("Unsupported video codec tag".into());
+        }
+        if tail.is_none() || end <= last {
+            return Err("The final video frame has no duration".into());
+        }
+        validate_timestamps(&index.video_packets, matroska, false)?;
+        let config = index.video.configuration()?;
+        let length = video_configuration(&config, hevc)?;
+        // ISO staging uses out-of-band parameter sets. Verify that no packet carries them.
+        let mut command = ffmpeg();
+        input(&mut command, path)?;
+        let types = if hevc { "32-34" } else { "7|8|13|15" };
+        command.args([
+            "-map",
+            &format!("0:{}", index.video.index),
+            "-c",
+            "copy",
+            "-bsf:v",
+            &format!("filter_units=pass_types={types}"),
+            "-f",
+            "hash",
+            "-hash",
+            "sha256",
+            "-",
+        ]);
+        let hash = execute(command, cancel, 4096)?;
+        if hash.trim_ascii()
+            != b"SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        {
+            return Err("Video has in-band parameter sets".into());
+        }
+        let mut keys = if matroska {
+            let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+            let keys = dir.path().join("keys.bin");
+            let mut command = ffmpeg();
+            input(&mut command, path)?;
+            command
+                .args([
+                    "-map",
+                    &format!("0:{}", index.video.index),
+                    "-c",
+                    "copy",
+                    "-bsf:v",
+                    "noise=drop=not(key)",
+                    "-f",
+                    "data",
+                ])
+                .arg(&keys);
+            execute(command, cancel, 4096)?;
+            let file = File::open(keys).map_err(|error| error.to_string())?;
+            Some((dir, file))
+        } else {
+            None
+        };
+        index.cuts = boundaries(
+            &mut file,
+            &index.video_packets,
+            length,
+            hevc,
+            keys.as_mut().map(|(_, keys)| keys),
+            cancel,
+        )?;
+        index.info.boundaries = index.cuts.keys().copied().chain([end]).collect();
+        if let Some(audio) = &index.audio {
+            (index.audio_rate, index.pcm_block, index.audio_samples) = audio_clock(
+                audio,
+                &index.audio_packets,
+                matroska,
+                base,
+                index.cuts.keys().copied(),
+            )?;
+            if !matroska
+                && index.pcm_block == 0
+                && audio.base()? == Time::new(1, index.audio_rate).unwrap()
+                && index
+                    .audio_packets
+                    .iter()
+                    .any(|packet| packet.duration.is_none())
+            {
+                let durations = crate::iso::aac_durations(
+                    path,
+                    index.audio_rate,
+                    index.audio_packets.len(),
+                    cancel,
+                )?;
+                for (packet, duration) in index.audio_packets.iter_mut().zip(durations) {
+                    packet.duration.get_or_insert(i64::from(duration));
+                }
             }
         }
-        left = left.max(pts);
+        Ok(())
+    })();
+    if let Err(reason) = verified {
+        index.info.preview_only = Some(reason);
     }
-    if result.first() != Some(&media.start) {
-        return Err("Source does not start at a verified closed IDR".into());
+    check_cancel(cancel)?;
+    index.check_source(path)?;
+    Ok(index)
+}
+
+pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Operation cancelled".into());
     }
-    result.push(media.end);
+    Ok(())
+}
+
+pub(crate) fn ffmpeg() -> Command {
+    let mut command = Command::new(process::tool("ffmpeg"));
+    command.args(["-hide_banner", "-v", "error", "-nostdin", "-xerror", "-n"]);
+    command
+}
+
+pub(crate) fn execute(command: Command, cancel: &AtomicBool, max: u64) -> Result<Vec<u8>> {
+    process::run(command, cancel, Duration::from_secs(300), max)
+}
+
+fn validate_timestamps(packets: &[Packet], matroska: bool, audio: bool) -> Result<()> {
+    let mut last = None;
+    let mut points = std::collections::HashSet::new();
+    for packet in packets {
+        let pts = packet.pts.ok_or("Source packet has no PTS")?;
+        if let Some(dts) = packet.dts {
+            if dts > pts || last.is_some_and(|prior| prior >= dts) {
+                return Err("Source decode timestamps are inconsistent".into());
+            }
+            last = Some(dts);
+        } else if !matroska || last.is_some() || audio {
+            return Err("Source packet has no DTS".into());
+        }
+        if !points.insert(pts) || (audio && packet.dts != Some(pts)) {
+            return Err("Source presentation timestamps are inconsistent".into());
+        }
+    }
+    if packets.is_empty() {
+        return Err("Stream has no packets".into());
+    }
+    Ok(())
+}
+
+fn parse_rate(text: &str) -> Option<Time> {
+    text.parse::<Time>().ok().filter(|rate| *rate > Time::ZERO)
+}
+
+fn near_period(rate: Time, base: Time, delta: i128, intervals: i64) -> bool {
+    let (rate_num, rate_den) = rate.parts();
+    let (base_num, base_den) = base.parts();
+    let tick = i128::from(rate_num) * i128::from(base_num);
+    let expected = i128::from(intervals) * i128::from(rate_den) * i128::from(base_den);
+    (delta * tick - expected).abs() <= tick
+}
+
+fn classify_timing(
+    stream: &Stream,
+    frames: &[i64],
+    end: i64,
+    base: Time,
+) -> (Option<Time>, Timing) {
+    if base > Time::new(1, 1000).unwrap() {
+        return (None, Timing::Unknown);
+    }
+    let presets = [
+        (24000, 1001),
+        (24, 1),
+        (25, 1),
+        (30000, 1001),
+        (30, 1),
+        (48000, 1001),
+        (48, 1),
+        (50, 1),
+        (60000, 1001),
+        (60, 1),
+        (100, 1),
+        (120000, 1001),
+        (120, 1),
+    ]
+    .map(|(num, den)| Time::new(num, den).unwrap());
+    let parse = |value: &Option<String>| {
+        value.as_deref().and_then(parse_rate).filter(|rate| {
+            *rate <= Time::integer(120)
+                && rate.parts().0 <= i64::from(i32::MAX)
+                && rate.parts().1 <= i64::from(i32::MAX)
+        })
+    };
+    let reported = parse(&stream.r_frame_rate);
+    let average = parse(&stream.avg_frame_rate);
+    let from_start = |pts: i64| i128::from(pts) - i128::from(frames[0]);
+    for rate in reported.into_iter().chain(average).chain(presets) {
+        if (frames.len() > 1 || Some(rate) == reported)
+            && near_period(rate, base, from_start(end), frames.len() as i64)
+            && frames
+                .iter()
+                .enumerate()
+                .skip(1)
+                .all(|(i, &pts)| near_period(rate, base, from_start(pts), i as i64))
+        {
+            return (Some(rate), Timing::Constant);
+        }
+    }
+    if frames.len() < 3 {
+        return (None, Timing::Unknown);
+    }
+    let variable = |rate: Time, grid: bool| {
+        let (rate_num, rate_den) = rate.parts();
+        let (base_num, base_den) = base.parts();
+        let tick = i128::from(rate_num) * i128::from(base_num);
+        let period = i128::from(rate_den) * i128::from(base_den);
+        let (mut regular, mut run_start, mut previous_frame) = (0, 0, 0);
+        let (mut small, mut lattice, mut runs) = (true, true, true);
+        for i in 1..frames.len() {
+            let delta = i128::from(frames[i]) - i128::from(frames[i - 1]);
+            if near_period(rate, base, delta, 1) {
+                regular += 1;
+                runs &= !grid
+                    || near_period(
+                        rate,
+                        base,
+                        i128::from(frames[i]) - i128::from(frames[run_start]),
+                        (i - run_start) as i64,
+                    );
+            } else {
+                run_start = i;
+                small &= (3 * period..=5 * period).contains(&(delta * tick * 4));
+            }
+            if grid && lattice {
+                let nearest = (from_start(frames[i]) * tick + period / 2) / period;
+                lattice = nearest > previous_frame
+                    && (from_start(frames[i]) * tick - nearest * period).abs() <= tick;
+                previous_frame = nearest;
+            }
+        }
+        let gaps = frames.len() - 1;
+        let tail = (i128::from(end) - i128::from(*frames.last().unwrap())) * tick;
+        if regular < gaps - gaps / 4 {
+            Timing::Unknown
+        } else if runs
+            && gaps - regular <= 1.max(gaps / 200)
+            && small
+            && (1..=period + tick).contains(&tail)
+        {
+            Timing::Irregular
+        } else if lattice {
+            Timing::Variable
+        } else {
+            Timing::Unknown
+        }
+    };
+    if let Some(rate) = reported {
+        let timing = variable(rate, false);
+        if timing != Timing::Unknown {
+            return (Some(rate), timing);
+        }
+    }
+    let mut matches = presets
+        .into_iter()
+        .map(|rate| (Some(rate), variable(rate, true)))
+        .filter(|(_, timing)| *timing != Timing::Unknown);
+    match (matches.next(), matches.next()) {
+        (Some(result), None) => result,
+        _ => (None, Timing::Unknown),
+    }
+}
+
+fn video_configuration(config: &[u8], hevc: bool) -> Result<usize> {
+    let length_index = if hevc { 21 } else { 4 };
+    if config.first() != Some(&1) || config.len() < length_index + 2 {
+        return Err("Incomplete video decoder configuration".into());
+    }
+    if hevc {
+        let (_, sets) = hevc_config(config)?;
+        if [32, 33, 34]
+            .iter()
+            .any(|kind| !sets.iter().any(|(nal, _)| nal == kind))
+        {
+            return Err("Missing HEVC VPS, SPS or PPS".into());
+        }
+    } else {
+        let mut data = &config[6..];
+        for (count, kind) in [(config[5] & 31, 7), (0, 8)] {
+            let count = if kind == 8 {
+                let (&count, rest) = data.split_first().ok_or("Missing AVC PPS count")?;
+                data = rest;
+                count
+            } else {
+                count
+            };
+            if count == 0 {
+                return Err("Missing AVC parameter sets".into());
+            }
+            for _ in 0..count {
+                let nal = config_nal(&mut data)?;
+                if nal.first().is_none_or(|byte| byte & 31 != kind) {
+                    return Err("Invalid AVC parameter set".into());
+                }
+            }
+        }
+    }
+    Ok(usize::from(config[length_index] & 3) + 1)
+}
+
+fn config_nal<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
+    let (length, rest) = data
+        .split_at_checked(2)
+        .ok_or("Missing parameter set length")?;
+    let size = usize::from(u16::from_be_bytes([length[0], length[1]]));
+    let (nal, rest) = rest
+        .split_at_checked(size)
+        .ok_or("Truncated parameter set")?;
+    *data = rest;
+    Ok(nal)
+}
+
+type HevcSets<'a> = (u8, Vec<(u8, &'a [u8])>);
+
+fn hevc_config(config: &[u8]) -> Result<HevcSets<'_>> {
+    let (&arrays, mut data) = config
+        .get(22..)
+        .and_then(|tail| tail.split_first())
+        .ok_or("Missing HEVC arrays")?;
+    let mut complete = 0;
+    let mut sets = Vec::new();
+    for _ in 0..arrays {
+        let (header, rest) = data.split_at_checked(3).ok_or("Truncated HEVC array")?;
+        data = rest;
+        let kind = header[0] & 63;
+        let count = u16::from_be_bytes([header[1], header[2]]);
+        if header[0] & 128 != 0 && count > 0 && (32..=34).contains(&kind) {
+            complete |= 1 << (kind - 32);
+        }
+        for _ in 0..count {
+            let nal = config_nal(&mut data)?;
+            if nal.len() < 2 || (nal[0] >> 1) & 63 != kind {
+                return Err("Invalid HEVC array NAL type".into());
+            }
+            sets.push((kind, nal));
+        }
+    }
+    if !data.is_empty() {
+        return Err("Unexpected data after HEVC arrays".into());
+    }
+    sets.sort_unstable();
+    Ok((complete, sets))
+}
+
+pub(crate) fn configuration_matches(codec: &str, a: &[u8], b: &[u8]) -> Result<bool> {
+    if a == b {
+        return Ok(true);
+    }
+    if codec != "hevc" {
+        return Ok(false);
+    }
+    let normalize = |data: &[u8]| {
+        let mut header: [u8; 22] = data.get(..22)?.try_into().ok()?;
+        for (offset, mask) in [
+            (13, 15),
+            (15, 3),
+            (16, 3),
+            (17, 7),
+            (18, 7),
+            (19, 0),
+            (20, 0),
+            (21, 63),
+        ] {
+            header[offset] &= mask;
+        }
+        if header[13] == 0 && header[14] == 0 {
+            header[15] = 0;
+        }
+        Some(header)
+    };
+    Ok(normalize(a) == normalize(b) && hevc_config(a)?.1 == hevc_config(b)?.1)
+}
+
+pub(crate) fn compatible(reference: &Media, other: &Media) -> Result<()> {
+    let (Some(a), Some(b)) = (&reference.details, &other.details) else {
+        return Ok(());
+    };
+    match (&a.audio, &b.audio) {
+        (Some(a), Some(b)) => check_stream(a, b, false, false)?,
+        (None, None) => {}
+        _ => return Err("video-only clips and clips with audio need separate timelines".into()),
+    }
+    let verified = a.header.is_some() && b.header.is_some();
+    check_stream(&a.video, &b.video, true, verified)?;
+    if verified && !crate::video::common_configuration(a, b, &reference.codec)? {
+        return Err(
+            "Incompatible video decoder configurations after comparing level and tier signaling"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn check_stream(a: &Stream, b: &Stream, video: bool, verified: bool) -> Result<()> {
+    let codec = a.codec_name.as_deref().ok_or("Missing stream codec")?;
+    if b.codec_name.as_deref() != Some(codec) {
+        let label = |codec: &str| match codec {
+            "aac" => "AAC-LC".to_owned(),
+            "pcm_s24le" => "PCM 24-bit".to_owned(),
+            codec => codec.to_uppercase(),
+        };
+        return Err(format!(
+            "{} streams differ in codec ({} and {})",
+            a.codec_type,
+            label(codec),
+            label(b.codec_name.as_deref().unwrap_or("unknown"))
+        ));
+    }
+    let fields: &[_] = if video {
+        &[
+            "profile",
+            "level",
+            "width",
+            "height",
+            "pix_fmt",
+            "field_order",
+            "color_space",
+            "color_range",
+            "color_transfer",
+            "color_primaries",
+            "chroma_location",
+            "sample_aspect_ratio",
+        ]
+    } else {
+        &["sample_rate", "channels"]
+    };
+    for field in fields {
+        if verified && matches!(*field, "level" | "profile" | "pix_fmt" | "field_order") {
+            continue;
+        }
+        if a.field(field) != b.field(field) {
+            return Err(format!("{} streams differ in {field}", a.codec_type));
+        }
+    }
+    if !video && codec != "pcm_s24le" && a.field("channel_layout") != b.field("channel_layout") {
+        return Err("Audio streams differ in channel layout".into());
+    }
+    if !verified && !configuration_matches(codec, &a.configuration()?, &b.configuration()?)? {
+        return Err(format!(
+            "{} streams differ in decoder configuration",
+            a.codec_type
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_output_tag(stream: &Stream, codec: &str, config: &[u8]) -> Result<bool> {
+    Ok(if codec == "hevc" {
+        stream.field("codec_tag_string") == "hvc1" && hevc_config(config)?.0 == 7
+    } else {
+        stream.field("codec_tag_string") == "avc1"
+    })
+}
+
+pub(crate) fn default_stream(stream: &Stream) -> bool {
+    stream
+        .disposition
+        .as_ref()
+        .is_some_and(|entry| entry.default == 1)
+}
+
+fn read_packet(file: &mut File, packet: &Packet) -> Result<Vec<u8>> {
+    let size = packet.bytes()?;
+    if size > 32_000_000 {
+        return Err("Key packet exceeds the size limit".into());
+    }
+    let mut bytes = vec![0; size];
+    file.read_exact(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+fn boundaries(
+    file: &mut File,
+    packets: &[Packet],
+    length: usize,
+    hevc: bool,
+    mut keys: Option<&mut File>,
+    cancel: &AtomicBool,
+) -> Result<std::collections::BTreeMap<i64, usize>> {
+    let mut right = vec![i64::MAX; packets.len() + 1];
+    for (i, packet) in packets.iter().enumerate().rev() {
+        right[i] = right[i + 1].min(packet.pts.unwrap());
+    }
+    let (mut left, mut result) = (None, std::collections::BTreeMap::new());
+    for (index, packet) in packets.iter().enumerate() {
+        let pts = packet.pts.unwrap();
+        if packet.key() {
+            check_cancel(cancel)?;
+            let key = keys
+                .as_deref_mut()
+                .map(|file| read_packet(file, packet))
+                .transpose()?;
+            if packet.usable() && left.is_none_or(|max| max < pts) && right[index] == pts {
+                let owned;
+                let bytes = if let Some(key) = &key {
+                    key
+                } else {
+                    let offset = packet
+                        .pos
+                        .as_deref()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or("Missing sample offset")?;
+                    file.seek(SeekFrom::Start(offset))
+                        .map_err(|error| error.to_string())?;
+                    owned = read_packet(file, packet)?;
+                    &owned
+                };
+                if closed_idr(bytes, length, hevc) {
+                    result.insert(pts, index);
+                }
+            }
+        }
+        left = Some(left.map_or(pts, |left: i64| left.max(pts)));
+    }
+    if let Some(keys) = keys
+        && keys.read(&mut [0]).map_err(|error| error.to_string())? != 0
+    {
+        return Err("Demuxed key packet sizes do not match".into());
+    }
+    if result.is_empty() {
+        return Err("Source has no verified closed IDR cut points".into());
+    }
     Ok(result)
+}
+
+fn audio_clock(
+    audio: &Stream,
+    packets: &[Packet],
+    matroska: bool,
+    video_base: Time,
+    cuts: impl Iterator<Item = i64>,
+) -> Result<(i64, usize, Vec<i64>)> {
+    validate_timestamps(packets, matroska, true)?;
+    let rate = audio
+        .field("sample_rate")
+        .as_str()
+        .and_then(|rate| rate.parse::<i64>().ok())
+        .filter(|rate| (1..=i64::from(i32::MAX)).contains(rate))
+        .ok_or("Invalid audio sample rate")?;
+    let channels = audio.field("channels").as_u64().unwrap_or(0);
+    let block = match audio.codec_name.as_deref() {
+        Some("pcm_s24le") if channels == 1 || channels == 2 => {
+            let expected = if channels == 1 { "mono" } else { "stereo" };
+            if audio
+                .field("channel_layout")
+                .as_str()
+                .is_some_and(|layout| layout != expected)
+            {
+                return Err("Unsupported PCM channel layout".into());
+            }
+            3 * channels as usize
+        }
+        Some("aac")
+            if audio.field("profile") == "LC"
+                || (audio.field("profile").is_null()
+                    && lc_config(&audio.configuration()?, rate, channels)) =>
+        {
+            0
+        }
+        _ => return Err("Expected AAC-LC or mono/stereo 24-bit PCM audio".into()),
+    };
+    let (num, den) = audio.base()?.parts();
+    let den = i128::from(den);
+    let step = i128::from(num) * i128::from(rate);
+    if !matroska && block == 0 && (1024 * den) % step != 0 {
+        return Err("Audio time base does not represent a complete AAC frame".into());
+    }
+    let error = if matroska { step / 2 } else { 0 };
+    let (video_num, video_den) = video_base.parts();
+    let video_error = if matroska {
+        (i128::from(video_num) * i128::from(rate) + 2 * i128::from(video_den) - 1)
+            / (2 * i128::from(video_den))
+    } else {
+        0
+    };
+    let limits = |value: i128| {
+        (
+            -((error - value).div_euclid(den)),
+            (value + error).div_euclid(den),
+        )
+    };
+    let mut first = i128::from(packets[0].pts.unwrap()) * step;
+    let (mut lower, mut upper) = limits(first);
+    let (mut count, mut block_observed, mut block_samples) = (0, first, 0);
+    let mut block_pos = None;
+    let mut starts = Vec::with_capacity(packets.len() + 1);
+    let mut run_start = 0;
+    let mut cut_samples = cuts
+        .map(|pts| sample_at(video_base, pts, rate).map(i128::from))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .peekable();
+    let finish = |samples: &mut [i128], first: i128, lower, upper| {
+        let origin = ((first + den / 2).div_euclid(den)).clamp(lower, upper);
+        for sample in samples {
+            *sample += origin;
+        }
+    };
+    for packet in packets {
+        let observed = i128::from(packet.pts.unwrap()) * step;
+        if matroska && packet.pos.is_some() && packet.pos.as_ref() == block_pos {
+            let delta: i128 = observed - block_observed - (count - block_samples) * den;
+            if delta.abs() > 2 * step {
+                return Err("Matroska lace duration differs from its audio samples".into());
+            }
+        } else {
+            let (packet_lower, packet_upper) = limits(observed);
+            if packet_lower - count > upper && block == 0 {
+                let earliest = (lower + count).max(packet_lower - 1024) - video_error;
+                let latest = packet_upper.min(upper + count + 1024) + video_error;
+                while cut_samples.peek().is_some_and(|sample| *sample < earliest) {
+                    cut_samples.next();
+                }
+                if cut_samples.peek().is_some_and(|sample| *sample <= latest) {
+                    finish(&mut starts[run_start..], first, lower, upper);
+                    run_start = starts.len();
+                    first = observed;
+                    lower = packet_lower;
+                    upper = packet_upper;
+                    count = 0;
+                }
+            }
+            lower = lower.max(packet_lower - count);
+            upper = upper.min(packet_upper - count);
+            if lower > upper {
+                return Err(
+                    "Audio timestamps do not match a continuous sample clock or a safe AAC join"
+                        .into(),
+                );
+            }
+            block_observed = observed;
+            block_samples = count;
+            block_pos = packet.pos.as_ref();
+        }
+        let samples = if block == 0 {
+            1024
+        } else {
+            let size = packet.bytes()?;
+            if size % block != 0 {
+                return Err("PCM packet contains an incomplete sample".into());
+            }
+            let samples = (size / block) as i128;
+            if !matroska
+                && packet.duration.map(|duration| i128::from(duration) * step)
+                    != Some(samples * den)
+            {
+                return Err("PCM packet duration differs from its sample count".into());
+            }
+            samples
+        };
+        starts.push(count);
+        count += samples;
+    }
+    starts.push(count);
+    finish(&mut starts[run_start..], first, lower, upper);
+    let starts = starts
+        .into_iter()
+        .map(|sample| {
+            sample
+                .try_into()
+                .map_err(|_| "Audio sample timestamp overflow".into())
+        })
+        .collect::<Result<_>>()?;
+    Ok((rate, block, starts))
+}
+
+fn lc_config(config: &[u8], rate: i64, channels: u64) -> bool {
+    let rates = [
+        96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+    ];
+    let [first, second, extension @ ..] = config else {
+        return false;
+    };
+    let frequency = usize::from(((first & 7) << 1) | (second >> 7));
+    let layout = (second >> 3) & 15;
+    first >> 3 == 2
+        && rates.get(frequency) == Some(&rate)
+        && (1..=7).contains(&layout)
+        && channels == u64::from(if layout == 7 { 8 } else { layout })
+        && second & 7 == 0
+        && matches!(extension, [] | [0x56, 0xe5, 0])
+}
+
+pub(crate) fn sample_at(base: Time, pts: i64, rate: i64) -> Result<i64> {
+    base.checked_mul(Time::integer(pts))
+        .and_then(|time| time.scaled(rate))
+        .ok_or_else(|| "Audio sample timestamp overflow".into())
 }
 
 fn parse_hexdump(value: &str) -> Option<Vec<u8>> {

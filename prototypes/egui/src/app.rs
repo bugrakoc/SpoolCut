@@ -126,7 +126,8 @@ enum Dialog {
 
 enum Response {
     Imported(Vec<Result<Source>>),
-    Opened(Box<Edit>),
+    Opened(Box<Edit>, PathBuf),
+    Saved(PathBuf, bool),
     Relinked(String, Source),
     Message(String),
     Dialog(Dialog, Vec<PathBuf>),
@@ -154,6 +155,7 @@ pub struct Editor {
     startup: bool,
     diagnostics: bool,
     project_import: Option<Vec<PathBuf>>,
+    project_path: Option<PathBuf>,
     backend: &'static str,
 }
 
@@ -193,6 +195,7 @@ impl Editor {
             startup,
             diagnostics,
             project_import,
+            project_path: None,
             backend,
         }
     }
@@ -261,12 +264,19 @@ impl Editor {
         match response {
             Err(message) | Ok(Response::Message(message)) => self.session.status = message,
             Ok(Response::Dialog(dialog, paths)) => self.handle_dialog(dialog, paths),
-            Ok(Response::Opened(edit)) => {
+            Ok(Response::Opened(edit, path)) => {
+                self.project_path = Some(path);
                 self.timeline.cancel();
                 self.session.status = "Project opened".into();
                 self.session.replace(&self.preview.player, *edit);
                 self.timeline.view.fit(self.session.duration());
                 self.sync_rate();
+            }
+            Ok(Response::Saved(path, remember)) => {
+                self.session.status = format!("Saved {}", path.display());
+                if remember || self.project_path.is_none() {
+                    self.project_path = Some(path);
+                }
             }
             Ok(Response::Relinked(id, source)) => {
                 let result = self.session.edit.relink(&id, source);
@@ -332,7 +342,8 @@ impl Editor {
 
     pub fn open(&mut self, path: PathBuf) {
         self.start_task("Opening project…", false, move |cancel| {
-            project::open(&path, cancel).map(|edit| Response::Opened(Box::new(edit)))
+            let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+            project::open(&path, cancel).map(|edit| Response::Opened(Box::new(edit), path))
         });
     }
 
@@ -354,8 +365,7 @@ impl Editor {
             Dialog::Save => {
                 let edit = self.snapshot();
                 self.start_task("Saving project copy…", false, move |_| {
-                    project::save(&path, &edit)
-                        .map(|()| Response::Message(format!("Saved {}", path.display())))
+                    project::save(&path, &edit).map(|()| Response::Saved(path, false))
                 });
             }
             Dialog::Relink(id) => {
@@ -366,13 +376,33 @@ impl Editor {
             Dialog::Export => {
                 let edit = self.snapshot();
                 self.start_task("Verifying stream-copy export…", false, move |cancel| {
-                    export::export(&edit, &path, cancel).map(Response::Message)
+                    export::export(&edit, &path, cancel)
+                        .map(|value| Response::Message(value.message))
                 });
             }
         }
     }
 
+    fn save_project(&mut self) {
+        let Some(path) = self.project_path.clone() else {
+            self.dialog(Dialog::Save);
+            return;
+        };
+        let edit = self.snapshot();
+        self.start_task("Saving project…", false, move |_| {
+            project::replace(&path, &edit).map(|()| Response::Saved(path, true))
+        });
+    }
+
     fn dialog(&mut self, dialog: Dialog) {
+        let pcm = self
+            .session
+            .edit
+            .sequence
+            .clips
+            .first()
+            .and_then(|clip| self.session.edit.sources[&clip.source].media.as_ref())
+            .is_some_and(|media| media.audio.as_deref() == Some("pcm_s24le"));
         self.start_task("Waiting for file dialog…", true, move |_| {
             let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
             let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
@@ -397,13 +427,20 @@ impl Editor {
                     .pick_file()
                     .into_iter()
                     .collect(),
-                Dialog::Export => rfd::FileDialog::new()
-                    .set_title("Export Verified Fixture")
-                    .add_filter("MP4 video", &["mp4"])
-                    .set_file_name("SpoolCut-export.mp4")
-                    .save_file()
-                    .into_iter()
-                    .collect(),
+                Dialog::Export => {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title("Export Video")
+                        .add_filter("Matroska video", &["mkv"])
+                        .add_filter("QuickTime video", &["mov"]);
+                    if !pcm {
+                        dialog = dialog.add_filter("MP4 video", &["mp4"]);
+                    }
+                    dialog
+                        .set_file_name("SpoolCut-export.mkv")
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                }
             };
             Ok(Response::Dialog(dialog, paths))
         });
@@ -502,8 +539,10 @@ impl Editor {
         } else if key(Modifiers::COMMAND, Key::O) {
             self.dialog(Dialog::Import);
         }
-        if key(Modifiers::COMMAND, Key::S) {
+        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.dialog(Dialog::Save);
+        } else if key(Modifiers::COMMAND, Key::S) {
+            self.save_project();
         }
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
             self.undo(true);
@@ -540,11 +579,15 @@ impl Editor {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("Save").clicked() {
+                    ui.close();
+                    self.save_project();
+                }
                 for (label, action) in [
                     ("Import Media…", Dialog::Import),
                     ("Open Project…", Dialog::Open),
                     ("Save Copy…", Dialog::Save),
-                    ("Export Verified Fixture…", Dialog::Export),
+                    ("Export Video…", Dialog::Export),
                 ] {
                     if ui.button(label).clicked() {
                         ui.close();
@@ -594,8 +637,8 @@ impl Editor {
             if ui.button("Open…").on_hover_text("Ctrl+Shift+O").clicked() {
                 self.dialog(Dialog::Open);
             }
-            if ui.button("Save Copy…").on_hover_text("Ctrl+S").clicked() {
-                self.dialog(Dialog::Save);
+            if ui.button("Save").on_hover_text("Ctrl+S").clicked() {
+                self.save_project();
             }
             ui.separator();
             if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
@@ -612,11 +655,7 @@ impl Editor {
                 self.split();
             }
             ui.separator();
-            if ui
-                .button("Export…")
-                .on_hover_text("Experimental stream-copy export for the two verified fixtures")
-                .clicked()
-            {
+            if ui.button("Export…").clicked() {
                 self.dialog(Dialog::Export);
             }
         });
@@ -935,9 +974,7 @@ impl eframe::App for Editor {
 }
 
 fn inspect_source(path: &Path, cancel: &AtomicBool) -> Result<Source> {
-    let path = path
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let media = Arc::new(media::inspect(&path, cancel)?);
     Ok(Source {
         path,

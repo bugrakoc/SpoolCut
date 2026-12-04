@@ -15,13 +15,14 @@ Rust + egui is the future development stack for SpoolCut. Work continues
 from the egui V2 implementation on [`develop/rust-egui`][rust-branch].
 See the [Rust build guide][rust-build] and [V2 evaluation][rust-evaluation].
 
-Use the SpoolCut 0.6.0 release as the reference for project files, editing,
-the CLI and lossless export. The V2 export demonstration supports two
-bundled AVC fixtures.
+SpoolCut 0.6.0 is the reference for project files, editing, the CLI and
+lossless export. The Rust CLI runs the shared stream-copy regression suite,
+and the project integration test compares inspection, planning and export
+against the 0.6.0 CLI. See the [Rust build guide][rust-build] for commands.
 
-- [ ] Open and save existing SpoolCut projects with exact cut points,
+- [x] Open and save existing SpoolCut projects with exact cut points,
   timeline frame rates and source relinking. Match 0.6.0 CLI behavior.
-- [ ] Verify lossless export parity for the combinations supported by
+- [x] Verify lossless export on Linux for the combinations supported by
   0.6.0, including H.264 and HEVC, AAC and PCM, and video-only retiming.
   Check packet identity, timestamps, cancellation and destination safety.
 - [ ] Validate the Linux AppImage and Windows portable ZIP on supported

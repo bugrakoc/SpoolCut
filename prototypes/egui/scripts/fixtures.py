@@ -25,10 +25,10 @@ def generate(root, benchmark=False):
     def video(size, rate, duration, pattern="testsrc2"):
         return ["-f", "lavfi", "-i", f"{pattern}=size={size}:rate={rate}:duration={duration}"]
 
-    def avc(rate, bframes):
+    def avc(gop, bframes, timescale=24000):
         return ["-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                "-g", str(rate), "-keyint_min", str(rate), "-sc_threshold", "0", "-bf", str(bframes),
-                "-x264-params", "open-gop=0", "-video_track_timescale", "24000"]
+                "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-bf", str(bframes),
+                "-x264-params", "open-gop=0", "-video_track_timescale", str(timescale)]
 
     def hevc(size, duration):
         return [*video(size, 24, duration), "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}",
@@ -41,6 +41,9 @@ def generate(root, benchmark=False):
                         "-fps_mode", "vfr", *avc(22, 2)])
     make("avc-aac.mp4", [*video("320x180", 24, 4), "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4",
                         *avc(24, 2), "-c:a", "aac"])
+    make("avc-aac-ntsc.mp4", [*video("320x180", "30000/1001", "4.004"),
+                             "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4.004",
+                             *avc(30, 2, timescale=30000), "-c:a", "aac"])
     make("hevc-pcm.mov", hevc("320x180", 4))
     short_source = Path(__file__).resolve().parents[1] / "tests/media/export-a.mp4"
     make("short-tail.mp4", ["-i", str(short_source), "-c", "copy", "-bsf:v",

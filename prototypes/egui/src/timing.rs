@@ -79,6 +79,15 @@ impl Time {
     pub fn whole(self) -> Option<i64> {
         (self.1 == 1).then_some(self.0)
     }
+    pub fn parts(self) -> (i64, i64) {
+        (self.0, self.1)
+    }
+
+    pub fn scaled(self, ticks_per_second: i64) -> Option<i64> {
+        self.checked_mul(Self::integer(ticks_per_second))
+            .map(Self::round)
+    }
+
     pub fn seconds(self) -> f64 {
         self.0 as f64 / self.1 as f64
     }
