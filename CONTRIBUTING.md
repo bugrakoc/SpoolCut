@@ -12,7 +12,8 @@ Describe sources generically and share sample video only if you have
 permission to share it. Project JSON files, logs and screenshots can
 contain private paths and names.
 
-For a code contribution, use the [build and test instructions](README.md#build-and-test)
-and open a pull request with the behavior you changed and the checks you
-ran. Include a reproducible test for an editing or export regression.
-See the [roadmap](ROADMAP.md) for the current milestone.
+For Rust + egui contributions, use the [development branch and build guide](ROADMAP.md#rust-and-egui-development)
+and target `develop/rust-egui` with your pull request. For changes to the
+C++/Qt editor or CLI, use the [CMake build and test instructions](README.md#build-and-test).
+Describe the behavior you changed and the checks you ran. Include a
+reproducible test for an editing or export regression.
