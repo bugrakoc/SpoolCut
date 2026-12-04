@@ -1,0 +1,165 @@
+{
+  "resize": [
+    {
+      "size": [
+        1065,
+        631
+      ],
+      "observed_ms": 54.5926939958008
+    },
+    {
+      "size": [
+        1100,
+        675
+      ],
+      "observed_ms": 81.08338099555112
+    },
+    {
+      "size": [
+        1065,
+        631
+      ],
+      "observed_ms": 84.34645099623594
+    },
+    {
+      "size": [
+        1100,
+        675
+      ],
+      "observed_ms": 64.8818509944249
+    },
+    {
+      "size": [
+        1065,
+        631
+      ],
+      "observed_ms": 53.36583900498226
+    },
+    {
+      "size": [
+        1100,
+        675
+      ],
+      "observed_ms": 86.60481199331116
+    },
+    {
+      "size": [
+        1065,
+        631
+      ],
+      "observed_ms": 70.4336519993376
+    },
+    {
+      "size": [
+        1100,
+        675
+      ],
+      "observed_ms": 70.90875299763866
+    },
+    {
+      "size": [
+        1065,
+        631
+      ],
+      "observed_ms": 71.54212400200777
+    },
+    {
+      "size": [
+        1100,
+        675
+      ],
+      "observed_ms": 86.97148399369325
+    }
+  ],
+  "trim_commit_ms": [
+    69.34826899669133,
+    78.70079399435781,
+    63.35475399100687,
+    61.4142849954078,
+    71.60368100448977
+  ],
+  "resource_samples": [
+    {
+      "stage": "loaded",
+      "rss_pss_kib": [
+        200616,
+        181564
+      ]
+    },
+    {
+      "stage": "restored_size",
+      "rss_pss_kib": [
+        202948,
+        184060
+      ]
+    },
+    {
+      "stage": "restored_size",
+      "rss_pss_kib": [
+        203064,
+        184092
+      ]
+    },
+    {
+      "stage": "restored_size",
+      "rss_pss_kib": [
+        202964,
+        184092
+      ]
+    },
+    {
+      "stage": "restored_size",
+      "rss_pss_kib": [
+        202992,
+        184092
+      ]
+    },
+    {
+      "stage": "restored_size",
+      "rss_pss_kib": [
+        202892,
+        184092
+      ]
+    },
+    {
+      "stage": "trim_undo",
+      "run": 0,
+      "rss_pss_kib": [
+        224376,
+        205520
+      ]
+    },
+    {
+      "stage": "trim_undo",
+      "run": 1,
+      "rss_pss_kib": [
+        244984,
+        226084
+      ]
+    },
+    {
+      "stage": "trim_undo",
+      "run": 2,
+      "rss_pss_kib": [
+        255864,
+        236852
+      ]
+    },
+    {
+      "stage": "trim_undo",
+      "run": 3,
+      "rss_pss_kib": [
+        256100,
+        236940
+      ]
+    },
+    {
+      "stage": "trim_undo",
+      "run": 4,
+      "rss_pss_kib": [
+        266200,
+        247184
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[software]
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/Final V2 ü/squashfs-root/bin/../lib/libmpv.so.2) backend="X11" startup_ms=264
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=93 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=12/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]
+[intel-wayland]
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/Final V2 ü/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=2139
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=95 restarts=16 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=12/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]

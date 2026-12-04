@@ -1,0 +1,3 @@
+2026-12-03 23:58:28.315829421 +0300 2026-12-04 00:08:39.998795371 +0300 prototypes/egui/work/v2/final-validation/soak/soak.csv
+2026-12-04 00:06:19.292883081 +0300 2026-12-04 00:06:23.944913243 +0300 /home/packy/Development/SpoolCut-egui/prototypes/egui/dist/v2/30a533c117df8c79de4cc83aa05edf9514bda904/windows/sources/SpoolCut-Rust-egui-Prototype-V2-Windows-sources.tar.zst
+2026-12-03 23:45:36.817312260 +0300 2026-12-04 00:06:39.276012644 +0300 prototypes/egui/work/v2/fetch-final-windows.log

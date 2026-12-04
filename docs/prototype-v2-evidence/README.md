@@ -29,6 +29,9 @@ scripts/isolated-x11.sh python3 scripts/verify-package-keyboard.py \
   /path/to/egui-v2 fixtures
 scripts/isolated-x11.sh python3 scripts/profile-linux.py /path/to/egui-v2/AppRun \
   fixtures/bench-1080p-avc-aac.mp4 work/v2/short-profile
+scripts/isolated-x11.sh python3 ../../docs/prototype-v2-evidence/native-response.py \
+  /path/to/egui-v2/AppRun fixtures/vfr-avc.mp4 fixtures/bench-1080p-avc-aac.mp4 \
+  work/v2/native-response
 scripts/isolated-x11.sh python3 ../../docs/prototype-v2-evidence/soak.py \
   /path/to/egui-v2/AppRun fixtures/shared-soak.spoolcut.json work/v2/soak
 ```
@@ -68,3 +71,12 @@ the exact candidate and check each SHA-256 companion. Package a detached
 candidate checkout or a clean candidate branch. The source bundles retain
 vendored Cargo input and native source inventory alongside their offline
 build instructions.
+
+The final distribution run is `47199069952` at candidate
+`30a533c117df8c79de4cc83aa05edf9514bda904`. Download the named artifacts
+into separate directories and run `sha256sum -c *.sha256` in each.
+Check the extracted `source-revision.txt` in the two binary packages
+and corresponding source archives against that candidate. The
+[Windows export workflow](../../.github/workflows/rust-egui-v2-package-export.yml)
+shows how to use the relocated Windows executable and bundled media
+tools to run the shared export verification with a system-only PATH.

@@ -1,0 +1,270 @@
+{
+  "avc-aac.mkv": {
+    "baseline": {
+      "audio_codec": "aac",
+      "average_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "frame_timing": "cfr",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        21,
+        1021,
+        2021,
+        3021
+      ],
+      "video_codec": "h264",
+      "video_end_pts": 4020,
+      "video_time_base": {
+        "denominator": 1000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": "aac",
+      "cfr": true,
+      "end_pts": 4020,
+      "frames": 96,
+      "height": 180,
+      "nominal_fps": "24/1",
+      "preview_only": "Matroska packet offsets do not verify closed IDRs in this prototype",
+      "safe_boundaries": [],
+      "start_pts": 21,
+      "video_codec": "h264",
+      "video_time_base": "1/1000",
+      "width": 320
+    }
+  },
+  "avc-aac.mp4": {
+    "baseline": {
+      "audio_codec": "aac",
+      "average_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "frame_timing": "cfr",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        0,
+        24000,
+        48000,
+        72000
+      ],
+      "video_codec": "h264",
+      "video_end_pts": 96000,
+      "video_time_base": {
+        "denominator": 24000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": "aac",
+      "cfr": true,
+      "end_pts": 96000,
+      "frames": 96,
+      "height": 180,
+      "nominal_fps": "24/1",
+      "preview_only": null,
+      "safe_boundaries": [
+        0,
+        24000,
+        48000,
+        72000,
+        96000
+      ],
+      "start_pts": 0,
+      "video_codec": "h264",
+      "video_time_base": "1/24000",
+      "width": 320
+    }
+  },
+  "cfr-avc.mp4": {
+    "baseline": {
+      "audio_codec": "",
+      "average_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "frame_timing": "cfr",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        0,
+        24000,
+        48000,
+        72000
+      ],
+      "video_codec": "h264",
+      "video_end_pts": 96000,
+      "video_time_base": {
+        "denominator": 24000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": null,
+      "cfr": true,
+      "end_pts": 96000,
+      "frames": 96,
+      "height": 108,
+      "nominal_fps": "24/1",
+      "preview_only": null,
+      "safe_boundaries": [
+        0,
+        24000,
+        48000,
+        72000,
+        96000
+      ],
+      "start_pts": 0,
+      "video_codec": "h264",
+      "video_time_base": "1/24000",
+      "width": 192
+    }
+  },
+  "hevc-pcm.mov": {
+    "baseline": {
+      "audio_codec": "pcm_s24le",
+      "average_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "frame_timing": "cfr",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        0,
+        24000,
+        48000,
+        72000
+      ],
+      "video_codec": "hevc",
+      "video_end_pts": 96000,
+      "video_time_base": {
+        "denominator": 24000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": "pcm_s24le",
+      "cfr": true,
+      "end_pts": 96000,
+      "frames": 96,
+      "height": 180,
+      "nominal_fps": "24/1",
+      "preview_only": null,
+      "safe_boundaries": [
+        0,
+        24000,
+        48000,
+        72000,
+        96000
+      ],
+      "start_pts": 0,
+      "video_codec": "hevc",
+      "video_time_base": "1/24000",
+      "width": 320
+    }
+  },
+  "short-tail.mp4": {
+    "baseline": {
+      "audio_codec": "",
+      "average_frame_rate": {
+        "denominator": 143,
+        "numerator": 3456
+      },
+      "frame_timing": "irregular",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        0,
+        24000,
+        48000
+      ],
+      "video_codec": "h264",
+      "video_end_pts": 71500,
+      "video_time_base": {
+        "denominator": 24000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": null,
+      "cfr": false,
+      "end_pts": 71500,
+      "frames": 72,
+      "height": 72,
+      "nominal_fps": "24/1",
+      "preview_only": null,
+      "safe_boundaries": [
+        0,
+        24000,
+        48000,
+        71500
+      ],
+      "start_pts": 0,
+      "video_codec": "h264",
+      "video_time_base": "1/24000",
+      "width": 128
+    }
+  },
+  "vfr-avc.mp4": {
+    "baseline": {
+      "audio_codec": "",
+      "average_frame_rate": {
+        "denominator": 1,
+        "numerator": 22
+      },
+      "frame_timing": "vfr",
+      "nominal_frame_rate": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "safe_in_pts": [
+        0,
+        24000,
+        48000,
+        72000
+      ],
+      "video_codec": "h264",
+      "video_end_pts": 96000,
+      "video_time_base": {
+        "denominator": 24000,
+        "numerator": 1
+      }
+    },
+    "prototype": {
+      "audio_codec": null,
+      "cfr": false,
+      "end_pts": 96000,
+      "frames": 88,
+      "height": 108,
+      "nominal_fps": "24/1",
+      "preview_only": null,
+      "safe_boundaries": [
+        0,
+        24000,
+        48000,
+        72000,
+        96000
+      ],
+      "start_pts": 0,
+      "video_codec": "h264",
+      "video_time_base": "1/24000",
+      "width": 192
+    }
+  }
+}

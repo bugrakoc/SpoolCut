@@ -46,6 +46,7 @@ def interactions(args, x11, env, directory):
             x11.command("windowsize", window, 1100, 675, check=True)
             settle(x11, window)
             time.sleep(.35)
+            resource_samples = [dict(stage="loaded", rss_pss_kib=tree_sample(process.pid)[1:])]
             resize, trim = [], []
             for width, height in [(1065, 631), (1100, 675)] * 5:
                 initial = x11.pixels(window)
@@ -55,7 +56,10 @@ def interactions(args, x11, env, directory):
                     raise RuntimeError("Resize left the sampled area unchanged")
                 resize.append(dict(size=[width, height], observed_ms=(time.monotonic() - started) * 1000))
                 time.sleep(.25)
-            for _ in range(5):
+                if width == 1100:
+                    resource_samples.append(dict(stage="restored_size",
+                                                 rss_pss_kib=tree_sample(process.pid)[1:]))
+            for index in range(5):
                 x11.command("mousemove", "--window", window, 12, 579, "mousedown", 1, check=True)
                 x11.command("mousemove", "--window", window, 24, 579, check=True)
                 time.sleep(.12)
@@ -72,8 +76,10 @@ def interactions(args, x11, env, directory):
                 time.sleep(.25)
                 x11.key(window, "ctrl+z")
                 time.sleep(.3)
+                resource_samples.append(dict(stage="trim_undo", run=index,
+                                             rss_pss_kib=tree_sample(process.pid)[1:]))
             return dict(resize=resize, trim_commit_ms=trim,
-                        after_bursts_memory_kib=tree_sample(process.pid)[1:])
+                        resource_samples=resource_samples)
         finally:
             terminate(process)
 

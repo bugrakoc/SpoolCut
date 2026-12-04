@@ -1,0 +1,111 @@
+{
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "condition": "Paused 65-second project; software video; CPU decoding; null audio",
+  "resolution": "10 ms polling; first captured patch identical to that keyframe's settled patch",
+  "qt": {
+    "first_change_ms": [
+      50.79,
+      46.51,
+      47.82,
+      54.2,
+      57.98
+    ],
+    "verified_target_ms": [
+      50.79,
+      46.51,
+      47.82,
+      54.2,
+      57.98
+    ],
+    "target_median_ms": 50.79,
+    "target_range_ms": [
+      46.51,
+      57.98
+    ],
+    "pointer_zoom": {
+      "samples_ms": [
+        21.58,
+        42.45,
+        40.84,
+        35.95,
+        37.85
+      ],
+      "median_ms": 37.85,
+      "range_ms": [
+        21.58,
+        42.45
+      ]
+    }
+  },
+  "slint": {
+    "first_change_ms": [
+      42.12,
+      61.23,
+      53.33,
+      43.77,
+      43.22
+    ],
+    "verified_target_ms": [
+      42.12,
+      61.23,
+      53.33,
+      43.77,
+      43.22
+    ],
+    "target_median_ms": 43.77,
+    "target_range_ms": [
+      42.12,
+      61.23
+    ],
+    "pointer_zoom": {
+      "samples_ms": [
+        42.85,
+        46.4,
+        40.97,
+        38.57,
+        40.31
+      ],
+      "median_ms": 40.97,
+      "range_ms": [
+        38.57,
+        46.4
+      ]
+    }
+  },
+  "egui": {
+    "first_change_ms": [
+      79.71,
+      77.11,
+      88.56,
+      89.32,
+      81.25
+    ],
+    "verified_target_ms": [
+      79.71,
+      77.11,
+      88.56,
+      89.32,
+      81.25
+    ],
+    "target_median_ms": 81.25,
+    "target_range_ms": [
+      77.11,
+      89.32
+    ],
+    "pointer_zoom": {
+      "samples_ms": [
+        51.21,
+        45.95,
+        50.55,
+        54.85,
+        50.92
+      ],
+      "median_ms": 50.92,
+      "range_ms": [
+        45.95,
+        54.85
+      ]
+    }
+  }
+}
