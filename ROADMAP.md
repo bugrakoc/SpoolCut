@@ -25,9 +25,12 @@ against the 0.6.0 CLI. See the [Rust build guide][rust-build] for commands.
 - [x] Verify lossless export on Linux for the combinations supported by
   0.6.0, including H.264 and HEVC, AAC and PCM, and video-only retiming.
   Check packet identity, timestamps, cancellation and destination safety.
-- [ ] Validate the Linux AppImage and Windows portable ZIP on supported
-  systems. Repeat the legacy 4K preview checks and complete the Windows 11
-  QXL and RTX 4070 Ti Wayland checks recorded in the V2 evaluation.
+- [x] Build and validate the relocated AppImage on Debian and Fedora and
+  the relocated ZIP on hosted Windows. Repeat the legacy 4K preview checks.
+  See the [package validation report](docs/RUST_EGUI_PACKAGE_VALIDATION.md).
+- [ ] Validate the portable ZIP on the Windows 11 QXL VM.
+- [ ] Verify 4K preview, resize, panel dragging, and sustained playback on
+  RTX 4070 Ti under Wayland.
 
 [rust-branch]: https://github.com/bugrakoc/SpoolCut/tree/develop/rust-egui
 [rust-build]: https://github.com/bugrakoc/SpoolCut/blob/develop/rust-egui/prototypes/egui/README.md
