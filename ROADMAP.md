@@ -1,13 +1,36 @@
 # SpoolCut roadmap
 
 SpoolCut is a GPLv3 desktop and command-line editor for cutting and joining
-compatible media without re-encoding. C++20, Qt 6 Widgets, libmpv and
-FFmpeg/FFprobe are the production stack. Linux x86-64 and Windows 11
-x86-64 are first-class platforms; keep the shared core portable.
+compatible media without re-encoding. The 0.6.0 release uses C++20,
+Qt 6 Widgets, libmpv and FFmpeg/FFprobe. Linux x86-64 and Windows 11
+x86-64 are first-class platforms. Keep the shared core portable.
 
 The [0.4.x public testing campaign](docs/TESTING.md) continues alongside
 development. Consult the [compatibility matrix](docs/COMPATIBILITY.md)
 for observed results. No automatic telemetry.
+
+## Rust and egui development
+
+Rust + egui is the future development stack for SpoolCut. Work continues
+from the egui V2 implementation on [`develop/rust-egui`][rust-branch].
+See the [Rust build guide][rust-build] and [V2 evaluation][rust-evaluation].
+
+Use the SpoolCut 0.6.0 release as the reference for project files, editing,
+the CLI and lossless export. The V2 export demonstration supports two
+bundled AVC fixtures.
+
+- [ ] Open and save existing SpoolCut projects with exact cut points,
+  timeline frame rates and source relinking. Match 0.6.0 CLI behavior.
+- [ ] Verify lossless export parity for the combinations supported by
+  0.6.0, including H.264 and HEVC, AAC and PCM, and video-only retiming.
+  Check packet identity, timestamps, cancellation and destination safety.
+- [ ] Validate the Linux AppImage and Windows portable ZIP on supported
+  systems. Repeat the legacy 4K preview checks and complete the Windows 11
+  QXL and RTX 4070 Ti Wayland checks recorded in the V2 evaluation.
+
+[rust-branch]: https://github.com/bugrakoc/SpoolCut/tree/develop/rust-egui
+[rust-build]: https://github.com/bugrakoc/SpoolCut/blob/develop/rust-egui/prototypes/egui/README.md
+[rust-evaluation]: https://github.com/bugrakoc/SpoolCut/blob/0a7a64a79a0621086da21c7cecf8bbaff29ee1e2/docs/PROTOTYPE_V2_REPORT.md
 
 ## 0.5.0 — Lossless media and container compatibility
 
