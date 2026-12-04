@@ -8,8 +8,11 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-The application is written entirely in native C++20 with Qt Widgets,
+The 0.6.0 release is built with native C++20 and Qt Widgets,
 with a focus on speed, responsive editing and low overhead.
+
+Future development is moving to Rust + egui. Follow the migration in the
+[project roadmap](ROADMAP.md#rust-and-egui-development).
 
 > **Help test SpoolCut 0.6.0.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
@@ -165,6 +168,9 @@ then on PATH. Set `SPOOLCUT_FFMPEG` and `SPOOLCUT_FFPROBE` to use specific
 executables.
 
 ## Build and test
+
+For Rust + egui development, see the [development branch and build guide](ROADMAP.md#rust-and-egui-development).
+The instructions below build the C++/Qt editor and CLI.
 
 Use CMake 3.25+, C++20 GCC or Clang, Qt 6.8+, Ninja or another CMake
 generator, pkg-config and libmpv API 2.3+. Provide FFmpeg and ffprobe with

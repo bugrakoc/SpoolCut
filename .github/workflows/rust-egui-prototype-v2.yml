@@ -1,8 +1,11 @@
-name: Rust egui prototype V2
+name: Rust egui development
 
 on:
   push:
-    branches: [prototype/rust-egui-v2]
+    branches: [develop/rust-egui]
+    paths: ['prototypes/egui/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
+  pull_request:
+    branches: [develop/rust-egui]
     paths: ['prototypes/egui/**', 'packaging/windows/package.py', '.github/workflows/rust-egui-prototype-v2.yml']
   workflow_dispatch:
 
@@ -198,6 +201,16 @@ jobs:
             Get-Content dist-rust-egui-v2/system-gui.txt
             throw "Unsupported system GL mode failed without a diagnostic"
           }
+      - name: Verify stream-copy export from the relocated ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Get-Command python).Source
+          $exe = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut-egui-Prototype.exe |
+            Where-Object { $_.Directory.Name -eq 'bin' }).FullName
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python prototypes/egui/scripts/verify-packaged-export.py $exe |
+            Tee-Object 'dist-rust-egui-v2/export.txt'
       - uses: actions/upload-artifact@v4
         with:
           name: SpoolCut-Rust-egui-Prototype-V2-Windows-x86_64

@@ -1,8 +1,11 @@
-# SpoolCut Rust + egui Prototype
+# SpoolCut Rust + egui
 
-This GPL-3.0-only feasibility editor targets native X11, Wayland and Win32. The
-experimental application ID is `io.github.bugrakoc.SpoolCut.EguiPrototype`.
-Build from this directory with the pinned Rust toolchain and two jobs.
+This editor is the starting point for the Rust + egui migration. See the
+[project roadmap](../../ROADMAP.md#rust-and-egui-development) for what remains
+to reach SpoolCut 0.6.0 parity. The development build targets native X11,
+Wayland and Win32 and uses the experimental application ID
+`io.github.bugrakoc.SpoolCut.EguiPrototype`. Build from this directory with
+the pinned Rust toolchain and two jobs.
 
 ```sh
 export CARGO_BUILD_JOBS=2
@@ -54,12 +57,13 @@ SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software \
 target/release/spoolcut-egui-prototype --benchmark fixtures/bench-1080p-avc-aac.mp4 60 8
 ```
 
-See the branch-scoped workflow for Debian AppImage and MSYS2 portable ZIP
-builds. The source archives include the Git revision, locked vendored Rust
-dependencies, reference packaging recipes, corresponding native sources
-and build information. The machines provide their OS graphics stack on
-Linux. Windows software OpenGL is shipped with its matching source and
-notices. No system driver installation is needed.
+The [development workflow](../../.github/workflows/rust-egui-prototype-v2.yml)
+builds a Debian AppImage and a Windows portable ZIP and verifies stream-copy
+export from each relocated package. The source archives include the Git
+revision, locked vendored Rust dependencies, reference packaging recipes,
+corresponding native sources and build information. Linux uses the host
+graphics stack. Windows software OpenGL is shipped with its matching source
+and notices. No system driver installation is needed.
 
 ## Provenance
 
