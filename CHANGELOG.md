@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1 release candidate
+
+- Migrated the desktop editor and CLI to Rust and egui while keeping libmpv,
+  FFmpeg and FFprobe and the 0.6.0 project format.
+- Restored external file drops on Wayland, timeline playhead following,
+  selected-clip source cut markers and timeline FPS change confirmation.
+- Restored missing-media indicators, guarded playback and export, and fit
+  the timeline when relinking restores its timing.
+- Restored native timeline clipboard shortcuts. System Information reports
+  detected QEMU/KVM and the processors available to SpoolCut.
+- Used the libmpv software video renderer on Mesa software OpenGL drivers
+  to avoid corrupt previews. The Windows ZIP retains the bundled Mesa
+  fallback for systems without a suitable OpenGL driver.
+
+See the [0.6.1 candidate notes](docs/RELEASE_NOTES_0.6.1.md) and the
+[compatibility matrix](docs/COMPATIBILITY.md) for qualification status.
+
 ## 0.6.0
 
 - Added one automatic or manual frame rate per timeline and lossless video-only retiming at verified ratios from 0.4× to 2×.

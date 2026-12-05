@@ -1,5 +1,19 @@
 use std::sync::OnceLock;
 
+pub fn build_revision() -> Option<&'static str> {
+    static REVISION: OnceLock<Option<String>> = OnceLock::new();
+    REVISION
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let path = exe.parent()?.parent()?.join("source-revision.txt");
+            let revision = std::fs::read_to_string(path).ok()?;
+            let revision = revision.trim();
+            (revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .then(|| revision.to_owned())
+        })
+        .as_deref()
+}
+
 pub fn describe() -> &'static str {
     static DESCRIPTION: OnceLock<String> = OnceLock::new();
     DESCRIPTION.get_or_init(|| {

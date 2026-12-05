@@ -585,7 +585,7 @@ impl Editor {
                 let old = edit.sequence.spans(&edit.sources)?;
                 let new = next.spans(&edit.sources)?;
                 let summary = format!(
-                    "{:.3} fps ({before}) → {:.3} fps ({after})\nTimeline duration {:.6} s → {:.6} s. Selected source frames stay the same.",
+                    "{:.3} fps ({before}) to {:.3} fps ({after})\nTimeline duration {:.6} s to {:.6} s. Selected source frames stay the same.",
                     before.seconds(),
                     after.seconds(),
                     old.last().unwrap().end.seconds(),
@@ -593,7 +593,7 @@ impl Editor {
                 );
                 let clips = next.clips.iter().zip(old.iter().zip(&new)).enumerate().map(
                     |(index, (clip, (old, new)))| format!(
-                        "Clip {} ({})\n{:.3}× → {:.3}×    {:.6} s → {:.6} s",
+                            "Clip {} ({})\n{:.3}× to {:.3}×    {:.6} s to {:.6} s",
                         index + 1, filename(&edit.sources[&clip.source].path),
                         old.speed.seconds(), new.speed.seconds(),
                         old.end.seconds() - old.start.seconds(),
@@ -1062,7 +1062,13 @@ impl Editor {
                 self.session.status.clone()
             };
             ui.add(egui::Label::new(&status).truncate().selectable(true))
-                .on_hover_text(status);
+                .on_hover_text(&status)
+                .context_menu(|ui| {
+                    if ui.button("Copy status message").clicked() {
+                        ui.ctx().copy_text(status);
+                        ui.close();
+                    }
+                });
         });
     }
 }
@@ -1135,8 +1141,11 @@ impl eframe::App for Editor {
         self.confirm_rate(&ctx);
 
         if self.info {
+            let revision = crate::system::build_revision().map_or_else(String::new, |revision| {
+                format!("Build revision: {revision}\n")
+            });
             let mut text = format!(
-                "{TITLE} {}\nWindow backend: {}\n{}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
+                "{TITLE} {}\n{revision}Window backend: {}\n{}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
                 env!("CARGO_PKG_VERSION"),
                 self.backend,
                 crate::system::describe(),
@@ -1156,7 +1165,7 @@ impl eframe::App for Editor {
                             .desired_width(520.0)
                             .font(egui::TextStyle::Monospace),
                     );
-                    if ui.button("Copy").clicked() {
+                    if ui.button("Copy Information").clicked() {
                         ctx.copy_text(std::mem::take(&mut text));
                     }
                 });

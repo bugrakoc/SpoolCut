@@ -11,7 +11,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 The 0.6.0 release is built with native C++20 and Qt Widgets,
 with a focus on speed, responsive editing and low overhead.
 
-Future development is moving to Rust + egui. Follow the migration in the
+SpoolCut 0.6.1 is the first Rust + egui release candidate. Follow qualification in the
 [project roadmap](ROADMAP.md#rust-and-egui-development).
 
 > **Help test SpoolCut 0.6.0.** A five-minute run with two short clips helps
