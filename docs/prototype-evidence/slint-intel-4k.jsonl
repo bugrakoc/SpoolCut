@@ -1,0 +1,6 @@
+{"data":{"backend":"Wayland","decode":"cpu","mpv_api":"2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/bin/../lib/libmpv.so.2)","renderer":"Slint FemtoVG OpenGL (Mesa Intel(R) HD Graphics 3000 (SNB GT2) / OpenGL ES 3.0 Mesa 26.2.7) | libmpv OpenGL video","time_ms":2279},"event":"renderer"}
+{"data":{"elapsed_ms":619,"viewport":[771.0,353.0]},"event":"idle_start"}
+{"data":{},"event":"probe_start"}
+{"data":{"requested_seconds":9.0},"event":"play_start"}
+{"data":{"elapsed_ms":9010,"frame_submissions":90,"libmpv_frame_drop_count":110.0,"max_sampled_avsync_seconds":0.047556823730460884,"position_seconds":8.125},"event":"play_end"}
+{"data":{"seek_to_render_callback_ms":[281,227,228,275,256]},"event":"benchmark_passed"}

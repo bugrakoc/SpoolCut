@@ -1,0 +1,39 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.23s
+    Finished `dev` profile [unoptimized] target(s) in 0.23s
+    Finished `test` profile [unoptimized] target(s) in 2m 31s
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test timing::tests::reduces_before_range_check ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s
+test timeline::tests::hits_use_exclusive_right_edges ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    Finished `test` profile [unoptimized] target(s) in 4.45s
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test timing::tests::reduces_before_range_check ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.57s
+test timeline::tests::hits_use_exclusive_right_edges ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    Finished `release` profile [optimized] target(s) in 5m 19s

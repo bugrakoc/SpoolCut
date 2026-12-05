@@ -1,0 +1,19 @@
+Fedora Linux 45 KDE Plasma, Linux 7.3.6-300.fc45.x86_64, SELinux enforcing.
+Intel Core i7-2630QM, 4 cores and 8 logical CPUs, 7.6 GiB reported RAM, SATA SSD.
+ACAD online. Host display native KDE Wayland, LVDS 1366 x 768 at scale 1.
+Intel HD Graphics 3000 and GeForce GT 540M Nouveau present.
+GLX hardware inventory reported Mesa Intel HD Graphics 3000, OpenGL 3.3 core,
+OpenGL ES 3.0. Hardware tests used Intel through an isolated KWin Wayland output.
+Mesa DRI 26.2.7, KWin 6.8.3, PipeWire 1.6.12.
+Xvfb isolated benchmark display: 1280 x 800 x 24, scale 1, no TCP.
+Xvfb executable: Fedora xorg-x11-server-Xvfb 21.1.26 extracted locally.
+CPU/software comparator: Mesa 26.2.7 llvmpipe (LLVM 23.1.5), LP_NUM_THREADS=2.
+Rust 1.100.1 (20ddd0171 2026-11-25), LLVM 23.1.5, Cargo 1.100.1.
+GCC 16.2.1, CMake 4.3.0, Qt 6.11.2 system build tools.
+System FFmpeg 9.0.2 and mpv 0.41.0, client API 2.5.
+Reference and benchmark media bundle uses codec-enabled Debian FFmpeg 7.1.5-0+deb13u1
+and libmpv client API 2.5. The baseline bundle is verified separately.
+Fedora release build SHA-256:
+cb2ef28f6a2ac4dd113faf3b88177bd4675832f69b1acc043646fc2adfe1ad42
+Source and lockfile equal to the 131d21b distribution generation.
+No physical Windows 11 or RTX 4070 Ti workstation access was available.

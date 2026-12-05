@@ -1,0 +1,96 @@
+{
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "fixture_sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "condition": "Paused 65-second project; software video; CPU decoding; null audio",
+  "resolution": "10 ms polling; first captured patch identical to that keyframe's settled patch",
+  "qt": {
+    "first_change_ms": [
+      59.11,
+      57.07,
+      55.46,
+      52.31,
+      53.42
+    ],
+    "verified_target_ms": [
+      59.11,
+      57.07,
+      55.46,
+      52.31,
+      53.42
+    ],
+    "target_median_ms": 55.46,
+    "target_range_ms": [
+      52.31,
+      59.11
+    ],
+    "pointer_zoom": {
+      "error": "Ctrl+wheel did not change the sampled timeline",
+      "partial_ms": [
+        144.47,
+        142.29,
+        140.7,
+        142.04
+      ]
+    }
+  },
+  "slint": {
+    "first_change_ms": [
+      38.31,
+      43.68,
+      55.92,
+      43.06,
+      44.2
+    ],
+    "verified_target_ms": [
+      38.31,
+      43.68,
+      55.92,
+      43.06,
+      44.2
+    ],
+    "target_median_ms": 43.68,
+    "target_range_ms": [
+      38.31,
+      55.92
+    ],
+    "pointer_zoom": {
+      "error": "Ctrl+wheel did not change the sampled timeline",
+      "partial_ms": []
+    }
+  },
+  "egui": {
+    "first_change_ms": [
+      80.05,
+      77.26,
+      87.96,
+      86.08,
+      85.56
+    ],
+    "verified_target_ms": [
+      80.05,
+      77.26,
+      87.96,
+      86.08,
+      85.56
+    ],
+    "target_median_ms": 85.56,
+    "target_range_ms": [
+      77.26,
+      87.96
+    ],
+    "pointer_zoom": {
+      "samples_ms": [
+        140.5,
+        140.83,
+        137.86,
+        139.73,
+        141.02
+      ],
+      "median_ms": 140.5,
+      "range_ms": [
+        137.86,
+        141.02
+      ]
+    }
+  }
+}

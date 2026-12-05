@@ -1,0 +1,131 @@
+intel-1080p-default.1MowHC
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=225 client_and_renderer_ms=11 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=236
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1011 viewport=[771, 353] ui_passes=23
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9006 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.0414778951009115 viewport=[771, 353] sourceclock_s=8.916666666666666 buffer_bytes=0 ui_passes=217 repaint_requests=865 render_profile=Some(RenderProfile { render: 837.983584ms, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[125, 82, 109, 86, 118]
+
+intel-1080p-default.Q8R9lR
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=199 client_and_renderer_ms=10 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=209
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=940 viewport=[771, 353] ui_passes=22
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9004 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.041384216308593805 viewport=[771, 353] sourceclock_s=8.916666666666666 buffer_bytes=0 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 908.74986ms, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[124, 79, 121, 84, 113]
+
+intel-1080p-fast.9ymtjo
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=215 client_and_renderer_ms=10 profile="fast"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=226
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=881 viewport=[771, 353] ui_passes=25
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9006 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.04154874674479171 viewport=[771, 353] sourceclock_s=8.916666666666666 buffer_bytes=0 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 929.407009ms, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[119, 58, 98, 53, 98]
+
+intel-1080p-v1.6TdCxG
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=202
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=828 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9005 frames=215 video_drop_count=0.0 decoder_drop_count=0.0 max_av_sync_s=0.04160659790039069 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[119, 82, 117, 70, 105]
+
+intel-1080p-v1.HiIV7r
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=204
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=781 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9013 frames=215 video_drop_count=0.0 decoder_drop_count=0.0 max_av_sync_s=0.041483998616536524 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[117, 84, 116, 81, 117]
+
+nouveau-1080p-default.EvsHHa
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=235 client_and_renderer_ms=12 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=247
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=956 viewport=[771, 353] ui_passes=26
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9043 frames=181 video_drop_count=34.0 decoder_drop_count=0.0 max_av_sync_s=0.04160499064127611 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=0 ui_passes=182 repaint_requests=728 render_profile=Some(RenderProfile { render: 1.114965274s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[139, 83, 118, 85, 124]
+
+nouveau-1080p-default.loOczW
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=213 client_and_renderer_ms=11 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=225
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=936 viewport=[771, 353] ui_passes=23
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9039 frames=181 video_drop_count=34.0 decoder_drop_count=0.0 max_av_sync_s=0.046811909993492495 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=0 ui_passes=182 repaint_requests=727 render_profile=Some(RenderProfile { render: 1.07114787s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[129, 95, 139, 81, 123]
+
+nouveau-1080p-fast.7TGBj6
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=233 client_and_renderer_ms=13 profile="fast"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=247
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=865 viewport=[771, 353] ui_passes=25
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9009 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.0415556945800782 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=0 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 1.250090266s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[97, 46, 90, 67, 91]
+
+nouveau-1080p-v1.0ygQ02
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=607
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1187 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9016 frames=181 video_drop_count=33.0 decoder_drop_count=0.0 max_av_sync_s=0.0452077738444121 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[142, 85, 122, 85, 118]
+
+nouveau-1080p-v1.odPhXS
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=249
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=913 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9035 frames=182 video_drop_count=32.0 decoder_drop_count=0.0 max_av_sync_s=0.04155630493164071 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[144, 85, 119, 89, 124]
+
+intel-4k-default.UA4VW9
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=637 client_and_renderer_ms=10 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=647
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1824 viewport=[771, 353] ui_passes=31
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9017 frames=101 video_drop_count=113.0 decoder_drop_count=0.0 max_av_sync_s=0.045520426432331895 viewport=[771, 353] sourceclock_s=8.875 buffer_bytes=0 ui_passes=102 repaint_requests=409 render_profile=Some(RenderProfile { render: 1.420508347s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[445, 284, 409, 276, 411]
+
+intel-4k-default.cRAHIe
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=198 client_and_renderer_ms=11 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=209
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1325 viewport=[771, 353] ui_passes=31
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9063 frames=102 video_drop_count=114.0 decoder_drop_count=0.0 max_av_sync_s=0.04744323730468425 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=0 ui_passes=103 repaint_requests=413 render_profile=Some(RenderProfile { render: 1.434396783s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[434, 274, 424, 296, 418]
+
+intel-4k-fast.GnlCmK
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=313 client_and_renderer_ms=11 profile="fast"
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=325
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1201 viewport=[771, 353] ui_passes=36
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9016 frames=215 video_drop_count=2.0 decoder_drop_count=0.0 max_av_sync_s=0.04153348795572921 viewport=[771, 353] sourceclock_s=8.916666666666666 buffer_bytes=0 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 2.849322155s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[366, 162, 352, 190, 324]
+
+intel-4k-v1.EVYfUX
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=197
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1170 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9006 frames=103 video_drop_count=109.0 decoder_drop_count=0.0 max_av_sync_s=0.043778004964195816 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[445, 283, 409, 283, 403]
+
+intel-4k-v1.Wteak3
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=1651
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=3170 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9055 frames=105 video_drop_count=108.0 decoder_drop_count=0.0 max_av_sync_s=0.04141650390629881 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[428, 275, 400, 282, 416]
+
+nouveau-4k-default.MiYI8U
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=626 client_and_renderer_ms=12 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=638
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1721 viewport=[771, 353] ui_passes=35
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9058 frames=61 video_drop_count=153.0 decoder_drop_count=0.0 max_av_sync_s=0.045577067057323006 viewport=[771, 353] sourceclock_s=8.875 buffer_bytes=0 ui_passes=62 repaint_requests=249 render_profile=Some(RenderProfile { render: 919.237575ms, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[561, 389, 455, 391, 423]
+
+nouveau-4k-default.NyaLrF
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=626 client_and_renderer_ms=11 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=637
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1694 viewport=[771, 353] ui_passes=36
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9050 frames=61 video_drop_count=153.0 decoder_drop_count=0.0 max_av_sync_s=0.04582344563805307 viewport=[771, 353] sourceclock_s=8.875 buffer_bytes=0 ui_passes=62 repaint_requests=249 render_profile=Some(RenderProfile { render: 884.471303ms, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[548, 388, 440, 390, 422]
+
+nouveau-4k-fast.I590lg
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=646 client_and_renderer_ms=11 profile="fast"
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=658
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1505 viewport=[771, 353] ui_passes=35
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9017 frames=215 video_drop_count=2.0 decoder_drop_count=0.0 max_av_sync_s=0.041589640299479216 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=0 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 2.851503119s, upload: 0ns, upload_bytes: 0, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[329, 175, 339, 173, 308]
+
+nouveau-4k-v1.4DxeQA
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=586
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1474 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9026 frames=61 video_drop_count=150.0 decoder_drop_count=0.0 max_av_sync_s=0.04437361653648075 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[554, 385, 466, 384, 432]
+
+nouveau-4k-v1.xC67Xu
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.8 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=949
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=2256 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9056 frames=62 video_drop_count=150.0 decoder_drop_count=0.0 max_av_sync_s=0.04289715576171993 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[548, 384, 451, 400, 435]

@@ -1,0 +1,3 @@
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.7 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/tmp/.mount_SpoolCGfanmK/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=1449
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=1479
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=1629

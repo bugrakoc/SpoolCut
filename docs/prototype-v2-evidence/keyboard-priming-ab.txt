@@ -1,0 +1,8 @@
+[pump-early.5NR2]
+{"event": "packaged_x11_keyboard_and_vfr_passed", "samples": [{"elapsed_seconds": 0.557, "timeline_seconds": 0.5, "changed_preview": true}, {"elapsed_seconds": 1.107, "timeline_seconds": 1.031, "changed_preview": true}, {"elapsed_seconds": 2.485, "timeline_seconds": 2.397, "changed_preview": true}, {"elapsed_seconds": 2.963, "timeline_seconds": 2.865, "changed_preview": true}, {"elapsed_seconds": 3.554, "timeline_seconds": 3.463, "changed_preview": true}]}
+[pump-early.i3GA]
+{"event": "packaged_x11_keyboard_and_vfr_passed", "samples": [{"elapsed_seconds": 0.553, "timeline_seconds": 0.463, "changed_preview": true}, {"elapsed_seconds": 1.104, "timeline_seconds": 1.031, "changed_preview": true}, {"elapsed_seconds": 2.486, "timeline_seconds": 2.363, "changed_preview": true}, {"elapsed_seconds": 2.964, "timeline_seconds": 2.865, "changed_preview": true}, {"elapsed_seconds": 3.557, "timeline_seconds": 3.43, "changed_preview": true}]}
+[pump-empty.BE2D]
+{"event": "packaged_x11_keyboard_and_vfr_passed", "samples": [{"elapsed_seconds": 0.554, "timeline_seconds": 0.5, "changed_preview": true}, {"elapsed_seconds": 1.104, "timeline_seconds": 1.031, "changed_preview": true}, {"elapsed_seconds": 2.485, "timeline_seconds": 2.397, "changed_preview": true}, {"elapsed_seconds": 2.963, "timeline_seconds": 2.865, "changed_preview": true}, {"elapsed_seconds": 3.559, "timeline_seconds": 3.463, "changed_preview": true}]}
+[pump-stock.ryc6]
+RuntimeError: Space did not advance playback promptly: [{'elapsed_seconds': 0.557, 'timeline_seconds': 0.297, 'changed_preview': True}]

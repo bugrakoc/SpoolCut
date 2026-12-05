@@ -3,6 +3,49 @@
 These entries describe observed results and their test scope. Use
 the [five-minute guide](TESTING.md) to report a new configuration.
 
+## 0.6.1 release candidate
+
+These tests qualified the packages for the
+[SpoolCut 0.6.1 release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1)
+at source revision [`69da3da`](https://github.com/bugrakoc/SpoolCut/tree/69da3da8b9bb04c68aeef08808d12f0c10ee33c0).
+
+The [candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288)
+provides revision-specific test logs and artifacts during its retention
+period. The Linux launcher, application binaries and bundled libraries
+matched the earlier `ecf24aa` AppImage byte for byte. That AppImage ran the
+original-camera export checks below.
+
+| Package | Artifacts |
+| --- | --- |
+| Linux x86-64 | [AppImage and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15932670770) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15931389772) |
+| Windows x86-64 | [Portable ZIP and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15931619620) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15932750307) |
+
+| Environment | Verified scope |
+| --- | --- |
+| Debian 13, hosted Linux | Formatting and Clippy, 20 Rust tests per feature configuration, all 15 shared synthetic export scenarios against the relocated AppImage, and the released Qt 0.6.0 AppImage comparison. Xvfb verified native keyboard playback, composed previews and software-video recovery. The package's glibc symbol baseline is 2.39. |
+| Windows Server 2025, hosted Windows | Rust tests, all 15 shared synthetic export scenarios, and differential CLI comparison with the released Qt 0.6.0 Windows portable build. The relocated ZIP ran with a system-only PATH. The default launcher recovered to bundled Mesa, and forcing system OpenGL reported its unsupported capability. Native copy, paste, cut, undo and redo preserved the saved source cuts. |
+| Fedora 45, AppImage FUSE | The checksum-verified candidate opened and painted its window from a relocated Unicode directory under isolated Wayland with normal AppImage launch. |
+| Fedora 45, isolated KWin Wayland | Native Dolphin drops with single and multiple Unicode filenames. A batch containing an invalid file left the bin unchanged. A separate Wayland client read the status message copied by the editor. |
+| Fedora 45, isolated X11 and KDE file picker | Native keyboard and pointer input, media-bin insertion, trim, split, reorder, playhead following, clipboard and undo/redo. Open, save, save copy, and relink preserved exact source PTS and rational FPS. FPS confirmation, cancel, apply and undo/redo preserved both cuts. GUI export packet hashes and timestamps matched the verified CLI, and GUI cancellation removed staging without publishing. |
+| Fedora 45, isolated XWayland | Nouveau NVC1 passed the composed OpenGL preview, resize, seek and EOF checks. On Mesa llvmpipe, an explicit request for libmpv OpenGL video recovered to libmpv software video and passed the same checks. |
+| Fedora 45, isolated X11 at 2× scaling | AVC/AAC and HEVC/PCM passed composed software preview, resize, seek and EOF. This test used one synthetic scale factor. |
+| Fedora 45, original DJI Action 4 HEVC/AAC | Trim and join passed in MKV, MOV and MP4. Re-import and re-export matched packet hashes, decoded frames and audio samples. The untrimmed cut remained rejected with an AAC diagnostic. |
+| Fedora 45, supplied camera-derived video-only Main 10 HEVC | Three retimed exports preserved 1,170 encoded packets and decoded frames. Three mixed native/retimed exports preserved 90. Verified timestamp scaling and seeks in MKV, MOV and MP4. |
+| Sony ZV-E1 camera clips | The two supplied recordings both rejected unsupported `pcm_s16be`, matching the Qt primary diagnosis. |
+
+The nine-second 4K HEVC/PCM recheck used a 771 × 353 render target with
+audio muted. Intel HD Graphics 3000 recorded 111 presentation drops and
+GeForce GT 540M with Nouveau recorded 153 in OpenGL preview. Software
+preview recorded zero presentation drops in its trial. All three reported
+zero decoder drops.
+
+Windows Explorer file drops and system text clipboard, physical Windows
+OpenGL, audible playback and A/V synchronization, the QEMU guest's
+processor count, mixed-DPI displays and extended full-resolution playback
+remain maintainer checks. The long 507.120-second DJI original was
+unavailable locally. The original-camera suites still need a Windows
+rerun.
+
 ## 0.6.0
 
 | Environment | Verified scope |

@@ -1,5 +1,9 @@
 # Build and redistribute SpoolCut packages
 
+> Historical Qt 0.6.0 packaging instructions. For the active Rust implementation,
+> see the [Rust package validation report](RUST_EGUI_PACKAGE_VALIDATION.md) and
+> [Rust packaging workflow](../.github/workflows/rust-egui-prototype-v2.yml).
+
 Build from a clean, committed tree using the root CMake project.
 [`VERSION`](../VERSION) supplies the desktop and CLI versions, Windows
 executable metadata and archive names. The numeric part also supplies the Windows manifest

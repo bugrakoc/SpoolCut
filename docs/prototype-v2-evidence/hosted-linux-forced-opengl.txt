@@ -1,0 +1,22 @@
+ WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+ WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+ INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=71
+Cannot load libcuda.so.1
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=50 client_and_renderer_ms=4 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 | libmpv OpenGL video decode="cpu" mpv=2.5 (/tmp/appimage_extracted_3635b109641b4f3117d6e7bb25780a27/bin/../lib/libmpv.so.2) backend="X11" startup_ms=127
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=152
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=119 upper_red=91 lower_red=253
+ INFO spoolcut_egui_prototype::validation: repeat_trim first_in=24000 second_in=0 second_out=96000
+ INFO spoolcut_egui_prototype::validation: avc_aac_playback sample_rate=48000 transitions=1
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=182
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=116 upper_red=32 lower_red=91
+ INFO spoolcut_egui_prototype::validation: hevc_pcm_clock sample_rate=48000
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=135 upper_red=29 lower_red=121
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=89 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="timeline-hevc-eof" colors=102 upper_red=23 lower_red=122
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=181
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-ready" colors=54 upper_red=24 lower_red=72
+ERROR spoolcut_egui_prototype: spoolcut error=app creation error: source-avc-paused: composed preview failed palette or orientation check
+ERROR spoolcut_egui_prototype: spoolcut error=Software GUI exited with exit status: 1

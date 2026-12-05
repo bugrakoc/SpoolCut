@@ -1,0 +1,14 @@
+[fuse]
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/tmp/.mount_SpoolCjNEOjD/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=2979
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=3017
+[fallback]
+ WARN spoolcut_egui_prototype: gui_fallback error=Found no glutin configs matching the template: ConfigTemplate { color_buffer_type: Rgb { r_size: 8, g_size: 8, b_size: 8 }, alpha_size: 8, depth_size: 0, stencil_size: 0, num_samples: None, min_swap_interval: None, max_swap_interval: None, config_surface_types: ConfigSurfaceTypes(WINDOW), api: None, transparency: false, single_buffering: false, stereoscopy: None, float_pixels: false, max_pbuffer_width: None, hardware_accelerated: None, max_pbuffer_height: None, native_window: None }. Error: provided display handle is not supported
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/Final V2 ü/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=347
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=361
+[intel-mixed]
+ INFO spoolcut_egui_prototype::app: renderer renderer=Mesa Intel(R) HD Graphics 3000 (SNB GT2) / 3.3 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/Final V2 ü/squashfs-root/bin/../lib/libmpv.so.2) backend="Wayland" startup_ms=1052
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=12/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]

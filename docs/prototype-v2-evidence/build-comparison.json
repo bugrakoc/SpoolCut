@@ -1,0 +1,42 @@
+{
+  "egui": {
+    "revision": "f28c34d2c2dc8c43227020b2b4e8f164498a1643",
+    "configure": null,
+    "clean": {
+      "seconds": 458.22,
+      "max_process_rss_kib": 891300
+    },
+    "no_change": [
+      {
+        "seconds": 0.38,
+        "max_process_rss_kib": 78740
+      },
+      {
+        "seconds": 0.33,
+        "max_process_rss_kib": 79136
+      },
+      {
+        "seconds": 0.33,
+        "max_process_rss_kib": 79068
+      },
+      {
+        "seconds": 0.34,
+        "max_process_rss_kib": 79068
+      },
+      {
+        "seconds": 0.33,
+        "max_process_rss_kib": 79192
+      }
+    ],
+    "preview_incremental": {
+      "seconds": 8.45,
+      "max_process_rss_kib": 432604
+    },
+    "fit_label_edit_seconds": 0.0032460810034535825,
+    "fit_label_build": {
+      "seconds": 8.41,
+      "max_process_rss_kib": 433160
+    },
+    "fit_label_scope": "replace one label in the existing UI; verify edit and compile"
+  }
+}

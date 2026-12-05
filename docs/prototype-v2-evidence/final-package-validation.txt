@@ -1,0 +1,12 @@
+PASS oracle-fixtures
+PASS export
+PASS keyboard-1
+PASS keyboard-2
+PASS keyboard-3
+PASS software
+PASS intel-wayland
+PASS seek
+PASS interaction
+PASS soak
+PASS profile-ab
+PASS qt-slint-comparison

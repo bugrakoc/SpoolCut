@@ -1,0 +1,22 @@
+{
+  "base": "7fa6a6450e8e0f85b453f1862f035d2b6c242f41",
+  "changes": {
+    "src/app.rs": {
+      "added": 5,
+      "removed": 3
+    },
+    "src/edit.rs": {
+      "added": 30,
+      "removed": 0
+    },
+    "src/timeline.rs": {
+      "added": 20,
+      "removed": 0
+    }
+  },
+  "focused_test_s": 6.88,
+  "first_release_rebuild_s": 16.62,
+  "focus_correction_rebuild_s": 9.13,
+  "maintainer_interventions": 0,
+  "native_pointer_keyboard": true
+}

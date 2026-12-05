@@ -1,0 +1,5 @@
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=171 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=805
+ INFO spoolcut_egui_prototype::validation: managed_texture id=Managed(0) name=egui_font_texture dimensions=[16384, 32] bytes=2097152
+ INFO spoolcut_egui_prototype::validation: timeline_ui calls=216 allocations=9936 allocated_bytes=563112 elapsed_ns=25135993
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9009 frames=215 video_drop_count=0.0 decoder_drop_count=0.0 max_av_sync_s=0.04160267130533858 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=1107008 ui_passes=216 eframe_cpu_scope_s=1.9914573361165822 repaint_requests=863 render_profile=Some(RenderProfile { render: 764.885612ms, upload: 74.935977ms, upload_bytes: 234060180, software_image_allocations: 0, texture_allocations: 0 })

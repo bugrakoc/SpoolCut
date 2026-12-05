@@ -1,0 +1,76 @@
+    Checking spoolcut-egui-prototype v0.2.0 (/home/packy/Development/SpoolCut-egui/prototypes/egui)
+    Finished `dev` profile [unoptimized] target(s) in 2.36s
+   Compiling spoolcut-egui-prototype v0.2.0 (/home/packy/Development/SpoolCut-egui/prototypes/egui)
+    Finished `test` profile [unoptimized] target(s) in 6.74s
+     Running unittests src/lib.rs (target/debug/build/spoolcut-egui-prototype/cb55c948e3a266ae/out/spoolcut_egui_prototype-cb55c948e3a266ae)
+
+running 13 tests
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test timing::tests::reduces_before_range_check ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.80s
+
+     Running unittests src/main.rs (target/debug/build/spoolcut-egui-prototype/3e544d76be1b6862/out/spoolcut_egui_prototype-3e544d76be1b6862)
+
+running 2 tests
+test session::tests::source_preview_endpoint_is_independent_of_timeline_position ... ok
+test timeline::tests::hits_use_exclusive_right_edges ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests spoolcut_egui_prototype
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Checking spoolcut-egui-prototype v0.2.0 (/home/packy/Development/SpoolCut-egui/prototypes/egui)
+    Finished `dev` profile [unoptimized] target(s) in 2.79s
+   Compiling spoolcut-egui-prototype v0.2.0 (/home/packy/Development/SpoolCut-egui/prototypes/egui)
+    Finished `test` profile [unoptimized] target(s) in 5.01s
+     Running unittests src/lib.rs (target/debug/build/spoolcut-egui-prototype/0a566624af818270/out/spoolcut_egui_prototype-0a566624af818270)
+
+running 13 tests
+test edit::tests::auto_rate_stays_fixed_and_resets_when_cleared ... ok
+test edit::tests::audio_retime_and_missing_relink_fail_without_mutating_cuts ... ok
+test edit::tests::retimed_vfr_preserves_exact_intervals_and_selection ... ok
+test edit::tests::zoom_keeps_anchor_when_not_clamped ... ok
+test edit::tests::earlier_trim_preserves_repeated_instance_markers ... ok
+test media::tests::keyflag_is_not_proof ... ok
+test project::tests::rejects_duplicate_and_unknown_fields ... ok
+test timing::tests::reduces_before_range_check ... ok
+test project::tests::qt_automatic_fps_roundtrips_with_its_production_spelling ... ok
+test project::tests::exact_project_roundtrip_with_missing_source_and_no_overwrite ... ok
+test timing::tests::exact_timestamp_roundtrip ... ok
+test process::tests::cancellation_stops_an_active_media_tool ... ok
+test export::tests::stream_copy_trim_join_cancellation_and_destination ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.39s
+
+     Running unittests src/main.rs (target/debug/build/spoolcut-egui-prototype/ee5f9cb14f40dacf/out/spoolcut_egui_prototype-ee5f9cb14f40dacf)
+
+running 2 tests
+test session::tests::source_preview_endpoint_is_independent_of_timeline_position ... ok
+test timeline::tests::hits_use_exclusive_right_edges ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests spoolcut_egui_prototype
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling spoolcut-egui-prototype v0.2.0 (/home/packy/Development/SpoolCut-egui/prototypes/egui)
+    Finished `release` profile [optimized] target(s) in 10.56s

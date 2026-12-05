@@ -3,14 +3,18 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. The current target is 0.6.1: Rust migration, desktop parity
-  and stabilization. Do not start 0.7.0 features during this milestone.
-- Work on `develop/rust-egui` for Rust development; use
+  roadmap. SpoolCut 0.6.1 has been released. The next planned feature
+  milestone is 0.7.0; begin implementation only on maintainer instruction.
+  Retain outstanding 0.6.1 qualification checks and address regressions as needed.
+- `main` is the canonical Rust development branch. Base feature and fix
+  branches on `main` and target it for integration; use
   `prototypes/egui/` as the active implementation and its README for build
   and test commands. The released C++/Qt 0.6.0 implementation is the
-  behavioral and project-format reference, not the future development stack.
+  behavioral and project-format reference, preserved on `cpp-qt` and
+  `v0.6.0`, not the future development stack.
 - Retain Rust + egui, libmpv, FFmpeg and FFprobe. Do not replace the
-  multimedia backend or expand media acceptance/retiming rules for 0.6.1.
+  multimedia backend. Expand media acceptance/retiming rules only within
+  the approved milestone scope and with appropriate validation.
 - Preserve strict lossless export: no video re-encoding, duplicated or
   dropped selected pictures, or silent timing changes. Preserve the
   current audio stream-copy policy, exact source cuts and rational

@@ -8,48 +8,44 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-The 0.6.0 release is built with native C++20 and Qt Widgets,
-with a focus on speed, responsive editing and low overhead.
+SpoolCut 0.6.1 is the first release built with Rust and egui. The 0.6.0
+C++ and Qt release is the reference for project files and lossless export,
+preserved on the [`cpp-qt` branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt)
+and under the `v0.6.0` tag. The `main` branch is the active Rust implementation.
+See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 
-Future development is moving to Rust + egui. Follow the migration in the
-[project roadmap](ROADMAP.md#rust-and-egui-development).
-
-> **Help test SpoolCut 0.6.0.** A five-minute run with two short clips helps
+> **Help test SpoolCut 0.6.1.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
 > [compatibility matrix](docs/COMPATIBILITY.md).
 
 ## Download and run
 
-Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
-[GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-The packages include Qt, libmpv, FFmpeg and FFprobe. See the
-[0.6.0 release notes](docs/RELEASE_NOTES_0.6.0.md) and [changelog](CHANGELOG.md).
+Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from the
+[SpoolCut 0.6.1 release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1).
+Both packages include libmpv, FFmpeg and FFprobe. See the
+[0.6.1 release notes](docs/RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
 
 The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
 filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
 0.4.0 download retains its original filename. See the
 [compatibility matrix](docs/COMPATIBILITY.md) for observed host and renderer results.
 
-- **Linux.** Make the AppImage executable and open it. It adds a SpoolCut
-  application launcher on first run. If you move it, run it from the new
-  location to update the launcher. Use `--appimage-extract-and-run` if
-  FUSE is unavailable.
-- **Windows.** Extract the ZIP and open `SpoolCut/bin/SpoolCut.exe`. Keep
-  the contents of `bin` together. See the [Windows guide](docs/WINDOWS.md).
+- **Linux.** Make the AppImage executable and open it. Use
+  `--appimage-extract-and-run` if FUSE is unavailable.
+- **Windows.** Extract the complete ZIP and open `SpoolCut/bin/SpoolCut.exe`.
 
-Linux defaults to OpenGL with a software fallback. To force software,
-run your downloaded AppImage with `SPOOLCUT_QT_PREVIEW=software`. For
-example, with SpoolCut 0.6.0:
+SpoolCut uses libmpv for preview with CPU decoding. On Windows, it can
+fall back to bundled Mesa if system OpenGL is unsupported. To select
+software video preview on Linux, run the AppImage as follows.
 
 ```sh
-SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.6.0-Linux-x86_64.AppImage
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.6.1-Linux-x86_64.AppImage
 ```
 
-Windows defaults to software preview. The [Windows guide](docs/WINDOWS.md#portable-package)
-shows how to opt into OpenGL. Both modes decode footage on the CPU.
-The preview tooltip and **Help → System Information** show the active
-renderer after you play a clip.
+**Help → System Information** shows the active renderer. See
+[rendering and diagnostics](prototypes/egui/README.md#rendering-and-diagnostics)
+for the available renderer settings.
 
 ## Edit and export
 
@@ -133,7 +129,8 @@ rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
 ## Command line
 
-Use `spoolcut` from a CMake build, launch the AppImage with `--cli` on
+Use `target/release/spoolcut` from a Rust build (under `prototypes/egui`),
+launch the AppImage with `--cli` on
 Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 
 ```sh
@@ -169,29 +166,25 @@ executables.
 
 ## Build and test
 
-For Rust + egui development, see the [development branch and build guide](ROADMAP.md#rust-and-egui-development).
-The instructions below build the C++/Qt editor and CLI.
-
-Use CMake 3.25+, C++20 GCC or Clang, Qt 6.8+, Ninja or another CMake
-generator, pkg-config and libmpv API 2.3+. Provide FFmpeg and ffprobe with
-H.264 and HEVC. Tests also require Python 3 and the x264, x265 and AAC
-encoders. Example Debian development packages are `g++ cmake ninja-build
-pkg-config qt6-base-dev qt6-wayland libmpv-dev ffmpeg python3`.
-For Fedora use `gcc-c++ cmake ninja-build pkgconf-pkg-config qt6-qtbase-devel
-qt6-qtwayland mpv-devel python3` with codec-enabled media tools.
+Build the active Rust + egui implementation from `prototypes/egui`.
+Use the pinned Rust toolchain, libmpv client API 2.3+, FFmpeg and FFprobe
+with the required codecs. See the [Rust build guide](prototypes/egui/README.md)
+for platform dependencies, renderer settings and parity tests.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-./build/spoolcut-desktop
-ctest --test-dir build --output-on-failure
+cd prototypes/egui
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo test --no-default-features --locked
+cargo build --release --locked
 ```
 
-Set `-DSPOOLCUT_BUILD_DESKTOP=OFF` for a CLI-only build with Qt Core.
-Run the desktop tests under a graphical session, Xvfb, or Weston.
-The core regression suite checks stream-copy packet identity, decoded
-frames, timing, cancellation and rejection of unsafe input. See the
-[compatibility matrix](docs/COMPATIBILITY.md) and [roadmap](ROADMAP.md).
+The retained root CMake project and root VERSION file belong to the Qt
+0.6.0 reference, not the current Rust release. To build the historical Qt
+application, use the [cpp-qt branch's build instructions](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt#build-and-test).
+The retained C++ test fixtures and packaging helpers are also used for
+Rust regression and compatibility checks.
 
 ## Reports and privacy
 
@@ -211,4 +204,5 @@ Windows source archives include the exact SpoolCut revision, third-party
 package inventories and corresponding source and build recipes. Binary
 packages include notices and a source revision. Download the matching
 archive from the same release and keep it available when redistributing
-a binary. See the [packaging guide](docs/PACKAGING.md).
+a binary. See the [Rust package validation report](docs/RUST_EGUI_PACKAGE_VALIDATION.md)
+and [current packaging workflow](.github/workflows/rust-egui-prototype-v2.yml).

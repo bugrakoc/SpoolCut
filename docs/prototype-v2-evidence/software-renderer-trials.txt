@@ -1,0 +1,9 @@
+softpipe.log
+glx: failed to create drisw screen
+ERROR spoolcut_egui_prototype: spoolcut error=System OpenGL startup failed: glutin error: [a7] GLXBadFBConfig. Try SPOOLCUT_EGUI_GUI=software.
+
+llvmpipe-counter.log
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="X11" startup_ms=306
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1036 viewport=[771, 353] ui_passes=29
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9006 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.041622365315755264 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=1107008 ui_passes=216 repaint_requests=863 render_profile=Some(RenderProfile { render: 772.821451ms, upload: 75.992959ms, upload_bytes: 234060180, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[86, 53, 82, 55, 81]

@@ -1,0 +1,127 @@
+{
+  "executable": "/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/keyboard-investigation/run/AppRun",
+  "fixture": "bench-1080p-avc-aac.mp4",
+  "sha256": "eec059b4ea8c4728218669b9154dc0c4c8a642116e41a2f961d238dbbcd98444",
+  "client": [
+    1065,
+    631
+  ],
+  "display": ":2",
+  "git_head": "f1cd3ca2d25475ed5c452cd62774a8b2adbebb7c",
+  "runs": [
+    {
+      "run": 0,
+      "samples": [
+        {
+          "phase": "idle_empty",
+          "seconds": 1.03055,
+          "cpu_pct_one_core": 0.0,
+          "rss_kib": 171904,
+          "pss_kib": 152916,
+          "changed_preview": false
+        },
+        {
+          "phase": "idle_empty",
+          "seconds": 2.06171,
+          "cpu_pct_one_core": 0.0,
+          "rss_kib": 171904,
+          "pss_kib": 152916,
+          "changed_preview": false
+        },
+        {
+          "phase": "idle_empty",
+          "seconds": 3.00016,
+          "cpu_pct_one_core": 0.0,
+          "rss_kib": 171904,
+          "pss_kib": 152916,
+          "changed_preview": false
+        }
+      ],
+      "window_s": 0.40490778000093997,
+      "empty_memory_kib": {
+        "editor_file": {
+          "Size": 16060,
+          "Rss": 12176,
+          "Pss": 12172,
+          "Private_Clean": 11704,
+          "Private_Dirty": 464,
+          "Swap": 0
+        },
+        "anonymous_or_special": {
+          "Size": 658544,
+          "Rss": 38132,
+          "Pss": 38116,
+          "Private_Clean": 0,
+          "Private_Dirty": 38116,
+          "Swap": 0
+        },
+        "other_file": {
+          "Size": 415516,
+          "Rss": 43724,
+          "Pss": 38685,
+          "Private_Clean": 30188,
+          "Private_Dirty": 6836,
+          "Swap": 0
+        },
+        "media_file": {
+          "Size": 48628,
+          "Rss": 9712,
+          "Pss": 9712,
+          "Private_Clean": 6992,
+          "Private_Dirty": 2720,
+          "Swap": 0
+        },
+        "graphics_file": {
+          "Size": 56844,
+          "Rss": 14168,
+          "Pss": 11147,
+          "Private_Clean": 6928,
+          "Private_Dirty": 1828,
+          "Swap": 0
+        },
+        "llvm_file": {
+          "Size": 147708,
+          "Rss": 54796,
+          "Pss": 43061,
+          "Private_Clean": 30100,
+          "Private_Dirty": 1328,
+          "Swap": 0
+        }
+      },
+      "media_window_s": 0.28515342400351074,
+      "picture_s": 1.1917120869911741,
+      "picture_bounds": [
+        360,
+        80,
+        628,
+        340
+      ]
+    },
+    {
+      "run": 1,
+      "samples": [],
+      "window_s": 0.2805755070003215,
+      "media_window_s": 0.2815417000092566,
+      "picture_s": 0.7931693760037888,
+      "picture_bounds": [
+        360,
+        80,
+        628,
+        340
+      ]
+    },
+    {
+      "run": 2,
+      "samples": [],
+      "window_s": 0.27801435098808724,
+      "media_window_s": 0.27745312500337604,
+      "picture_s": 0.8026082209980814,
+      "picture_bounds": [
+        360,
+        80,
+        628,
+        340
+      ]
+    }
+  ]
+}

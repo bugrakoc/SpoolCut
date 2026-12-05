@@ -1,0 +1,1 @@
+19:{"event": "dolphin_external_drop_passed", "fixture": "Synth\u00e8se 01.mp4", "backend": "X11", "preview_changed": true}

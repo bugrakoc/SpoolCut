@@ -1,0 +1,34 @@
+{
+  "executable": "/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/Final V2 \u00fc/squashfs-root/AppRun",
+  "project": "shared-soak.spoolcut.json",
+  "picture_ms": 1195.202001996222,
+  "picture_bounds": [
+    360,
+    80,
+    628,
+    340
+  ],
+  "seconds": 600,
+  "idle_loaded": {
+    "samples": 5,
+    "changed": 0,
+    "median_cpu": 0.0,
+    "median_pss_kib": 245686,
+    "peak_rss_kib": 264952
+  },
+  "playback": {
+    "samples": 571,
+    "changed": 571,
+    "median_cpu": 200.3884,
+    "median_pss_kib": 319774,
+    "peak_rss_kib": 360792
+  },
+  "idle_after": {
+    "samples": 5,
+    "changed": 0,
+    "median_cpu": 0.0,
+    "median_pss_kib": 333758,
+    "peak_rss_kib": 352704
+  },
+  "distribution_revision": "30a533c117df8c79de4cc83aa05edf9514bda904"
+}

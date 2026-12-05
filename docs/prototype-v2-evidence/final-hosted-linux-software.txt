@@ -1,0 +1,28 @@
+ WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+ WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+ INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=61
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=50 client_and_renderer_ms=7 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 | libmpv software video decode="cpu" mpv=2.5 (/tmp/appimage_extracted_d9c842f399e10175f8383c3594df1595/bin/../lib/libmpv.so.2) backend="X11" startup_ms=119
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=151
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=96 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: repeat_trim first_in=24000 second_in=0 second_out=96000
+ INFO spoolcut_egui_prototype::validation: avc_aac_playback sample_rate=48000 transitions=1
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=151
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=149 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: hevc_pcm_clock sample_rate=48000
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=179 upper_red=89 lower_red=254
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=92 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="timeline-hevc-eof" colors=142 upper_red=65 lower_red=254
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=151
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-ready" colors=99 upper_red=90 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-paused" colors=125 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-eof" colors=115 upper_red=80 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=151
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-ready" colors=152 upper_red=94 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-paused" colors=162 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-eof" colors=147 upper_red=79 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]

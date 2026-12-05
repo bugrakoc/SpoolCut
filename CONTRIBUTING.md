@@ -12,8 +12,9 @@ Describe sources generically and share sample video only if you have
 permission to share it. Project JSON files, logs and screenshots can
 contain private paths and names.
 
-For Rust + egui contributions, use the [development branch and build guide](ROADMAP.md#rust-and-egui-development)
-and target `develop/rust-egui` with your pull request. For changes to the
-C++/Qt editor or CLI, use the [CMake build and test instructions](README.md#build-and-test).
+For Rust + egui contributions, use the [build guide](prototypes/egui/README.md)
+and base your feature or fix branch on `main`; target `main` with your pull
+request. The C++/Qt 0.6.0 implementation is a historical reference on
+[`cpp-qt`](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt), not the active development stack.
 Describe the behavior you changed and the checks you ran. Include a
 reproducible test for an editing or export regression.

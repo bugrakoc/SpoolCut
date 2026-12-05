@@ -1,0 +1,22 @@
+candidate-timeline-smoke.log
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=361 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/local-appdir/bin/../lib/libmpv.so.2) backend="X11" startup_ms=377
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=96 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=149 upper_red=87 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=179 upper_red=89 lower_red=254
+ INFO spoolcut_egui_prototype::validation: resize_seek_pass frames=88 restarts=17 requests=12 viewport=[676, 342]
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="timeline-hevc-eof" colors=142 upper_red=55 lower_red=254
+ INFO spoolcut_egui_prototype::validation: timeline_eof_pass
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-ready" colors=99 upper_red=90 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-paused" colors=125 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-avc-eof" colors=117 upper_red=71 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-ready" colors=152 upper_red=94 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-paused" colors=162 upper_red=82 lower_red=254
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-hevc-eof" colors=145 upper_red=79 lower_red=254
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=4/1
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-4k-ready" colors=61 upper_red=255 lower_red=255
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-4k-paused" colors=54 upper_red=255 lower_red=255
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="source-4k-eof" colors=57 upper_red=255 lower_red=255
+ INFO spoolcut_egui_prototype::validation: source_duration_eof_pass duration=12/1
+ INFO spoolcut_egui_prototype::validation: smoke_pass viewport=[866, 432]

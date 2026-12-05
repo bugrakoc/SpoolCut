@@ -1,0 +1,37 @@
+Test project /home/packy/Development/SpoolCut-egui/prototypes/egui/work/v2/qt-oracle
+      Start  1: core-unit
+      Start  2: stream-copy-avc
+ 1/16 Test  #1: core-unit ........................   Passed    0.04 sec
+      Start  3: stream-copy-hevc
+ 2/16 Test  #3: stream-copy-hevc .................   Passed    7.96 sec
+      Start  4: stream-copy-main10
+ 3/16 Test  #4: stream-copy-main10 ...............   Passed    6.19 sec
+      Start  5: stream-copy-vfr
+ 4/16 Test  #2: stream-copy-avc ..................   Passed   16.64 sec
+      Start  6: stream-copy-short-tail
+ 5/16 Test  #5: stream-copy-vfr ..................   Passed    5.99 sec
+      Start  7: stream-copy-rejected
+ 6/16 Test  #6: stream-copy-short-tail ...........   Passed   16.20 sec
+      Start  8: stream-copy-interrupt
+ 7/16 Test  #7: stream-copy-rejected .............   Passed   12.95 sec
+      Start  9: stream-copy-mixed
+ 8/16 Test  #8: stream-copy-interrupt ............   Passed    1.68 sec
+      Start 10: stream-copy-cover-art
+ 9/16 Test #10: stream-copy-cover-art ............   Passed    8.25 sec
+      Start 11: stream-copy-pcm
+10/16 Test #11: stream-copy-pcm ..................   Passed   20.32 sec
+      Start 12: stream-copy-speed
+11/16 Test  #9: stream-copy-mixed ................   Passed   87.41 sec
+      Start 13: stream-copy-rational
+12/16 Test #12: stream-copy-speed ................   Passed   82.43 sec
+      Start 14: stream-copy-native-video
+13/16 Test #14: stream-copy-native-video .........   Passed   19.18 sec
+      Start 15: stream-copy-variable-speed
+14/16 Test #13: stream-copy-rational .............   Passed   44.72 sec
+      Start 16: stream-copy-codec-promotion
+15/16 Test #15: stream-copy-variable-speed .......   Passed   60.13 sec
+16/16 Test #16: stream-copy-codec-promotion ......   Passed   80.49 sec
+
+100% tests passed, 0 tests failed out of 16
+
+Total Test time (real) = 245.76 sec

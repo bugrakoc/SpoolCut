@@ -1,0 +1,4 @@
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.7 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/lib/libmpv.so.2) backend="X11" startup_ms=264
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1028 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9009 frames=215 video_drop_count=0.0 decoder_drop_count=0.0 max_av_sync_s=0.041549875895182345 viewport=[806, 397]
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[133, 89, 134, 92, 134]

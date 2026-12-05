@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Console entry point shared by the standalone CLI and the editor's compatibility flags.
+use crate::{export, media, plan, process::Result, project};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut plan PROJECT.json\n  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov}";
+
+pub fn is_action(action: &str) -> bool {
+    matches!(
+        action,
+        "inspect"
+            | "plan"
+            | "export"
+            | "--inspect"
+            | "--export"
+            | "--version"
+            | "--cli"
+            | "-h"
+            | "--help"
+    )
+}
+
+#[cfg(unix)]
+fn install_interrupt_handler() -> Result<()> {
+    extern "C" fn interrupt(_: libc::c_int) {
+        CANCELLED.store(true, Ordering::Relaxed);
+    }
+    // The handler only writes a lock-free atomic and stays registered until process exit.
+    let previous =
+        unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) };
+    if previous == libc::SIG_ERR {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install_interrupt_handler() -> Result<()> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+    }
+
+    extern "system" fn interrupt(event: u32) -> i32 {
+        if matches!(event, 0 | 1) {
+            CANCELLED.store(true, Ordering::Relaxed);
+            1
+        } else {
+            0
+        }
+    }
+    // The handler stays registered until process exit and only writes a lock-free atomic.
+    if unsafe { SetConsoleCtrlHandler(interrupt, 1) } == 0 {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+pub fn run(args: &[OsString]) -> ExitCode {
+    let result = dispatch(args);
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "spoolcut: {error}");
+            if CANCELLED.load(Ordering::Relaxed) {
+                ExitCode::from(130)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn print(output: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{output}")
+        .and_then(|_| stdout.flush())
+        .map_err(|error| error.to_string())
+}
+
+fn print_json(value: &serde_json::Value) -> Result<()> {
+    print(&serde_json::to_string_pretty(value).map_err(|error| error.to_string())?)
+}
+
+fn dispatch(args: &[OsString]) -> Result<()> {
+    let path = |index| {
+        args.get(index)
+            .map(PathBuf::from)
+            .ok_or("Missing path argument".to_owned())
+    };
+    let action = args.first().and_then(|arg| arg.to_str());
+    install_interrupt_handler()?;
+    match action {
+        None if args.is_empty() => print(CLI_USAGE),
+        Some("-h" | "--help") if args.len() == 1 => print(CLI_USAGE),
+        Some("inspect") if args.len() == 2 => {
+            let value = plan::inspect(&path(1)?, &CANCELLED)?;
+            print_json(&value)
+        }
+        Some("plan") if args.len() == 2 => {
+            let edit = project::open_for_cli(&path(1)?, &CANCELLED)?;
+            let value = plan::plan(&edit, &CANCELLED)?;
+            print_json(&value)
+        }
+        Some("export") if args.len() == 3 => {
+            let edit = project::open_for_cli(&path(1)?, &CANCELLED)?;
+            let result = export::export(&edit, &path(2)?, &CANCELLED)?;
+            match result.promotion {
+                Some(value) => print_json(&value),
+                None => Ok(()),
+            }
+        }
+        Some("--version") if args.len() == 1 => {
+            print(&format!("SpoolCut {}", env!("CARGO_PKG_VERSION")))
+        }
+        Some("--inspect") if args.len() == 2 => {
+            let m = media::inspect(&path(1)?, &CANCELLED)?;
+            print_json(&serde_json::json!({
+                "video_codec": m.codec, "audio_codec": m.audio, "width": m.width,
+                "height": m.height, "video_time_base": m.base.to_string(),
+                "nominal_fps": m.nominal.map(|rate| rate.to_string()), "start_pts": m.start,
+                "end_pts": m.end, "safe_boundaries": m.boundaries, "frames": m.frames.len(),
+                "cfr": m.cfr, "preview_only": m.preview_only
+            }))
+        }
+        Some("--export") if args.len() == 3 => {
+            let edit = project::open_for_cli(&path(1)?, &CANCELLED)?;
+            print(&export::export(&edit, &path(2)?, &CANCELLED)?.message)
+        }
+        _ => Err(format!("invalid arguments\n{CLI_USAGE}")),
+    }
+}

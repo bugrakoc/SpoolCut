@@ -1,0 +1,9 @@
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=124
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=159 client_and_renderer_ms=17 profile="default"
+ INFO spoolcut_egui_prototype::app: renderer renderer=llvmpipe (LLVM 23.1.5, 256 bits) / 4.6 (Core Profile) Mesa 26.2.8 | libmpv software video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-egui/prototypes/egui/work/Relocated AppImage ü.ZPkB4p32/squashfs-root/lib/libmpv.so.2) backend="X11" startup_ms=301
+ INFO spoolcut_egui_prototype::app: media_worker name=Inspecting media… worker_ms=384
+ INFO spoolcut_egui_prototype::validation: benchmark_viewport first_loaded_ms=1012 viewport=[771, 353] ui_passes=28
+ INFO spoolcut_egui_prototype::alloc_profile: rust_allocator_begin live_bytes=3990205
+ INFO spoolcut_egui_prototype::alloc_profile: rust_allocator allocations=110057 allocated_bytes=84068333 live_bytes=3998474 peak_live_bytes=4171672
+ INFO spoolcut_egui_prototype::validation: benchmark_playback elapsed_ms=9004 frames=215 video_drop_count=1.0 decoder_drop_count=0.0 max_av_sync_s=0.04160064697265632 viewport=[771, 353] sourceclock_s=8.958333333333334 buffer_bytes=1107008 ui_passes=216 eframe_cpu_scope_s=1.8867198689840734 repaint_requests=863 render_profile=Some(RenderProfile { render: 739.786928ms, upload: 71.37526ms, upload_bytes: 234060180, software_image_allocations: 0, texture_allocations: 0 })
+ INFO spoolcut_egui_prototype::validation: benchmark_seek_callback latency_ms=[86, 56, 87, 59, 82]

@@ -1,0 +1,8 @@
+ INFO spoolcut_egui_prototype::app: renderer renderer=NVC1 / 4.3 (Core Profile) Mesa 26.2.7 | libmpv OpenGL video decode="cpu" mpv=2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/lib/libmpv.so.2) startup_ms=1714
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="avc" colors=115 upper_red=85 lower_red=253
+ INFO spoolcut_egui_prototype::validation: repeat_trim first_in=24000 second_in=0 second_out=96000
+ INFO spoolcut_egui_prototype::validation: avc_aac_playback sample_rate=48000 transitions=1
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc" colors=162 upper_red=85 lower_red=253
+ INFO spoolcut_egui_prototype::validation: hevc_pcm_clock sample_rate=48000
+ INFO spoolcut_egui_prototype::validation: composed_preview fixture="hevc-after-seek" colors=187 upper_red=87 lower_red=253
+ INFO spoolcut_egui_prototype::validation: smoke_pass frames=94 restarts=17 requests=12 viewport=[676, 342]

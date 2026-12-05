@@ -1,0 +1,6 @@
+{"data":{"backend":"X11","decode":"cpu","mpv_api":"2.5 (/home/packy/Development/SpoolCut-Slint/prototypes/slint/work/Final package ü.vUTg88jh/squashfs-root/bin/../lib/libmpv.so.2)","renderer":"Slint software GUI | libmpv software video","time_ms":486},"event":"renderer"}
+{"data":{"elapsed_ms":32,"viewport":[771.0,353.0]},"event":"idle_start"}
+{"data":{},"event":"probe_start"}
+{"data":{"requested_seconds":9.0},"event":"play_start"}
+{"data":{"elapsed_ms":9008,"frame_submissions":189,"libmpv_frame_drop_count":7.0,"max_sampled_avsync_seconds":0.04135899999999282,"position_seconds":7.875},"event":"play_end"}
+{"data":{"seek_to_render_callback_ms":[151,163,164,295,185]},"event":"benchmark_passed"}

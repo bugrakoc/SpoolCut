@@ -1,0 +1,59 @@
+startup-0-overlap.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=133
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=328 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=352
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=469
+
+startup-1-serial.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=128
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=146 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=298
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=348
+
+startup-2-overlap.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=138
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=309 client_and_renderer_ms=16 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=339
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=396
+
+startup-3-serial.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=132
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=161 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=319
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=370
+
+startup-4-overlap.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=135
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=262 client_and_renderer_ms=16 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=288
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=339
+
+startup-5-serial.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=125
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=172 client_and_renderer_ms=14 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=322
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=374
+
+startup-6-overlap.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=139
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=309 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=337
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=391
+
+startup-7-serial.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=122
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=178 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=324
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=370
+
+startup-8-overlap.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=149
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=283 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=309
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=357
+
+startup-9-serial.log
+ INFO spoolcut_egui_prototype::app: startup_libmpv load_ms=126
+ INFO spoolcut_egui_prototype::app: startup_phases graphics_ms=166 client_and_renderer_ms=15 profile="default"
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=318
+ INFO spoolcut_egui_prototype::app: first_paint startup_ms=374

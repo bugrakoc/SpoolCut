@@ -1,0 +1,4 @@
+SpoolCut-0.6.0-Linux-x86_64.AppImage 117320184 015744356feb8ce96f3810bfae7b75a8151aa5d196432a431c012b45d2949c8d
+SpoolCut-Rust-Slint-Prototype-Linux-x86_64.AppImage 103201272 877d4e23052338e91e6bcd156ee04ed9cc651885895d93cef21bbee2946f9ab5
+SpoolCut-0.6.0-Windows-x86_64.zip 104218646 19cb75bbe4c0a913c932467cff5a7aca4ea00aa853784e44b2423b6f275fceb3
+SpoolCut-Rust-Slint-Prototype-Windows-x86_64.zip 84780301 d1659f49addaae84268261ed7e7b88b8d242ca1c4afd78424e5e7f1216a32d5c
