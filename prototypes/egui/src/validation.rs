@@ -154,6 +154,15 @@ impl Validation {
                     return Err("Trimming changed independent repeated-instance cuts".into());
                 }
                 app.edit_result(Ok(()));
+                app.session.edit.select(Some(second.id));
+                let base = app.session.edit.sources[&source].available()?.base;
+                if app.session.selected_cut()
+                    != base
+                        .checked_mul(Time::integer(second.start))
+                        .zip(base.checked_mul(Time::integer(second.end)))
+                {
+                    return Err("Selected instance displays the wrong source cuts".into());
+                }
                 tracing::info!(
                     first_in = p,
                     second_in = second.start,

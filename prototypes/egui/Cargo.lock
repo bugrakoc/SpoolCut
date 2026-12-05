@@ -2934,11 +2934,12 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-egui-prototype"
-version = "0.2.0"
+version = "0.6.1"
 dependencies = [
  "eframe",
  "libc",
  "libloading 0.9.1",
+ "percent-encoding",
  "proptest",
  "raw-window-handle",
  "rfd",
@@ -2948,6 +2949,8 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

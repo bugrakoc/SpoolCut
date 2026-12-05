@@ -9,6 +9,8 @@ use spoolcut_egui_prototype::{
 };
 use std::path::PathBuf;
 
+pub const MISSING_MEDIA: &str = "Relink or remove the missing media from the timeline.";
+
 struct Active {
     clip: Option<u64>,
     loaded: bool,
@@ -52,6 +54,7 @@ pub struct Session {
     pub dropped: f64,
     pub decoder_dropped: f64,
     pub max_av_sync: f64,
+    pub missing_media: bool,
     source_clock: Option<SourceClock>,
     active: Option<Active>,
     loading: bool,
@@ -100,6 +103,12 @@ impl Session {
             return;
         }
         self.stop(player);
+        self.missing_media = self.edit.has_missing_timeline_media();
+        if self.missing_media {
+            self.spans.clear();
+            self.status = MISSING_MEDIA.into();
+            return;
+        }
         match self.edit.sequence.spans(&self.edit.sources) {
             Ok(spans) => {
                 self.spans = spans;
@@ -114,6 +123,34 @@ impl Session {
                 self.status = error;
             }
         }
+    }
+
+    pub fn refresh_missing_media(&mut self, player: &Player) {
+        if self.missing_media != self.edit.has_missing_timeline_media() {
+            self.status.clear();
+            self.changed(player, Ok(()));
+        }
+    }
+
+    pub fn can_play(&self) -> bool {
+        !self.missing_media
+            && (!self.spans.is_empty()
+                || (self.edit.sequence.clips.is_empty()
+                    && self.selected_source.as_ref().is_some_and(|id| {
+                        self.edit
+                            .sources
+                            .get(id)
+                            .is_some_and(|source| source.available().is_ok())
+                    })))
+    }
+
+    pub fn selected_cut(&self) -> Option<(Time, Time)> {
+        let clip = self.edit.selected().ok()?;
+        let media = self.edit.sources.get(&clip.source)?.media.as_ref()?;
+        Some((
+            media.base.checked_mul(Time::integer(clip.start))?,
+            media.base.checked_mul(Time::integer(clip.end))?,
+        ))
     }
 
     pub fn at(&self, time: Time) -> Option<(usize, i64)> {
@@ -294,6 +331,9 @@ impl Session {
     }
 
     pub fn preview_source(&mut self, player: &Player) -> Result<()> {
+        if self.missing_media {
+            return Err(MISSING_MEDIA.into());
+        }
         let id = self
             .selected_source
             .as_ref()
@@ -328,8 +368,12 @@ impl Session {
     }
 
     pub fn toggle(&mut self, player: &Player) {
+        self.refresh_missing_media(player);
         if self.playing {
             self.pause(player);
+            return;
+        }
+        if !self.can_play() {
             return;
         }
         self.playing = true;

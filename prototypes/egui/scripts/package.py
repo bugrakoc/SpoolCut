@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bundle the prototype and the exact corresponding Rust and native sources."""
+"""Bundle SpoolCut and its exact corresponding Rust and native sources."""
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
@@ -15,9 +15,10 @@ import tempfile
 import tomllib
 import zipfile
 
-NAME = "SpoolCut-Rust-egui-Prototype-V2"
 ROOT = Path(__file__).resolve().parents[3]
 PROTOTYPE = ROOT / "prototypes/egui"
+VERSION = tomllib.loads((PROTOTYPE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+NAME = f"SpoolCut-{VERSION}"
 
 
 def reference(path):
@@ -189,10 +190,10 @@ def linux(executable, dist, scratch, revision):
     (sources / "SpoolCut-source.tar").unlink()
     ffmpeg_configuration(ffmpeg, app, sources)
 
-    app_id = "io.github.bugrakoc.SpoolCut.EguiPrototype"
+    app_id = "io.github.bugrakoc.SpoolCut"
     (app / f"{app_id}.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=SpoolCut Rust + egui Prototype\n"
-        f"Icon={app_id}\nExec=spoolcut-egui-prototype\nCategories=AudioVideo;Video;\n", encoding="utf-8")
+        "[Desktop Entry]\nType=Application\nName=SpoolCut\n"
+        f"Icon={app_id}\nExec=AppRun\nCategories=AudioVideo;Video;\n", encoding="utf-8")
     shutil.copy2(ROOT / "assets/io.github.bugrakoc.SpoolCut.png", app / f"{app_id}.png")
     (app / ".DirIcon").symlink_to(f"{app_id}.png")
     apprun = app / "AppRun"
@@ -224,7 +225,7 @@ exec "$base/bin/spoolcut-egui-prototype" "$@"
 
 def windows(executable, dist, scratch, revision, prefix):
     native = reference("packaging/windows/package.py")
-    bundle = scratch / NAME
+    bundle = scratch / "SpoolCut"
     sources = scratch / f"{NAME}-Windows-sources"
     common(bundle, sources, revision, "x86_64-pc-windows-msvc")
     bin_dir = bundle / "bin"
@@ -236,7 +237,7 @@ def windows(executable, dist, scratch, revision, prefix):
         raise RuntimeError("MSYS2 libmpv API 2 DLL is missing")
     files = native.installed_files()
     roots = [
-        (executable, bin_dir / "SpoolCut-egui-Prototype.exe"),
+        (executable, bin_dir / "SpoolCut.exe"),
         (executable.with_name("spoolcut.exe"), bin_dir / "spoolcut-cli.exe"),
         (dll, bin_dir / dll.name),
     ]
@@ -248,7 +249,7 @@ def windows(executable, dist, scratch, revision, prefix):
     packages = native.copy_pe_runtime(prefix, bin_dir, roots, files, system_dlls={"opengl32.dll"})
     software = bundle / "software"
     mesa = ("opengl32.dll", "libgallium_wgl.dll")
-    software_roots = [(executable, software / "SpoolCut-egui-Prototype.exe")]
+    software_roots = [(executable, software / "SpoolCut.exe")]
     software_roots.extend((prefix / "bin" / name, software / name) for name in mesa)
     packages.update(native.copy_pe_runtime(prefix, software, software_roots, files))
     if any((bin_dir / name).exists() for name in (*mesa, "libLLVM-23.dll")):

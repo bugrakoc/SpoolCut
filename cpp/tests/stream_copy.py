@@ -168,7 +168,10 @@ def sequence(case, root, cli, core_tests):
             long_dir /= "long directory component with spaces and unicode ş"
         long_dir.mkdir(parents=True)
         destination = long_dir / "birleşik video.mkv"
-        run(core_tests, project, destination)
+        if core_tests is None:
+            run(cli, "export", project, destination)
+        else:
+            run(core_tests, project, destination)
         assert destination.is_file(), destination
 
     a_frames, b_frames = frames(a), frames(b)
@@ -1131,7 +1134,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "codec-promotion", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--core-tests", type=Path, required=True)
+    parser.add_argument("--core-tests", type=Path, help="use the Qt core helper for the AVC long-path check")
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
     args = parser.parse_args()
     if args.case == "camera-retiming" and not args.camera:
@@ -1164,7 +1167,7 @@ def main():
         elif args.case == "rejected":
             rejected(root, cli)
         else:
-            sequence(args.case, root, cli, args.core_tests.resolve())
+            sequence(args.case, root, cli, args.core_tests.resolve() if args.core_tests else None)
     return 0
 
 

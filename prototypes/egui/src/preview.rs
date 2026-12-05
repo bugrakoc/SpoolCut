@@ -459,6 +459,9 @@ impl GlTarget {
             let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE) as u32;
             gl.active_texture(glow::TEXTURE0);
             let bound = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            let unpack_alignment = gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
+            let unpack_row_length = gl.get_parameter_i32(glow::UNPACK_ROW_LENGTH);
+            let unpack_buffer = gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING);
             let mut viewport = [0; 4];
             let mut scissor = [0; 4];
             let mut clear = [0.0; 4];
@@ -476,6 +479,15 @@ impl GlTarget {
             let blend_enabled = gl.is_enabled(glow::BLEND);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
+            // egui uploads its atlas with byte alignment and leaves its
+            // painter bindings in the shared context. libmpv's OpenGL
+            // contract requires standard defaults on entry.
+            gl.use_program(None);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             let result = (|| {
                 if self.size != size {
@@ -492,6 +504,18 @@ impl GlTarget {
                         glow::PixelUnpackData::Slice(None),
                     );
                     configure_texture(&gl);
+                    let version = gl.version();
+                    if version.is_embedded && version.major >= 3
+                        || (version.major, version.minor) >= (3, 3)
+                    {
+                        // The preview is an opaque video image. The egui
+                        // painter interprets native textures as premultiplied.
+                        gl.tex_parameter_i32(
+                            glow::TEXTURE_2D,
+                            glow::TEXTURE_SWIZZLE_A,
+                            glow::ONE as i32,
+                        );
+                    }
                     gl.bind_texture(glow::TEXTURE_2D, None);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                     gl.framebuffer_texture_2d(
@@ -518,6 +542,9 @@ impl GlTarget {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, bound);
             gl.active_texture(active);
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, unpack_buffer);
+            gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, unpack_row_length);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, unpack_alignment);
             gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             gl.scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
             gl.clear_color(clear[0], clear[1], clear[2], clear[3]);

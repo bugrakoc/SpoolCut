@@ -5,15 +5,36 @@ mod alloc_profile;
 mod app;
 mod preview;
 mod session;
+mod system;
 mod timeline;
 mod validation;
+#[cfg(target_os = "linux")]
+mod wayland_drop;
 
 use preview::Mode;
 use spoolcut_egui_prototype::{cli, process::Result};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-const TITLE: &str = "SpoolCut Rust + egui Prototype V2";
-const APP_ID: &str = "io.github.bugrakoc.SpoolCut.EguiPrototypeV2";
+const TITLE: &str = "SpoolCut";
+const APP_ID: &str = "io.github.bugrakoc.SpoolCut";
+
+#[cfg(windows)]
+#[derive(Debug)]
+struct SystemGlError(String);
+
+#[cfg(windows)]
+impl std::fmt::Display for SystemGlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "System OpenGL 3.3 or later is required (detected {})",
+            self.0
+        )
+    }
+}
+
+#[cfg(windows)]
+impl std::error::Error for SystemGlError {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gui {
@@ -142,6 +163,7 @@ fn entry(args: &[OsString]) -> Result<()> {
         Err(error) if gui == Gui::Auto && graphics_startup_failed(&error) => {
             tracing::warn!(%error, "gui_fallback");
             start_software(args, true)
+                .map_err(|fallback| format!("System OpenGL startup failed: {error}. {fallback}"))
         }
         Err(error) if gui == Gui::OpenGl && graphics_startup_failed(&error) => Err(format!(
             "System OpenGL startup failed: {error}. Try SPOOLCUT_EGUI_GUI=software."
@@ -151,6 +173,10 @@ fn entry(args: &[OsString]) -> Result<()> {
 }
 
 fn graphics_startup_failed(error: &eframe::Error) -> bool {
+    #[cfg(windows)]
+    if matches!(error, eframe::Error::AppCreation(reason) if reason.is::<SystemGlError>()) {
+        return true;
+    }
     matches!(
         error,
         eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_)

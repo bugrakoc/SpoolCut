@@ -4,7 +4,11 @@ use crate::{
     APP_ID, Gui, TITLE,
     preview::{Mode, Preview},
 };
-use crate::{session::Session, timeline::Timeline, validation::Validation};
+use crate::{
+    session::{MISSING_MEDIA, Session},
+    timeline::{Timeline, paint_missing},
+    validation::Validation,
+};
 use eframe::{
     Frame,
     egui::{self, Key, Modifiers},
@@ -62,6 +66,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 .expect("repository app icon"),
             ),
         renderer: eframe::Renderer::Glow,
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     let mute = !matches!(run, Run::Editor(_)) || std::env::var_os("SPOOLCUT_EGUI_MUTE").is_some();
@@ -71,6 +76,17 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
         TITLE,
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if gui != Gui::Software
+                && let Some(gl) = &cc.gl
+            {
+                use eframe::glow::{self, HasContext};
+                let version = gl.version();
+                if version.is_embedded || (version.major, version.minor) < (3, 3) {
+                    let actual = unsafe { gl.get_parameter_string(glow::VERSION) };
+                    return Err(crate::SystemGlError(actual).into());
+                }
+            }
             let graphics_ms = start.elapsed().as_millis();
             let began = Instant::now();
             let library = PlayerLibrary::load()?;
@@ -98,6 +114,9 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             };
             tracing::info!(renderer = %preview.info, decode = "cpu", mpv = %preview.player.version, backend,
                 startup_ms = start.elapsed().as_millis(), "renderer");
+            if diagnostic {
+                tracing::info!(%backend, platform = %crate::system::describe(), "system_information");
+            }
             Ok(Box::new(Editor::new(
                 run,
                 preview,
@@ -105,6 +124,12 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 start,
                 outcome,
                 backend,
+                #[cfg(target_os = "linux")]
+                if diagnostic {
+                    None
+                } else {
+                    crate::wayland_drop::FileDrop::new(cc)
+                },
             )))
         }),
     )?;
@@ -140,6 +165,12 @@ struct Task {
     dialog: bool,
 }
 
+struct RateChange {
+    rate: Option<Time>,
+    summary: String,
+    clips: Vec<String>,
+}
+
 pub struct Editor {
     pub session: Session,
     pub preview: Preview,
@@ -150,6 +181,7 @@ pub struct Editor {
     task: Option<Task>,
     info: bool,
     rate_text: String,
+    rate_change: Option<RateChange>,
     validation: Option<Validation>,
     outcome: Outcome,
     startup: bool,
@@ -157,6 +189,8 @@ pub struct Editor {
     project_import: Option<Vec<PathBuf>>,
     project_path: Option<PathBuf>,
     backend: &'static str,
+    #[cfg(target_os = "linux")]
+    wayland_drop: Option<crate::wayland_drop::FileDrop>,
 }
 
 impl Editor {
@@ -167,6 +201,7 @@ impl Editor {
         initial: Instant,
         outcome: Outcome,
         backend: &'static str,
+        #[cfg(target_os = "linux")] wayland_drop: Option<crate::wayland_drop::FileDrop>,
     ) -> Self {
         let session = Session::default();
         let diagnostics = !matches!(run, Run::Editor(_));
@@ -190,6 +225,7 @@ impl Editor {
             task: None,
             info: false,
             rate_text: String::new(),
+            rate_change: None,
             validation,
             outcome,
             startup,
@@ -197,6 +233,8 @@ impl Editor {
             project_import,
             project_path: None,
             backend,
+            #[cfg(target_os = "linux")]
+            wayland_drop,
         }
     }
 
@@ -269,7 +307,7 @@ impl Editor {
                 self.timeline.cancel();
                 self.session.status = "Project opened".into();
                 self.session.replace(&self.preview.player, *edit);
-                self.timeline.view.fit(self.session.duration());
+                self.timeline.fit();
                 self.sync_rate();
             }
             Ok(Response::Saved(path, remember)) => {
@@ -279,11 +317,16 @@ impl Editor {
                 }
             }
             Ok(Response::Relinked(id, source)) => {
+                let had_timing = !self.session.spans.is_empty();
                 let result = self.session.edit.relink(&id, source);
-                if result.is_ok() {
+                let relinked = result.is_ok();
+                self.edit_result(result);
+                if relinked && self.session.status.is_empty() {
+                    if !had_timing && !self.session.spans.is_empty() {
+                        self.timeline.fit();
+                    }
                     self.session.status = "Media relinked".into();
                 }
-                self.edit_result(result);
             }
             Ok(Response::Imported(items)) => {
                 let mut imported = 0;
@@ -314,9 +357,6 @@ impl Editor {
     }
 
     pub fn import(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            return;
-        }
         if paths.len() == 1
             && paths[0]
                 .extension()
@@ -325,13 +365,21 @@ impl Editor {
             self.open(paths.into_iter().next().unwrap());
             return;
         }
+        self.import_media(paths, false);
+    }
+
+    fn import_media(&mut self, paths: Vec<PathBuf>, atomic: bool) {
+        if paths.is_empty() {
+            return;
+        }
         self.start_task("Inspecting media…", false, move |cancel| {
             let mut records = Vec::with_capacity(paths.len());
             for path in paths {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Operation cancelled".into());
                 }
-                records.push(inspect_source(&path, cancel));
+                let record = inspect_source(&path, cancel);
+                records.push(if atomic { Ok(record?) } else { record });
             }
             if cancel.load(Ordering::Relaxed) {
                 return Err("Operation cancelled".into());
@@ -360,7 +408,7 @@ impl Editor {
             return;
         };
         match dialog {
-            Dialog::Import => self.import(paths),
+            Dialog::Import => self.import_media(paths, false),
             Dialog::Open => self.open(path),
             Dialog::Save => {
                 let edit = self.snapshot();
@@ -374,6 +422,10 @@ impl Editor {
                 });
             }
             Dialog::Export => {
+                self.session.refresh_missing_media(&self.preview.player);
+                if !self.can_export() {
+                    return;
+                }
                 let edit = self.snapshot();
                 self.start_task("Verifying stream-copy export…", false, move |cancel| {
                     export::export(&edit, &path, cancel)
@@ -395,6 +447,9 @@ impl Editor {
     }
 
     fn dialog(&mut self, dialog: Dialog) {
+        if matches!(dialog, Dialog::Export) && !self.can_export() {
+            return;
+        }
         let pcm = self
             .session
             .edit
@@ -444,6 +499,10 @@ impl Editor {
             };
             Ok(Response::Dialog(dialog, paths))
         });
+    }
+
+    fn can_export(&self) -> bool {
+        !self.session.missing_media && !self.session.spans.is_empty()
     }
 
     pub fn edit_result(&mut self, result: Result<()>) {
@@ -514,26 +573,96 @@ impl Editor {
         }
     }
 
-    fn rate(&mut self) {
-        let result = if self.rate_text.trim().is_empty() {
-            self.session.edit.set_rate(None)
-        } else {
-            self.rate_text
-                .trim()
-                .parse()
-                .and_then(|rate| self.session.edit.set_rate(Some(rate)))
+    fn rate(&mut self, rate: Result<Option<Time>>) {
+        let result = rate.and_then(|rate| {
+            let edit = &self.session.edit;
+            let before = edit.sequence.rate(&edit.sources);
+            let next = edit.prepare_rate(rate)?;
+            let after = next.rate(&edit.sources);
+            if let (Some(before), Some(after)) = (before, after)
+                && before != after && !next.clips.is_empty()
+            {
+                let old = edit.sequence.spans(&edit.sources)?;
+                let new = next.spans(&edit.sources)?;
+                let summary = format!(
+                    "{:.3} fps ({before}) → {:.3} fps ({after})\nTimeline duration {:.6} s → {:.6} s. Selected source frames stay the same.",
+                    before.seconds(),
+                    after.seconds(),
+                    old.last().unwrap().end.seconds(),
+                    new.last().unwrap().end.seconds(),
+                );
+                let clips = next.clips.iter().zip(old.iter().zip(&new)).enumerate().map(
+                    |(index, (clip, (old, new)))| format!(
+                        "Clip {} ({})\n{:.3}× → {:.3}×    {:.6} s → {:.6} s",
+                        index + 1, filename(&edit.sources[&clip.source].path),
+                        old.speed.seconds(), new.speed.seconds(),
+                        old.end.seconds() - old.start.seconds(),
+                        new.end.seconds() - new.start.seconds(),
+                    )
+                ).collect();
+                self.rate_change = Some(RateChange { rate, summary, clips });
+                Ok(())
+            } else {
+                self.session.edit.set_rate(rate)
+            }
+        });
+        if self.rate_change.is_none() {
+            self.edit_result(result);
+        }
+    }
+
+    fn confirm_rate(&mut self, ctx: &egui::Context) {
+        let Some(change) = &self.rate_change else {
+            return;
         };
-        self.edit_result(result);
+        let mut apply = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("change-fps")).show(ctx, |ui| {
+            ui.set_width(410.0);
+            ui.heading("Change timeline FPS?");
+            ui.label(&change.summary);
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for detail in &change.clips {
+                        ui.separator();
+                        ui.label(detail);
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                apply = ui.button("Change FPS").clicked();
+            });
+        });
+        if apply {
+            let result = self.session.edit.set_rate(change.rate);
+            self.rate_change = None;
+            self.edit_result(result);
+        } else if cancel || modal.should_close() {
+            self.rate_change = None;
+            self.sync_rate();
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input()
-            || self.info
-            || self.task.as_ref().is_some_and(|task| task.dialog)
-        {
+        if self.rate_change.is_some() || self.task.as_ref().is_some_and(|task| task.dialog) {
             return;
         }
         let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        if ctx.egui_wants_keyboard_input() || self.info {
+            for (shortcut, action) in [
+                (Key::X, egui::ViewportCommand::RequestCut),
+                (Key::C, egui::ViewportCommand::RequestCopy),
+                (Key::V, egui::ViewportCommand::RequestPaste),
+            ] {
+                if key(Modifiers::COMMAND, shortcut) {
+                    ctx.send_viewport_cmd(action);
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::O) {
             self.dialog(Dialog::Open);
         } else if key(Modifiers::COMMAND, Key::O) {
@@ -589,7 +718,8 @@ impl Editor {
                     ("Save Copy…", Dialog::Save),
                     ("Export Video…", Dialog::Export),
                 ] {
-                    if ui.button(label).clicked() {
+                    let enabled = !matches!(action, Dialog::Export) || self.can_export();
+                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                         ui.close();
                         self.dialog(action);
                     }
@@ -647,15 +777,11 @@ impl Editor {
             if ui.button("Redo").on_hover_text("Ctrl+Shift+Z").clicked() {
                 self.undo(true);
             }
+            ui.separator();
             if ui
-                .button("Split")
-                .on_hover_text("S · Split at nearest safe boundary")
+                .add_enabled(self.can_export(), egui::Button::new("Export…"))
                 .clicked()
             {
-                self.split();
-            }
-            ui.separator();
-            if ui.button("Export…").clicked() {
                 self.dialog(Dialog::Export);
             }
         });
@@ -682,15 +808,28 @@ impl Editor {
                     } else {
                         name
                     });
+                    let selected_item = self.session.selected_source.as_ref() == Some(id);
                     if missing {
-                        label = label.color(ui.visuals().error_fg_color);
+                        label = label.color(ui.visuals().text_color());
                     }
                     let response = ui.add(
                         egui::Button::new(label)
-                            .selected(self.session.selected_source.as_ref() == Some(id))
+                            .selected(selected_item && !missing)
+                            .frame(!missing)
                             .min_size(egui::vec2(ui.available_width(), 26.0))
                             .sense(egui::Sense::click_and_drag()),
                     );
+                    if missing && ui.is_rect_visible(response.rect) {
+                        let painter = ui.painter_at(response.rect);
+                        paint_missing(&painter, response.rect, selected_item);
+                        painter.text(
+                            response.rect.left_center() + egui::vec2(8.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{}  [Missing]", filename(&source.path)),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            ui.visuals().text_color(),
+                        );
+                    }
                     if response.clicked() || response.double_clicked() {
                         selected = Some(id.clone());
                         append = response.double_clicked();
@@ -776,10 +915,20 @@ impl Editor {
             }
             _ => {}
         };
+        if self.session.missing_media {
+            ui.painter().with_clip_rect(rect).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                MISSING_MEDIA,
+                egui::FontId::proportional(15.0),
+                egui::Color32::from_rgb(239, 183, 185),
+            );
+        }
         ui.add_space(3.0);
         ui.horizontal(|ui| {
+            let playable = self.session.can_play();
             if ui
-                .button("Previous")
+                .add_enabled(playable, egui::Button::new("Previous"))
                 .on_hover_text("Left · Previous safe keyframe")
                 .clicked()
             {
@@ -790,11 +939,15 @@ impl Editor {
             } else {
                 "Play"
             };
-            if ui.button(play).on_hover_text("Space").clicked() {
+            if ui
+                .add_enabled(playable, egui::Button::new(play))
+                .on_hover_text("Space")
+                .clicked()
+            {
                 self.session.toggle(&self.preview.player);
             }
             if ui
-                .button("Next")
+                .add_enabled(playable, egui::Button::new("Next"))
                 .on_hover_text("Right · Next safe keyframe")
                 .clicked()
             {
@@ -819,7 +972,14 @@ impl Editor {
                 self.timeline.zoom(1.4, self.session.position, duration);
             }
             if ui.button("Fit").clicked() {
-                self.timeline.view.fit(duration);
+                self.timeline.fit();
+            }
+            if ui
+                .add_enabled(self.can_export(), egui::Button::new("Split"))
+                .on_hover_text("S · Split at nearest safe boundary")
+                .clicked()
+            {
+                self.split();
             }
             ui.separator();
             ui.label("FPS");
@@ -829,18 +989,36 @@ impl Editor {
                 .sequence
                 .rate(&self.session.edit.sources)
                 .map_or("Auto".into(), |fps| format!("Auto ({:.3})", fps.seconds()));
-            let response = ui.add(
+            let enabled = !self.busy() && !self.session.missing_media;
+            let response = ui.add_enabled(
+                enabled,
                 egui::TextEdit::singleline(&mut self.rate_text)
                     .hint_text(hint)
                     .desired_width(92.0),
             );
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.button("Apply").clicked() || enter {
-                self.rate();
+            if ui
+                .add_enabled(enabled, egui::Button::new("Apply"))
+                .clicked()
+                || enabled && enter
+            {
+                let text = self.rate_text.trim();
+                self.rate(if text.is_empty() {
+                    Ok(None)
+                } else {
+                    text.parse().map(Some)
+                });
             }
-            if ui.button("Auto").clicked() {
-                self.rate_text.clear();
-                self.rate();
+            if ui.add_enabled(enabled, egui::Button::new("Auto")).clicked() {
+                self.rate(Ok(None));
+            }
+            if let Some((start, end)) = self.session.selected_cut() {
+                ui.separator();
+                ui.label(format!(
+                    "In {:.3} s   Out {:.3} s",
+                    start.seconds(),
+                    end.seconds()
+                ));
             }
         });
     }
@@ -872,6 +1050,22 @@ impl Editor {
 impl eframe::App for Editor {
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
+        #[cfg(target_os = "linux")]
+        if let Some(receiver) = &mut self.wayland_drop {
+            // winit reads the display socket. The auxiliary event queue
+            // needs dispatch even when a drag generates no winit events.
+            ctx.request_repaint_after(Duration::from_millis(125));
+            match receiver.receive() {
+                Ok(paths) if self.rate_change.is_none() => self.import_media(paths, true),
+                Ok(_) => {}
+                Err(error) => self.session.status = error,
+            }
+        }
+        let was_missing = self.session.missing_media;
+        self.session.refresh_missing_media(&self.preview.player);
+        if was_missing && !self.session.spans.is_empty() {
+            self.timeline.fit();
+        }
         if let Some(paths) = self.project_import.take() {
             self.import(paths);
         }
@@ -896,7 +1090,9 @@ impl eframe::App for Editor {
                 .map(|f| f.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        self.import(dropped);
+        if self.rate_change.is_none() {
+            self.import_media(dropped, true);
+        }
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("timeline")
@@ -916,12 +1112,14 @@ impl eframe::App for Editor {
             .max_size(460.0)
             .show(ui, |ui| self.bin(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
+        self.confirm_rate(&ctx);
 
         if self.info {
             let mut text = format!(
-                "{TITLE} {}\nWindow backend: {}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
+                "{TITLE} {}\nWindow backend: {}\n{}\n{}\nlibmpv API {}\nVideo decoding: CPU (hwdec=no)\nFFmpeg: {}\nFFprobe: {}\nViewport: {:?} pixels at {:.2} pixels/point",
                 env!("CARGO_PKG_VERSION"),
                 self.backend,
+                crate::system::describe(),
                 self.preview.info,
                 self.preview.player.version,
                 process::tool("ffmpeg").display(),
@@ -963,6 +1161,8 @@ impl eframe::App for Editor {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "linux")]
+        drop(self.wayland_drop.take());
         if let Some(task) = self.task.take() {
             task.cancel.store(true, Ordering::Relaxed);
             if !task.dialog {

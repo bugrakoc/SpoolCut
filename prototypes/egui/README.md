@@ -1,11 +1,11 @@
 # SpoolCut Rust + egui
 
-This editor is the starting point for the Rust + egui migration. See the
-[project roadmap](../../ROADMAP.md#rust-and-egui-development) for what remains
-to reach SpoolCut 0.6.0 parity. The development build targets native X11,
-Wayland and Win32 and uses the experimental application ID
-`io.github.bugrakoc.SpoolCut.EguiPrototype`. Build from this directory with
-the pinned Rust toolchain and two jobs.
+This is the SpoolCut 0.6.1 Rust + egui editor. It targets native X11,
+Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
+The root CMake project and VERSION file belong to the Qt 0.6.0 reference.
+Build the Rust candidate from this directory with the pinned Rust toolchain.
+See the [0.6.1 roadmap](../../ROADMAP.md#061--rust-migration-desktop-parity-and-stabilization)
+for qualification progress.
 
 ```sh
 export CARGO_BUILD_JOBS=2
@@ -19,17 +19,22 @@ cargo build --release --locked
 Use local libmpv client API 2.3+, FFmpeg and FFprobe, or the bundled copies.
 The libmpv build must support the desired decoders. Override the tools with
 `SPOOLCUT_EGUI_MPV`, `SPOOLCUT_EGUI_FFMPEG` and `SPOOLCUT_EGUI_FFPROBE`.
-Import synthetic local MP4, MOV or MKV files. Preview-only clips are labeled
-in the Media Bin. Double-click media or drag it to the timeline to add an
-instance. The preview uses Space for play/pause and arrow keys for safe
-keyframes. Drag the ruler to scrub by frame. Ctrl+wheel zooms around the
-pointer. Drag either clip edge to trim or drag the clip body to reorder.
+Import or drop local MP4, MOV or MKV files into the editor. Preview-only
+clips are labeled in the Media Bin. Double-click media or drag it to the
+timeline to add an instance. The preview uses Space for play/pause and
+arrow keys for safe keyframes. Drag the ruler to scrub by frame.
+Ctrl+wheel zooms around the pointer. Drag a clip edge to trim or its body
+to reorder. Select a clip to see its source In and Out. Split is available
+in the timeline toolbar and with S. The timeline follows playback while
+zoomed in. Changing the effective timeline FPS prompts for confirmation
+and shows each clip's speed and duration changes.
 
 Projects use the 0.6.0 JSON format with exact source PTS and rational
 timeline FPS. Open an existing project, relink missing media from the
 Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
 projects migrate when all clips agree on one timeline FPS. Relative
-source paths resolve from the project file.
+source paths resolve from the project file. If a referenced source is
+missing, relink it or remove its clips to resume playback and export.
 
 Choose **Export Video** for verified stream copy to MKV, MP4 or MOV.
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
@@ -97,9 +102,12 @@ SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software \
 target/release/spoolcut-egui-prototype --benchmark fixtures/bench-1080p-avc-aac.mp4 60 8
 ```
 
-The [development workflow](../../.github/workflows/rust-egui-prototype-v2.yml)
-builds a Debian AppImage and a Windows portable ZIP and verifies stream-copy
-export from each relocated package. The source archives include the Git
+The [candidate workflow](../../.github/workflows/rust-egui-prototype-v2.yml)
+builds the x86-64 Linux AppImage and Windows portable ZIP and verifies
+stream-copy export from each relocated package. Run the AppImage directly
+on Linux or use `--appimage-extract-and-run` on hosts without FUSE. On
+Windows, extract the complete ZIP and start `SpoolCut/bin/SpoolCut.exe`.
+The source archives include the Git
 revision, locked vendored Rust dependencies, reference packaging recipes,
 corresponding native sources and build information. Linux uses the host
 graphics stack. Windows software OpenGL is shipped with its matching source

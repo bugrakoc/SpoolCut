@@ -19,7 +19,9 @@ fn qt_cli(oracle: &Path, cwd: &Path) -> Command {
 }
 
 fn rust_cli(cwd: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_spoolcut"));
+    let executable =
+        env::var_os("SPOOLCUT_061_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_spoolcut").into());
+    let mut command = Command::new(executable);
     command.current_dir(cwd);
     command
 }

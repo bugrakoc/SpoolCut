@@ -171,6 +171,17 @@ pub struct Edit {
 }
 
 impl Edit {
+    pub fn has_missing_timeline_media(&self) -> bool {
+        let mut checked = std::collections::HashSet::new();
+        self.sequence.clips.iter().any(|clip| {
+            checked.insert(&clip.source)
+                && self
+                    .sources
+                    .get(&clip.source)
+                    .is_none_or(|source| !source.path.is_file())
+        })
+    }
+
     pub fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -361,10 +372,7 @@ impl Edit {
         self.commit(next)
     }
 
-    pub fn set_rate(&mut self, rate: Option<Time>) -> Result<()> {
-        if self.sequence.manual_rate == rate {
-            return Ok(());
-        }
+    pub fn prepare_rate(&self, rate: Option<Time>) -> Result<Sequence> {
         if let Some(rate) = rate {
             validate_rate(rate)?;
         }
@@ -376,7 +384,16 @@ impl Edit {
                 .first()
                 .and_then(|clip| self.sources[&clip.source].media.as_ref()?.nominal);
         }
-        self.commit(next)
+        next.spans(&self.sources)?;
+        Ok(next)
+    }
+
+    pub fn set_rate(&mut self, rate: Option<Time>) -> Result<()> {
+        if self.sequence.manual_rate != rate {
+            let next = self.prepare_rate(rate)?;
+            self.finish(next);
+        }
+        Ok(())
     }
 
     pub fn undo(&mut self) {
@@ -523,6 +540,14 @@ impl View {
         self.scroll = 0.0;
         self.scale = (self.width / duration.seconds().max(0.01)).clamp(0.05, 8000.0);
     }
+
+    pub fn follow(&mut self, position: Time, duration: Time) {
+        let x = self.x(position);
+        if x < 0.0 || x >= self.width {
+            self.scroll += x - 0.15 * self.width;
+            self.clamp(duration);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -644,5 +669,61 @@ mod tests {
         view.zoom(2.0, 250.0, Time::integer(20));
         assert_eq!(view.time(250.0), time);
         assert_eq!(view.x(time), 250.0);
+    }
+
+    #[test]
+    fn playhead_follow_keeps_zoom_and_clamps_at_timeline_end() {
+        let mut view = View::default();
+        let duration = Time::integer(16);
+        view.follow(Time::integer(6), duration);
+        assert_eq!(view.scroll, 0.0);
+        let edge = Time::new(32, 5).unwrap();
+        view.follow(edge, duration);
+        assert!((view.x(edge) - 96.0).abs() < 1e-9);
+        view.follow(duration, duration);
+        assert_eq!(view.x(duration), view.width);
+        assert_eq!(view.scale, 100.0);
+    }
+
+    #[test]
+    fn rate_proposal_preserves_cuts_and_only_apply_creates_history() {
+        let (mut edit, id) = example();
+        edit.insert(&id, 0).unwrap();
+        edit.split(0, 48).unwrap();
+        let clips = edit.sequence.clips.clone();
+        let rate = Time::new(30_000, 1_001);
+        let proposal = edit.prepare_rate(rate).unwrap();
+        assert_eq!(proposal.clips, clips);
+        assert_eq!(edit.sequence.manual_rate, None);
+        assert_eq!(edit.sequence.clips, clips);
+        edit.undo();
+        assert_eq!(edit.sequence.clips.len(), 1);
+        edit.redo();
+        edit.set_rate(rate).unwrap();
+        let spans = proposal.spans(&edit.sources).unwrap();
+        assert_eq!(edit.sequence.spans(&edit.sources).unwrap(), spans);
+        edit.undo();
+        assert_eq!(edit.sequence.manual_rate, None);
+        assert_eq!(edit.sequence.clips, clips);
+        edit.redo();
+        assert_eq!(edit.sequence.manual_rate, rate);
+        assert_eq!(edit.sequence.clips, clips);
+        assert_eq!(edit.sequence.spans(&edit.sources).unwrap(), spans);
+    }
+
+    #[test]
+    fn missing_media_check_only_blocks_referenced_sources() {
+        let (mut edit, id) = example();
+        let mut missing = edit.sources[&id].clone();
+        let directory = tempfile::tempdir().unwrap();
+        missing.path = directory.path().join("missing.mp4");
+        let missing = edit.import(missing);
+        edit.insert(&id, 0).unwrap();
+        assert!(!edit.has_missing_timeline_media());
+        edit.sequence.clips[0].source = missing.clone();
+        assert!(edit.has_missing_timeline_media());
+        let original = edit.sources[&id].clone();
+        edit.relink(&missing, original).unwrap();
+        assert!(!edit.has_missing_timeline_media());
     }
 }

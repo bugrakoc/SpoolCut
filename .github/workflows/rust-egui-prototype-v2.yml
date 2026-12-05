@@ -1,4 +1,4 @@
-name: Rust egui development
+name: SpoolCut Rust release candidates
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
-            cmake ninja-build qt6-base-dev ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+            ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-xkb1 libdbus-1-3 fonts-dejavu-core x11-utils xvfb xauth xdotool \
             squashfs-tools xz-utils zstd
           sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
@@ -52,16 +52,6 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           python3 scripts/verify-fixtures.py target/release/spoolcut-egui-prototype fixtures
-      - name: Compare the Rust CLI with the 0.6.0 core
-        run: |
-          cmake -S . -B build-parity -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPOOLCUT_BUILD_DESKTOP=OFF
-          cmake --build build-parity --parallel 2 --target spoolcut spoolcut-core-tests
-          (cd prototypes/egui && SPOOLCUT_060_CLI="$GITHUB_WORKSPACE/build-parity/spoolcut" \
-            cargo test --locked --test qt_060_parity -- --ignored)
-          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
-            python3 cpp/tests/stream_copy.py "$scenario" --cli prototypes/egui/target/release/spoolcut \
-              --core-tests build-parity/spoolcut-core-tests
-          done
       - name: Package the AppImage and matching source
         run: |
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
@@ -70,8 +60,8 @@ jobs:
       - name: Verify the relocated AppImage, software video, keyboard and export
         run: |
           mkdir -p 'dist-rust-egui-v2/Relocated ü'
-          cp dist-rust-egui-v2/*.AppImage 'dist-rust-egui-v2/Relocated ü/SpoolCut egui.AppImage'
-          image="$PWD/dist-rust-egui-v2/Relocated ü/SpoolCut egui.AppImage"
+          cp dist-rust-egui-v2/*.AppImage 'dist-rust-egui-v2/Relocated ü/SpoolCut.AppImage'
+          image="$PWD/dist-rust-egui-v2/Relocated ü/SpoolCut.AppImage"
           fixtures="$PWD/prototypes/egui/fixtures"
           SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software xvfb-run -a -s '-screen 0 1280x800x24' \
             env PATH=/usr/bin:/bin "$image" --appimage-extract-and-run --smoke "$fixtures" \
@@ -89,23 +79,49 @@ jobs:
               cat dist-rust-egui-v2/export.log
               exit 1
             }
-      - name: Diagnose forced libmpv OpenGL video on Debian llvmpipe
-        id: forced_gl
-        continue-on-error: true
+      - name: Verify forced libmpv OpenGL composition on Debian llvmpipe
         run: |
-          image="$PWD/dist-rust-egui-v2/Relocated ü/SpoolCut egui.AppImage"
+          image="$PWD/dist-rust-egui-v2/Relocated ü/SpoolCut.AppImage"
           fixtures="$PWD/prototypes/egui/fixtures"
           SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=opengl xvfb-run -a -s '-screen 0 1280x800x24' \
             "$image" --appimage-extract-and-run --smoke "$fixtures" > dist-rust-egui-v2/render-opengl.log 2>&1 || {
               cat dist-rust-egui-v2/render-opengl.log
               exit 1
             }
-      - name: Report the forced renderer outcome
+      - name: Run shared export regressions against the relocated AppImage
         run: |
-          echo 'Debian llvmpipe with forced libmpv OpenGL video: ${{ steps.forced_gl.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+          root="$PWD"
+          relocated="$root/dist-rust-egui-v2/Relocated ü"
+          (cd "$relocated" && ./SpoolCut.AppImage --appimage-extract >/dev/null)
+          app="$relocated/squashfs-root"
+          cli="$relocated/spoolcut-cli"
+          printf '#!/bin/sh\nexec "%s/AppRun" --cli "$@"\n' "$app" > "$cli"
+          chmod +x "$cli"
+          test "$("$cli" --version)" = 'SpoolCut 0.6.1'
+          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
+            echo "Testing $scenario"
+            python3 cpp/tests/stream_copy.py "$scenario" --cli "$cli"
+          done > dist-rust-egui-v2/stream-copy.log 2>&1 || {
+            cat dist-rust-egui-v2/stream-copy.log
+            exit 1
+          }
+          qt="$RUNNER_TEMP/qt-0.6.0"
+          mkdir -p "$qt"
+          (cd "$qt"
+            curl --retry 3 -fsSL https://github.com/bugrakoc/SpoolCut/releases/download/v0.6.0/SpoolCut-0.6.0-Linux-x86_64.AppImage -o SpoolCut.AppImage
+            echo '015744356feb8ce96f3810bfae7b75a8151aa5d196432a431c012b45d2949c8d  SpoolCut.AppImage' | sha256sum -c -
+            chmod +x SpoolCut.AppImage
+            ./SpoolCut.AppImage --appimage-extract >/dev/null)
+          (cd prototypes/egui
+            SPOOLCUT_060_CLI="$qt/squashfs-root/AppRun" SPOOLCUT_061_CLI="$cli" \
+              cargo test --locked --test qt_060_parity -- --ignored) > dist-rust-egui-v2/qt-parity.log 2>&1 || {
+            cat dist-rust-egui-v2/qt-parity.log
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: SpoolCut-Rust-egui-Prototype-V2-Linux-x86_64
+          name: SpoolCut-0.6.1-Linux-x86_64
           path: |
             dist-rust-egui-v2/*.AppImage
             dist-rust-egui-v2/*.AppImage.sha256
@@ -114,8 +130,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: SpoolCut-Rust-egui-Prototype-V2-Linux-sources
+          name: SpoolCut-0.6.1-Linux-sources
           path: dist-rust-egui-v2/*.tar.zst*
           compression-level: 0
           if-no-files-found: error
@@ -174,7 +191,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $env:SPOOLCUT_EGUI_GUI = 'software'
           $env:SPOOLCUT_EGUI_VIDEO = 'software'
-          $exe = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut-egui-Prototype.exe |
+          $exe = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut.exe |
             Where-Object { $_.Directory.Name -eq 'bin' }).FullName
           $fixtures = (Resolve-Path 'prototypes/egui/fixtures').Path
           $params = @{FilePath = $exe; ArgumentList = @('--smoke', ('"{0}"' -f $fixtures)); PassThru = $true; Wait = $true; RedirectStandardOutput = 'dist-rust-egui-v2/stdout.txt'; RedirectStandardError = 'dist-rust-egui-v2/stderr.txt'}
@@ -186,7 +203,7 @@ jobs:
               @(Select-String -Path dist-rust-egui-v2/stderr.txt -Pattern 'source_duration_eof_pass').Count -ne 2) {
             throw "Missing software GUI or composed-preview evidence"
           }
-          $software = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut-egui-Prototype.exe |
+          $software = (Get-ChildItem 'dist-rust-egui-v2/Relocated ü' -Recurse -Filter SpoolCut.exe |
             Where-Object { $_.Directory.Name -eq 'software' }).FullName
           Remove-Item Env:SPOOLCUT_EGUI_GUI
           Remove-Item Env:SPOOLCUT_EGUI_VIDEO
@@ -221,9 +238,40 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & $python prototypes/egui/scripts/verify-packaged-export.py $exe prototypes/egui/fixtures/avc-aac-ntsc.mp4 |
             Tee-Object 'dist-rust-egui-v2/export.txt'
+      - name: Run shared export regressions against the relocated portable ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = (Resolve-Path 'dist-rust-egui-v2/Relocated ü/SpoolCut/bin/spoolcut-cli.exe').Path
+          $runtime = Split-Path $exe
+          $env:PATH = "$runtime;$env:SystemRoot\System32;$env:SystemRoot;$env:PATH"
+          if ((& $exe --version) -ne 'SpoolCut 0.6.1') { throw 'Unexpected CLI version' }
+          & {
+            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','codec-promotion')) {
+              "Testing $scenario"
+              python cpp/tests/stream_copy.py $scenario --cli $exe
+            }
+          } | Tee-Object 'dist-rust-egui-v2/stream-copy.txt'
+          $qt = Join-Path $env:RUNNER_TEMP 'qt-0.6.0'
+          New-Item -Path $qt -ItemType Directory
+          $zip = Join-Path $qt 'SpoolCut.zip'
+          curl.exe --retry 3 -fsSL https://github.com/bugrakoc/SpoolCut/releases/download/v0.6.0/SpoolCut-0.6.0-Windows-x86_64.zip -o $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '19cb75bbe4c0a913c932467cff5a7aca4ea00aa853784e44b2423b6f275fceb3') {
+            throw 'Unexpected Qt reference ZIP checksum'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $qt
+          $env:SPOOLCUT_060_CLI = (Resolve-Path "$qt/SpoolCut/bin/spoolcut-cli.exe").Path
+          $env:SPOOLCUT_061_CLI = $exe
+          Push-Location prototypes/egui
+          try {
+            cargo test --locked --test qt_060_parity -- --ignored
+          } finally {
+            Pop-Location
+          }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: SpoolCut-Rust-egui-Prototype-V2-Windows-x86_64
+          name: SpoolCut-0.6.1-Windows-x86_64
           path: |
             dist-rust-egui-v2/*.zip
             dist-rust-egui-v2/*.zip.sha256
@@ -231,8 +279,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: SpoolCut-Rust-egui-Prototype-V2-Windows-sources
+          name: SpoolCut-0.6.1-Windows-sources
           path: dist-rust-egui-v2/*.tar.zst*
           compression-level: 0
           if-no-files-found: error

@@ -32,11 +32,18 @@ struct Gesture {
 pub struct Timeline {
     pub view: View,
     drag: Option<Gesture>,
+    fit_requested: bool,
+    last_position: Option<Time>,
+    scrolling: bool,
 }
 
 impl Timeline {
     pub fn cancel(&mut self) {
         self.drag = None;
+    }
+
+    pub fn fit(&mut self) {
+        self.fit_requested = true;
     }
 
     pub fn zoom(&mut self, factor: f64, position: Time, duration: Time) {
@@ -95,6 +102,9 @@ impl Timeline {
         );
         self.view.width = f64::from(rect.width().max(1.0));
         let duration = s.duration();
+        if std::mem::take(&mut self.fit_requested) {
+            self.view.fit(duration);
+        }
         let placeholder = s.spans.is_empty() && !s.edit.sequence.clips.is_empty();
         let clip_count = s.edit.sequence.clips.len();
         let max_scroll = |view: View| {
@@ -107,11 +117,14 @@ impl Timeline {
         };
         let to_x = |pos: Pos2| f64::from(pos.x - rect.left());
 
+        let mut manual_scroll = false;
         if let Some(pos) = response.hover_pos() {
             let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
             if zoom != 1.0 && !placeholder {
+                manual_scroll = true;
                 self.view.zoom(f64::from(zoom), to_x(pos), duration);
             } else if scroll != egui::Vec2::ZERO {
+                manual_scroll = true;
                 self.view.scroll -= f64::from(if scroll.x != 0.0 { scroll.x } else { scroll.y });
             }
             if matches!(
@@ -123,6 +136,20 @@ impl Timeline {
         }
 
         self.view.scroll = self.view.scroll.clamp(0.0, max_scroll(self.view));
+        if s.playing
+            && !placeholder
+            && !manual_scroll
+            && !self.scrolling
+            && !response.is_pointer_button_down_on()
+            && self.drag.is_none()
+            && self.last_position.is_none_or(|previous| {
+                self.view.x(previous) >= 0.0 && self.view.x(previous) <= self.view.width
+                    || s.position < previous
+            })
+        {
+            self.view.follow(s.position, duration);
+        }
+        self.last_position = s.playing.then_some(s.position);
         let paint = ui.painter().with_clip_rect(rect);
         paint.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
         let ruler_y = rect.top() + RULER_HEIGHT;
@@ -163,8 +190,8 @@ impl Timeline {
             if left >= self.view.width {
                 break;
             }
-            let x = rect.left() + (left.max(-1.0) as f32);
-            let right = rect.left() + (right.min(self.view.width + 1.0) as f32);
+            let x = rect.left() + left as f32;
+            let right = rect.left() + right as f32;
             let clip_rect = Rect::from_min_max(
                 egui::pos2(x, ruler_y + 5.0),
                 egui::pos2(right, ruler_y + CLIP_HEIGHT),
@@ -172,29 +199,31 @@ impl Timeline {
             let source = &s.edit.sources[&clip.source];
             let missing = !source.path.is_file();
             let selected = s.edit.sequence.selected == Some(clip.id);
-            let fill = if missing {
-                ui.visuals().warn_fg_color.gamma_multiply(0.45)
-            } else if selected {
-                color.gamma_multiply(0.8)
+            if missing {
+                paint_missing(&paint, clip_rect, selected);
             } else {
-                color.gamma_multiply(0.46)
-            };
-            paint.rect(
-                clip_rect,
-                3.0,
-                fill,
-                Stroke::new(1.0, color),
-                StrokeKind::Inside,
-            );
-            if clip_rect.width() > 30.0 {
+                paint.rect(
+                    clip_rect,
+                    3.0,
+                    color.gamma_multiply(if selected { 0.8 } else { 0.46 }),
+                    Stroke::new(1.0, color),
+                    StrokeKind::Inside,
+                );
+            }
+            let visible_clip = clip_rect.intersect(rect);
+            if visible_clip.width() > 30.0 {
                 let name = filename(&source.path);
-                let label = s.spans.get(index).map_or(name.clone(), |span| {
+                let label = if missing {
+                    format!("{name}  [Missing]")
+                } else if let Some(span) = s.spans.get(index) {
                     format!("{name}   {:.2}×", span.speed.seconds())
-                });
+                } else {
+                    name
+                };
                 paint
-                    .with_clip_rect(clip_rect.shrink2(egui::vec2(4.0, 0.0)))
+                    .with_clip_rect(visible_clip.shrink2(egui::vec2(4.0, 0.0)))
                     .text(
-                        clip_rect.left_top() + egui::vec2(8.0, 8.0),
+                        visible_clip.left_top() + egui::vec2(8.0, 8.0),
                         Align2::LEFT_TOP,
                         label,
                         FontId::proportional(13.0),
@@ -256,10 +285,9 @@ impl Timeline {
             && let Some(pos) = ui.input(|i| i.pointer.press_origin())
             && let Some(kind) = self.drag_kind(s, to_x(pos), pos.y < ruler_y)
         {
+            s.pause(player);
             if let Drag::Trim(index, _) | Drag::Move(index) = kind {
                 s.edit.select(Some(s.edit.sequence.clips[index].id));
-            } else {
-                s.pause(player);
             }
             self.drag = Some(Gesture {
                 origin: to_x(pos),
@@ -326,13 +354,14 @@ impl Timeline {
             s.seek(player, drag.original_time, false);
         }
         let max = max_scroll(self.view);
-        if max > 0.0 {
-            ui.add(
-                egui::Slider::new(&mut self.view.scroll, 0.0..=max)
-                    .show_value(false)
-                    .text("Scroll"),
-            );
-        }
+        self.scrolling = max > 0.0
+            && ui
+                .add(
+                    egui::Slider::new(&mut self.view.scroll, 0.0..=max)
+                        .show_value(false)
+                        .text("Scroll"),
+                )
+                .is_pointer_button_down_on();
     }
 
     fn paint_ruler(&self, paint: &egui::Painter, rect: Rect, color: Color32) {
@@ -362,6 +391,43 @@ impl Timeline {
                 color,
             );
             tick += step;
+        }
+    }
+}
+
+pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
+    let fill = Color32::from_rgb(76, 43, 48);
+    let border = Color32::from_rgb(190, 121, 124);
+    paint.rect_filled(rect, 2.0, fill);
+    let width = if selected { 2.0 } else { 1.0 };
+    let outline = rect.shrink(width / 2.0);
+    // Bound the horizontal segments to the viewport even at extreme zoom.
+    let visible = outline.intersect(paint.clip_rect());
+    let stroke = Stroke::new(width, border);
+    if visible.is_positive() {
+        for y in [outline.top(), outline.bottom()] {
+            paint.extend(egui::Shape::dashed_line(
+                &[
+                    egui::pos2(visible.left(), y),
+                    egui::pos2(visible.right(), y),
+                ],
+                stroke,
+                4.0,
+                3.0,
+            ));
+        }
+        for x in [outline.left(), outline.right()] {
+            if visible.x_range().contains(x) {
+                paint.extend(egui::Shape::dashed_line(
+                    &[
+                        egui::pos2(x, visible.top()),
+                        egui::pos2(x, visible.bottom()),
+                    ],
+                    stroke,
+                    4.0,
+                    3.0,
+                ));
+            }
         }
     }
 }
