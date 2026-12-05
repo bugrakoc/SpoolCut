@@ -20,12 +20,19 @@ the CLI and lossless export. Retain libmpv and FFmpeg/FFprobe. The first
 public Rust + egui release is planned for 0.6.1, following desktop parity
 and stabilization; broader timing compatibility remains separate in 0.7.0.
 
+This root ROADMAP.md is the sole active development roadmap. Prototype
+plans and reports are historical evidence, not current instructions.
+See [AGENTS.md](AGENTS.md) for development rules.
+
 ### V2 parity checkpoint — 2026-12-05
 
 Tested candidate: [6b1564ee][rust-parity-revision]. Both packaged CLIs
 reported 0.2.0; identify the tested artifacts by revision, not version.
 
 - [x] Select Rust + egui as the future development stack.
+- [x] Pass the hosted Debian/Fedora and Windows package checks documented
+  in the [package validation report][rust-package-validation], including
+  relocated packages and the Qt CLI comparison.
 - [x] Pass 14/14 packaged Windows CLI regression groups against the
   shipped Qt 0.6.0 CLI.
 - [x] Pass 15/15 applicable Linux packaged CLI regression scenarios
@@ -63,13 +70,16 @@ used a reduced viewport and ran for about 12 seconds. The forced XWayland
 OpenGL preview failed a palette/orientation assertion; forced Windows
 system OpenGL failed the guest's OpenGL capability requirement. Neither
 default renderer failed. These results do not establish universal
-performance superiority over Qt.
+performance superiority over Qt. Earlier legacy Intel HD 3000 and GT 540M
+4K OpenGL trials also showed presentation drops in the default Rust
+profile; preserve this known gap and recheck it during qualification.
 
 Prioritize feature completeness over another dedicated optimization
 iteration. Revisit optimization after stabilization or if qualification
 reveals a specific performance regression.
 
 [rust-parity-revision]: https://github.com/bugrakoc/SpoolCut/tree/6b1564ee37845134711f8193837de259cf61ac34
+[rust-package-validation]: https://github.com/bugrakoc/SpoolCut/blob/ff0d2fe1e3ed95225cf5e3cd700d798062dd4e70/docs/RUST_EGUI_PACKAGE_VALIDATION.md
 [rust-branch]: https://github.com/bugrakoc/SpoolCut/tree/develop/rust-egui
 [rust-build]: https://github.com/bugrakoc/SpoolCut/blob/develop/rust-egui/prototypes/egui/README.md
 [rust-evaluation]: https://github.com/bugrakoc/SpoolCut/blob/0a7a64a79a0621086da21c7cecf8bbaff29ee1e2/docs/PROTOTYPE_V2_REPORT.md
@@ -241,6 +251,8 @@ retiming rules unchanged.
   cancellation, including the remaining Fedora native desktop checks.
 - [ ] Verify physical audio output and A/V synchronization, extended
   playback, join transitions and source/timeline EOF behavior.
+- [ ] Recheck legacy GPU 4K preview presentation drops and validate an
+  appropriate quality-preserving renderer/profile or document its limits.
 - [ ] Check HiDPI scaling, relocated packages and normal AppImage launch
   on supported systems. Record renderer and hardware coverage accurately;
   resolve the VM processor-count discrepancy before performance comparison.
