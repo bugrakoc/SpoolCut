@@ -16,18 +16,60 @@ from the egui V2 implementation on [`develop/rust-egui`][rust-branch].
 See the [Rust build guide][rust-build] and [V2 evaluation][rust-evaluation].
 
 Use the SpoolCut 0.6.0 release as the reference for project files, editing,
-the CLI and lossless export. The V2 export demonstration supports two
-bundled AVC fixtures.
+the CLI and lossless export. Retain libmpv and FFmpeg/FFprobe. The first
+public Rust + egui release is planned for 0.6.1, following desktop parity
+and stabilization; broader timing compatibility remains separate in 0.7.0.
 
-- [ ] Open and save existing SpoolCut projects with exact cut points,
-  timeline frame rates and source relinking. Match 0.6.0 CLI behavior.
-- [ ] Verify lossless export parity for the combinations supported by
-  0.6.0, including H.264 and HEVC, AAC and PCM, and video-only retiming.
-  Check packet identity, timestamps, cancellation and destination safety.
-- [ ] Validate the Linux AppImage and Windows portable ZIP on supported
-  systems. Repeat the legacy 4K preview checks and complete the Windows 11
-  QXL and RTX 4070 Ti Wayland checks recorded in the V2 evaluation.
+### V2 parity checkpoint — 2026-12-05
 
+Tested candidate: [6b1564ee][rust-parity-revision]. Both packaged CLIs
+reported 0.2.0; identify the tested artifacts by revision, not version.
+
+- [x] Select Rust + egui as the future development stack.
+- [x] Pass 14/14 packaged Windows CLI regression groups against the
+  shipped Qt 0.6.0 CLI.
+- [x] Pass 15/15 applicable Linux packaged CLI regression scenarios
+  using the 0.6.0 assertions, with an adapter for the AVC long-path step.
+- [x] Demonstrate lossless export parity in the tested 0.6.0 scope:
+  H.264/HEVC, AAC/24-bit PCM, compatible MKV/MP4/MOV, native CFR/VFR,
+  video-only retiming, packet/frame identity and timestamp checks.
+- [x] Pass seven Fedora shell-only supplementary checks, including
+  cancellation, concurrent publication, destination preservation, source
+  replacement detection, injected mux failure and staging cleanup.
+- [x] Validate original DJI Osmo Action 4 4K HEVC/AAC recordings:
+  selected packet identity, three-format trimmed exports, full-length
+  MKV export (507.120 s, 12,678 video packets and 23,771 selected AAC
+  packets), re-import/re-export and camera-derived video-only retiming.
+  Retain the originals as regression fixtures. These recordings are CFR,
+  not evidence of broader real-camera VFR coverage.
+- [x] Pass default preview smoke tests on Fedora 45 Wayland/XWayland
+  and Windows 11 QXL, including Windows bundled Mesa fallback.
+- [x] Confirm smooth playback on the maintainer's RTX 4070 Ti Wayland
+  workstation, including window movement/resizing and acceptable joins.
+- [ ] Complete existing-project open/save, exact cut point and timeline
+  rate preservation, GUI relinking and native editing parity.
+- [ ] Complete packaged desktop and platform qualification in 0.6.1;
+  rerun the lossless regression suites on the release candidate.
+
+Evidence limits: Fedora used the release regression assertions rather than
+a live Qt AppImage comparison; direct FUSE launch was unavailable in the
+managed executor, so extract-and-run was tested. Windows reported four
+active logical processors despite the intended eight-vCPU configuration.
+Fedora desktop checks primarily drove internal actions; native input and
+several GUI workflows remain unverified there. Physical audio audibility,
+sustained/full-resolution preview, physical Windows hardware OpenGL and
+mixed-DPI behavior remain open. The Fedora 4K preview smoke was muted,
+used a reduced viewport and ran for about 12 seconds. The forced XWayland
+OpenGL preview failed a palette/orientation assertion; forced Windows
+system OpenGL failed the guest's OpenGL capability requirement. Neither
+default renderer failed. These results do not establish universal
+performance superiority over Qt.
+
+Prioritize feature completeness over another dedicated optimization
+iteration. Revisit optimization after stabilization or if qualification
+reveals a specific performance regression.
+
+[rust-parity-revision]: https://github.com/bugrakoc/SpoolCut/tree/6b1564ee37845134711f8193837de259cf61ac34
 [rust-branch]: https://github.com/bugrakoc/SpoolCut/tree/develop/rust-egui
 [rust-build]: https://github.com/bugrakoc/SpoolCut/blob/develop/rust-egui/prototypes/egui/README.md
 [rust-evaluation]: https://github.com/bugrakoc/SpoolCut/blob/0a7a64a79a0621086da21c7cecf8bbaff29ee1e2/docs/PROTOTYPE_V2_REPORT.md
@@ -144,13 +186,72 @@ passed. It retains a separate maintainer checklist and packages.
   [maintainer checks](docs/MAINTAINER_TESTING.md). The 0.5.0 checkpoint
   remains separately testable and releasable.
 
-## 0.6.1 — Editing and platform follow-up
+## 0.6.1 — Rust migration, desktop parity and stabilization
 
+Planned first public Rust + egui release. Complete desktop parity with
+Qt 0.6.0 and the existing editing/platform follow-up before starting
+0.7.0 feature development. Keep the current lossless media acceptance and
+retiming rules unchanged.
+
+### Desktop integration and editing
+
+- [ ] Fix external file drag-and-drop into the media bin (confirmed
+  failure from Dolphin on the physical Wayland host). Verify single and
+  multiple files from Dolphin and Windows Explorer, including spaces and
+  Unicode in filenames; check rejected input leaves project state intact.
+- [ ] Follow the playhead by scrolling the timeline viewport during
+  playback when it reaches the visible boundary. Preserve zoom and avoid
+  interfering with manual trimming or scrubbing.
+- [ ] Move Split to the timeline toolbar on the same row as zoom controls.
 - [ ] Investigate incorrect In/Out marker updates on the second timeline
   instance of the same media after trimming the preceding instance.
   Check presentation, saved source cut points, timeline timing and export.
+
+### Project and timeline behavior
+
+- [ ] Restore the missing-media preview message ("Relink or remove the
+  missing media from the timeline.") and muted red fill with dashed
+  borders in the media bin and timeline.
+- [ ] Match Qt's disabled playback/export behavior when referenced
+  timeline media is missing; do not block valid timelines merely because
+  an unused bin source is missing.
+- [ ] Refresh timeline scale, geometry and timing after successful
+  relinking without requiring manual Fit. Preserve exact source PTS cuts.
+- [ ] Restore timeline FPS-change impact confirmation with total and
+  per-clip speed/duration details. Cancel must leave the project unchanged;
+  apply and undo/redo must retain exact cut points and timing.
+
+### Renderer and platform compatibility
+
+- [ ] Investigate and resolve the forced libmpv OpenGL video
+  palette/orientation failure under XWayland. Retest composed previews.
+- [ ] Verify Windows system OpenGL capability detection, clear diagnostics
+  and safe fallback where appropriate; do not require unsupported QXL
+  hardware OpenGL. Preserve the working default/bundled Mesa path.
 - [ ] Verify and improve QEMU virtualization detection.
-- [ ] Finish Windows OpenGL and clipboard validation.
+- [ ] Complete Windows and Linux clipboard validation.
+- [ ] Review differing Sony ZV-E1 rejection diagnostics without relaxing
+  safe cut or audio acceptance requirements.
+
+### Release qualification
+
+- [ ] Complete native keyboard, mouse, drag-and-drop, file picker,
+  trim/split/reorder and undo/redo tests on Linux and Windows.
+- [ ] Verify existing-project GUI save/reopen, relinking, export and
+  cancellation, including the remaining Fedora native desktop checks.
+- [ ] Verify physical audio output and A/V synchronization, extended
+  playback, join transitions and source/timeline EOF behavior.
+- [ ] Check HiDPI scaling, relocated packages and normal AppImage launch
+  on supported systems. Record renderer and hardware coverage accurately;
+  resolve the VM processor-count discrepancy before performance comparison.
+- [ ] Correct version metadata, update release/build documentation and
+  record results and remaining limits in the compatibility documentation.
+- [ ] Repeat the complete packaged lossless export regression and DJI
+  Action 4 suites on Linux and Windows; include a live Qt comparison on
+  Linux when the reference AppImage is available.
+- [ ] Produce a 0.6.1 release candidate, complete cross-platform
+  qualification and obtain maintainer approval before publishing the first
+  Rust release. Begin 0.7.0 after the stabilized 0.6.1 release.
 
 ## 0.7.0 — Broader timing compatibility
 
@@ -179,8 +280,9 @@ passed. It retains a separate maintainer checklist and packages.
   alongside it, with stable application ID io.github.bugrakoc.SpoolCut.
   During rapid pre-1.0 beta development AppImage remains the Linux
   distribution format; begin manifest/runtime feasibility work before 1.0.
-- [ ] Select a supported runtime and build/bundle Qt, libmpv and
-  codec-enabled FFmpeg/FFprobe as needed. Verify license compliance,
+- [ ] Select a supported runtime and build/bundle the Rust + egui application,
+  its graphics/runtime dependencies, libmpv and codec-enabled
+  FFmpeg/FFprobe as needed. Verify license compliance,
   corresponding sources, runtime updates and a reproducible manifest.
   Prefer Flathub submission where feasible; do not imply acceptance.
 - [ ] Use least-privilege sandbox permissions, native file-picker portals
