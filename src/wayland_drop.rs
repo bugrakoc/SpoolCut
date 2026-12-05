@@ -28,12 +28,14 @@ use wayland_client::{
 const URI_LIST: &str = "text/uri-list";
 const MAX_OFFER_BYTES: usize = 1024 * 1024;
 
+/// Owns the auxiliary Wayland queue and state for external file drops only.
 pub struct FileDrop {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
 }
 
+/// Tracks seats, currently accepted offers and transfers pending completion.
 struct State {
     surface: ObjectId,
     manager: Option<manager::WlDataDeviceManager>,
@@ -42,6 +44,7 @@ struct State {
     transfers: Vec<Transfer>,
 }
 
+/// A nonblocking URI-list receive with bounded size and lifetime.
 struct Transfer {
     offer: offer::WlDataOffer,
     stream: UnixStream,
@@ -50,6 +53,8 @@ struct Transfer {
 }
 
 impl FileDrop {
+    /// Creates a drop receiver only for a native Wayland window.
+    /// Borrows the existing display rather than opening a second connection.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Option<Self> {
         let RawDisplayHandle::Wayland(display) = cc.display_handle().ok()?.as_raw() else {
             return None;
@@ -59,6 +64,8 @@ impl FileDrop {
         };
         // eframe owns the display and surface. The editor drops this queue
         // in on_exit, while both handles are still valid.
+        // SAFETY: The handles refer to the live eframe Wayland display and
+        // surface; the auxiliary queue must be dropped before their teardown.
         let (connection, surface) = unsafe {
             (
                 Connection::from_backend(Backend::from_foreign_display(
@@ -86,6 +93,8 @@ impl FileDrop {
         })
     }
 
+    /// Dispatches pending events and collects completed file transfers without
+    /// waiting for the compositor or sender to produce additional data.
     pub fn receive(&mut self) -> Result<Vec<PathBuf>, String> {
         self.queue
             .dispatch_pending(&mut self.state)
@@ -98,6 +107,8 @@ impl FileDrop {
             } else {
                 transfer.read()
             };
+            // Keep incomplete transfers for the next UI iteration. Destroy
+            // completed or rejected offers, finishing only completed receives.
             match result {
                 Ok(false) => return true,
                 Ok(true) => {
@@ -118,6 +129,7 @@ impl FileDrop {
 }
 
 impl Transfer {
+    /// Returns true at EOF, false when the sender has not provided more data.
     fn read(&mut self) -> Result<bool, String> {
         let mut buffer = [0; 8192];
         loop {
@@ -152,6 +164,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 interface,
                 version,
             } => match interface.as_str() {
+                // Manager and seat announcements may arrive in either order.
+                // Attach a data device once both are known.
                 "wl_data_device_manager" if version >= 3 => {
                     let manager: manager::WlDataDeviceManager = registry.bind(name, 3, qh, ());
                     for (seat, device) in state.seats.values_mut() {
@@ -205,6 +219,8 @@ impl Dispatch<device::WlDataDevice, ()> for State {
                 id: Some(offer),
                 ..
             } => {
+                // Accept only URI offers directed at this editor surface.
+                // Negotiate copy semantics so the sender retains its files.
                 if state.surface == surface.id()
                     && offer
                         .data::<OfferData>()
@@ -230,6 +246,8 @@ impl Dispatch<device::WlDataDevice, ()> for State {
                     let copy = offer
                         .data::<OfferData>()
                         .is_some_and(|data| data.copy.load(Relaxed));
+                    // Transfer through a nonblocking local stream rather than
+                    // blocking the GUI thread while the sender writes the list.
                     match UnixStream::pair().and_then(|(read, write)| {
                         read.set_nonblocking(true)?;
                         Ok((read, write))
@@ -254,6 +272,7 @@ impl Dispatch<device::WlDataDevice, ()> for State {
     }
 }
 
+/// Records the advertised MIME type and the negotiated copy action.
 #[derive(Default)]
 struct OfferData {
     uri: AtomicBool,
@@ -287,6 +306,8 @@ impl Dispatch<offer::WlDataOffer, OfferData> for State {
 delegate_noop!(State: ignore manager::WlDataDeviceManager);
 delegate_noop!(State: ignore wl_seat::WlSeat);
 
+/// Parses local file URIs into native Unix paths, preserving percent-encoded
+/// bytes and rejecting remote authorities, raw query/fragment markers and NULs.
 fn parse_uris(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
     let list = std::str::from_utf8(bytes).map_err(|_| "Invalid file drop list")?;
     list.lines()
@@ -302,6 +323,8 @@ fn parse_uris(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
             if !uri.starts_with('/') || uri.starts_with("//") || uri.contains(['#', '?']) {
                 return Err("Drop local video files".into());
             }
+            // Decode only after checking URI structure: an encoded delimiter
+            // belongs to the filename rather than URI syntax.
             let bytes = percent_encoding::percent_decode_str(uri).collect::<Vec<_>>();
             if bytes.contains(&0) {
                 return Err("Invalid path in file drop".into());
