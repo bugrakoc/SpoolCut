@@ -4,7 +4,7 @@ Download the Linux x86-64 AppImage or the Windows 11 x86-64 portable ZIP
 from [Releases](https://github.com/bugrakoc/SpoolCut/releases).
 See the [compatibility matrix](COMPATIBILITY.md) for tested Linux
 configurations and the [README](../README.md#download-and-run) for launch
-instructions and renderer settings. Use the 0.6.0 package for current testing.
+instructions and renderer settings. Use the latest stable Rust release (0.6.1 or newer) for current testing.
 
 Start with two short, ordinary MP4 or MOV clips from the same device and
 recording mode. Use H.264 (`avc1`) or HEVC (`hvc1`) with one AAC-LC audio

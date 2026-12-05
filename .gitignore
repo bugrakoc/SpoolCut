@@ -1,2 +1,7 @@
 /build*/
 /dist*/
+/target/
+/fixtures/
+/work/
+__pycache__/
+/msys-prefix.txt

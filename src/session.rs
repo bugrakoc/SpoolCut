@@ -1,0 +1,620 @@
+//! Framework-independent playback orchestration adapted from the Slint
+//! controller. There is one in-flight load and at most one queued successor.
+
+use spoolcut::{
+    edit::{self, Edit, Span},
+    mpv::{Notice, Player},
+    process::Result,
+    timing::Time,
+};
+use std::path::PathBuf;
+
+pub const MISSING_MEDIA: &str = "Relink or remove the missing media from the timeline.";
+
+struct Active {
+    clip: Option<u64>,
+    loaded: bool,
+    entry: Option<i64>,
+    seek_after_load: Option<Time>,
+}
+
+struct Load {
+    path: PathBuf,
+    clip: Option<u64>,
+    start: Time,
+    end: Option<Time>,
+    speed: Time,
+}
+
+struct SourceClock {
+    id: String,
+    duration: Time,
+    position: Time,
+    ended: bool,
+}
+
+impl SourceClock {
+    fn finish(&mut self) {
+        self.position = self.duration;
+        self.ended = true;
+    }
+}
+
+#[derive(Default)]
+pub struct Session {
+    pub edit: Edit,
+    pub position: Time,
+    pub playing: bool,
+    pub spans: Vec<Span>,
+    pub selected_source: Option<String>,
+    pub status: String,
+    pub has_frame: bool,
+    pub transitions: u64,
+    pub restarts: u64,
+    pub dropped: f64,
+    pub decoder_dropped: f64,
+    pub max_av_sync: f64,
+    pub missing_media: bool,
+    source_clock: Option<SourceClock>,
+    active: Option<Active>,
+    loading: bool,
+    queued_load: Option<Load>,
+}
+
+impl Session {
+    pub fn duration(&self) -> Time {
+        self.spans.last().map_or(Time::ZERO, |span| span.end)
+    }
+
+    pub fn preview_clock(&self) -> (Time, Time) {
+        self.source_clock.as_ref().map_or_else(
+            || (self.position, self.duration()),
+            |clock| (clock.position, clock.duration),
+        )
+    }
+
+    pub fn can_render(&self) -> bool {
+        // Give libmpv its target during the initial load. Waiting for
+        // PlaybackRestarted before consuming any render work delays the first
+        // picture and cold playback on software GL. The UI still waits for a
+        // valid frame before showing it. At a join, retain the old picture
+        // while the next file is loading.
+        self.active
+            .as_ref()
+            .is_some_and(|active| !self.has_frame || active.loaded)
+            && !self.source_clock.as_ref().is_some_and(|clock| clock.ended)
+    }
+
+    pub fn keeps_picture(&self) -> bool {
+        self.has_frame || self.active.is_some()
+    }
+
+    pub fn replace(&mut self, player: &Player, edit: Edit) {
+        self.stop(player);
+        self.edit = edit;
+        self.selected_source = self.edit.sources.keys().next().cloned();
+        self.position = Time::ZERO;
+        self.changed(player, Ok(()));
+    }
+
+    pub fn changed(&mut self, player: &Player, result: Result<()>) {
+        if let Err(error) = result {
+            self.status = error;
+            return;
+        }
+        self.stop(player);
+        self.missing_media = self.edit.has_missing_timeline_media();
+        if self.missing_media {
+            self.spans.clear();
+            self.status = MISSING_MEDIA.into();
+            return;
+        }
+        match self.edit.sequence.spans(&self.edit.sources) {
+            Ok(spans) => {
+                self.spans = spans;
+                if self.spans.is_empty() {
+                    self.position = Time::ZERO;
+                } else {
+                    self.seek(player, self.position, false);
+                }
+            }
+            Err(error) => {
+                self.spans.clear();
+                self.status = error;
+            }
+        }
+    }
+
+    pub fn refresh_missing_media(&mut self, player: &Player) {
+        if self.missing_media != self.edit.has_missing_timeline_media() {
+            self.status.clear();
+            self.changed(player, Ok(()));
+        }
+    }
+
+    pub fn can_play(&self) -> bool {
+        !self.missing_media
+            && (!self.spans.is_empty()
+                || (self.edit.sequence.clips.is_empty()
+                    && self.selected_source.as_ref().is_some_and(|id| {
+                        self.edit
+                            .sources
+                            .get(id)
+                            .is_some_and(|source| source.available().is_ok())
+                    })))
+    }
+
+    pub fn selected_cut(&self) -> Option<(Time, Time)> {
+        let clip = self.edit.selected().ok()?;
+        let media = self.edit.sources.get(&clip.source)?.media.as_ref()?;
+        Some((
+            media.base.checked_mul(Time::integer(clip.start))?,
+            media.base.checked_mul(Time::integer(clip.end))?,
+        ))
+    }
+
+    pub fn at(&self, time: Time) -> Option<(usize, i64)> {
+        let index = self
+            .spans
+            .partition_point(|span| span.end <= time)
+            .min(self.spans.len().checked_sub(1)?);
+        let clip = &self.edit.sequence.clips[index];
+        let media = self.edit.sources.get(&clip.source)?.media.as_ref()?;
+        let pts = edit::pts_at(clip, self.spans[index], media, time)?;
+        Some((index, pts.clamp(clip.start, clip.end)))
+    }
+
+    pub fn jump(&mut self, player: &Player, ahead: bool) {
+        if let Some(clock) = &mut self.source_clock {
+            if self.has_frame
+                && let Some(media) = self.edit.sources[&clock.id].media.as_ref()
+            {
+                let index = media.boundaries.partition_point(|&pts| {
+                    media.source_clock(pts).is_some_and(|time| {
+                        if ahead {
+                            time <= clock.position
+                        } else {
+                            time < clock.position
+                        }
+                    })
+                });
+                let index = if ahead {
+                    Some(index)
+                } else {
+                    index.checked_sub(1)
+                };
+                if let Some(target) = index
+                    .and_then(|index| media.boundaries.get(index))
+                    .filter(|&&pts| pts < media.end)
+                    .and_then(|&pts| media.source_clock(pts))
+                {
+                    match player.seek(target.seconds()) {
+                        Ok(()) => {
+                            clock.position = target;
+                            clock.ended = false;
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+            return;
+        }
+        let target = self
+            .spans
+            .iter()
+            .zip(&self.edit.sequence.clips)
+            .flat_map(|(&span, clip)| {
+                self.edit.sources[&clip.source]
+                    .media
+                    .iter()
+                    .flat_map(move |media| {
+                        media
+                            .boundaries
+                            .iter()
+                            .filter(move |pts| (clip.start..clip.end).contains(pts))
+                            .filter_map(move |&pts| edit::timeline_at(clip, span, media, pts))
+                    })
+            })
+            .filter(|&time| {
+                if ahead {
+                    time > self.position
+                } else {
+                    time < self.position
+                }
+            });
+        if let Some(point) = if ahead { target.min() } else { target.max() } {
+            self.seek(player, point, true);
+        }
+    }
+
+    pub fn seek(&mut self, player: &Player, time: Time, keys: bool) {
+        let time = time.clamp(Time::ZERO, self.duration());
+        let Some((index, pts)) = self.at(time) else {
+            self.position = time;
+            return;
+        };
+        let clip = &self.edit.sequence.clips[index];
+        let span = self.spans[index];
+        let source = &self.edit.sources[&clip.source];
+        let media = match source.available() {
+            Ok(media) => media,
+            Err(error) => {
+                self.stop(player);
+                self.status = error;
+                return;
+            }
+        };
+        let points = if keys {
+            &media.boundaries
+        } else {
+            &media.frames
+        };
+        let first = points.partition_point(|point| *point < clip.start);
+        let last = points.partition_point(|point| *point < clip.end);
+        let cut = point_near(&points[first..last], pts).unwrap_or(clip.start);
+        let (Some(time), Some(start), Some(end)) = (
+            edit::timeline_at(clip, span, media, cut),
+            media.source_clock(cut),
+            media.source_clock(clip.end),
+        ) else {
+            self.status = "Seek cannot be represented".into();
+            return;
+        };
+        let result = if self.queued_load.is_none()
+            && let Some(active) = &mut self.active
+            && active.clip == Some(clip.id)
+        {
+            if active.loaded {
+                player.seek(start.seconds())
+            } else {
+                active.seek_after_load = Some(start);
+                Ok(())
+            }
+        } else {
+            self.load(
+                player,
+                Load {
+                    path: source.path.clone(),
+                    clip: Some(clip.id),
+                    start,
+                    end: Some(end),
+                    speed: span.speed,
+                },
+            )
+        };
+        if let Err(error) = result {
+            self.stop(player);
+            self.status = error;
+        } else {
+            self.source_clock = None;
+            self.position = time;
+        }
+    }
+
+    fn load(&mut self, player: &Player, request: Load) -> Result<()> {
+        if self.loading {
+            self.queued_load = Some(request);
+            return Ok(());
+        }
+        player.load(
+            &request.path,
+            request.start.seconds(),
+            request.end.map(Time::seconds),
+            request.speed.seconds(),
+            !self.playing,
+        )?;
+        self.active = Some(Active {
+            clip: request.clip,
+            loaded: false,
+            entry: None,
+            seek_after_load: None,
+        });
+        self.loading = true;
+        Ok(())
+    }
+
+    fn finish_load(&mut self, player: &Player, result: Result<()>) -> Result<()> {
+        self.loading = false;
+        if let Some(next) = self.queued_load.take() {
+            return self.load(player, next);
+        }
+        result?;
+        if let Some(active) = &mut self.active {
+            active.loaded = true;
+            if let Some(time) = active.seek_after_load.take() {
+                player.seek(time.seconds())?;
+            }
+            player.pause(!self.playing)
+        } else {
+            player.command(&["stop"])
+        }
+    }
+
+    pub fn preview_source(&mut self, player: &Player) -> Result<()> {
+        if self.missing_media {
+            return Err(MISSING_MEDIA.into());
+        }
+        let id = self
+            .selected_source
+            .as_ref()
+            .ok_or("Select media to preview")?;
+        let id = id.clone();
+        let source = &self.edit.sources[&id];
+        let duration = match source.available() {
+            Ok(media) => media.duration().unwrap_or_default(),
+            Err(error) => {
+                self.stop(player);
+                return Err(error);
+            }
+        };
+        self.load(
+            player,
+            Load {
+                path: source.path.clone(),
+                clip: None,
+                start: Time::ZERO,
+                end: None,
+                speed: Time::ONE,
+            },
+        )?;
+        self.has_frame = false;
+        self.source_clock = Some(SourceClock {
+            id,
+            duration,
+            position: Time::ZERO,
+            ended: false,
+        });
+        Ok(())
+    }
+
+    pub fn toggle(&mut self, player: &Player) {
+        self.refresh_missing_media(player);
+        if self.playing {
+            self.pause(player);
+            return;
+        }
+        if !self.can_play() {
+            return;
+        }
+        self.playing = true;
+        let result = if !self.spans.is_empty() {
+            if self
+                .active
+                .as_ref()
+                .is_none_or(|active| active.clip.is_none())
+                || self.position >= self.duration()
+            {
+                let position = if self.position >= self.duration() {
+                    Time::ZERO
+                } else {
+                    self.position
+                };
+                self.seek(player, position, false);
+            }
+            if self.playing && !self.loading {
+                player.pause(false)
+            } else {
+                Ok(())
+            }
+        } else if self.edit.sequence.clips.is_empty() {
+            if let Some(clock) = &mut self.source_clock
+                && clock.ended
+                && self.active.is_some()
+            {
+                clock.ended = false;
+                clock.position = Time::ZERO;
+                player.seek(0.0).and_then(|()| player.pause(false))
+            } else if self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.clip.is_none())
+            {
+                player.pause(false)
+            } else {
+                self.preview_source(player)
+            }
+        } else {
+            Err("Timeline has unresolved sources. Relink or remove them before playback.".into())
+        };
+        if let Err(error) = result {
+            self.playing = false;
+            self.status = error;
+        }
+    }
+
+    pub fn pause(&mut self, player: &Player) {
+        self.playing = false;
+        let _ = player.pause(true);
+    }
+
+    pub fn stop(&mut self, player: &Player) {
+        self.pause(player);
+        self.queued_load = None;
+        if self.active.take().is_some() && !self.loading {
+            let _ = player.command(&["stop"]);
+        }
+        self.has_frame = false;
+        self.source_clock = None;
+    }
+
+    pub fn tick(&mut self, player: &Player, counters: bool) {
+        while let Some(notice) = player.next_event() {
+            let result = match notice {
+                Notice::Started(entry) => {
+                    if let Some(active) = &mut self.active {
+                        active.entry = Some(entry);
+                    }
+                    Ok(())
+                }
+                Notice::Loaded => self.finish_load(player, Ok(())),
+                Notice::LoadError(error) => self.finish_load(player, Err(error)),
+                Notice::Restarted => {
+                    self.restarts += 1;
+                    if self.active.as_ref().is_some_and(|active| active.loaded)
+                        && self.queued_load.is_none()
+                    {
+                        self.has_frame = player.number(c"video-params/w").is_some();
+                        if !self.has_frame {
+                            self.stop(player);
+                            self.status =
+                                "No active video decoder. Check the bundled libmpv.".into();
+                        }
+                    }
+                    Ok(())
+                }
+                Notice::End(entry) => {
+                    if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.entry == Some(entry))
+                    {
+                        self.advance(player);
+                    }
+                    Ok(())
+                }
+                Notice::Clock(seconds) => {
+                    self.update_clock(seconds);
+                    Ok(())
+                }
+                Notice::Eof => {
+                    if self.has_frame
+                        && self.can_render()
+                        && let Some(clock) = &mut self.source_clock
+                    {
+                        clock.finish();
+                        self.playing = false;
+                    }
+                    Ok(())
+                }
+                Notice::Error(error) => Err(error),
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, "playback");
+                self.stop(player);
+                self.status = error;
+            }
+        }
+        if counters && self.playing && self.has_frame && self.can_render() {
+            self.dropped = self
+                .dropped
+                .max(player.number(c"frame-drop-count").unwrap_or(0.0));
+            self.decoder_dropped = self
+                .decoder_dropped
+                .max(player.number(c"decoder-frame-drop-count").unwrap_or(0.0));
+            self.max_av_sync = self
+                .max_av_sync
+                .max(player.number(c"avsync").unwrap_or(0.0).abs());
+        }
+    }
+
+    fn update_clock(&mut self, seconds: f64) {
+        if !self.playing || self.active.as_ref().is_none_or(|active| !active.loaded) {
+            return;
+        }
+        let time = Time::new((seconds * 1_000_000.0).round() as i64, 1_000_000).unwrap();
+        if let Some(clock) = &mut self.source_clock {
+            clock.position = time.clamp(Time::ZERO, clock.duration);
+        } else if let Some(position) = self.active.as_ref().and_then(|active| {
+            let id = active.clip?;
+            let index = self
+                .edit
+                .sequence
+                .clips
+                .iter()
+                .position(|clip| clip.id == id)?;
+            let clip = &self.edit.sequence.clips[index];
+            let media = self.edit.sources[&clip.source].media.as_ref()?;
+            let pts = time
+                .checked_div(media.base)?
+                .round()
+                .checked_add(media.start)?
+                .clamp(clip.start, clip.end);
+            edit::timeline_at(clip, self.spans[index], media, pts)
+        }) {
+            self.position = position;
+        }
+    }
+
+    fn advance(&mut self, player: &Player) {
+        let active = self.active.take();
+        if let Some(clock) = &mut self.source_clock {
+            clock.finish();
+        }
+        if self.playing
+            && let Some(id) = active.and_then(|active| active.clip)
+            && let Some(index) = self
+                .edit
+                .sequence
+                .clips
+                .iter()
+                .position(|clip| clip.id == id)
+        {
+            if let Some(next) = self.spans.get(index + 1) {
+                self.transitions += 1;
+                self.seek(player, next.start, false);
+                return;
+            }
+            self.position = self.duration();
+        }
+        self.playing = false;
+    }
+}
+
+fn point_near(points: &[i64], target: i64) -> Option<i64> {
+    let index = points.partition_point(|point| *point < target);
+    edit::nearest(
+        points
+            .get(index.saturating_sub(1)..index.saturating_add(1).min(points.len()))?
+            .iter()
+            .copied(),
+        target,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_primes_initial_load_and_retains_picture_during_join_and_eof() {
+        let mut session = Session::default();
+        assert!(!session.can_render());
+        session.active = Some(Active {
+            clip: Some(1),
+            loaded: false,
+            entry: None,
+            seek_after_load: None,
+        });
+        assert!(session.can_render());
+
+        session.has_frame = true;
+        assert!(!session.can_render());
+        assert!(session.keeps_picture());
+        session.active.as_mut().unwrap().loaded = true;
+        assert!(session.can_render());
+
+        session.active = None;
+        assert!(!session.can_render());
+        assert!(session.keeps_picture());
+    }
+
+    #[test]
+    fn source_preview_endpoint_is_independent_of_timeline_position() {
+        let duration = Time::new(1001, 240).unwrap();
+        let mut session = Session {
+            position: Time::ONE,
+            source_clock: Some(SourceClock {
+                id: "source".into(),
+                duration,
+                position: Time::ZERO,
+                ended: false,
+            }),
+            ..Session::default()
+        };
+        assert_eq!(session.preview_clock(), (Time::ZERO, duration));
+        session.source_clock.as_mut().unwrap().finish();
+        assert_eq!(session.preview_clock(), (duration, duration));
+        assert_eq!(session.position, Time::ONE);
+        assert_eq!(session.duration(), Time::ZERO);
+    }
+}

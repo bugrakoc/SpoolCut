@@ -1,5 +1,7 @@
 # SpoolCut public testing drafts
 
+> Historical 0.4.x Qt outreach drafts. These do not describe the current Rust release.
+
 Use these after the maintainer approves outreach and downloads, the
 testing guide and the pinned thread are live. Use a direct release link
 where the venue allows it. Recheck the posting rules when publishing.

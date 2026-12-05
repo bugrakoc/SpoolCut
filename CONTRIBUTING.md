@@ -12,7 +12,7 @@ Describe sources generically and share sample video only if you have
 permission to share it. Project JSON files, logs and screenshots can
 contain private paths and names.
 
-For Rust + egui contributions, use the [build guide](prototypes/egui/README.md)
+For Rust + egui contributions, use the [build guide](docs/BUILD.md)
 and base your feature or fix branch on `main`; target `main` with your pull
 request. The C++/Qt 0.6.0 implementation is a historical reference on
 [`cpp-qt`](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt), not the active development stack.

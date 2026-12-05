@@ -1,4 +1,4 @@
-# Maintainer regression checklist for 0.6.0
+# Maintainer regression checklist
 
 Run this on the **Fedora KDE Wayland** desktop and the **Windows 11**
 VM with the packaged AppImage and extracted portable ZIP. Use the same
@@ -56,11 +56,11 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 - [ ] Verify the SHA-256, then launch the relocated AppImage or the freshly
   extracted ZIP from a path with spaces. Confirm **About** and **System
-  Information** show 0.6.0 and that System Information shows the
+  Information** show the candidate version and that System Information shows the
   download's build revision. Check the icon, native picker and drag and drop.
 - [ ] Check the default renderer on both platforms and repeat playback on
-  Fedora with `SPOOLCUT_QT_PREVIEW=software`. Verify **Copy Information**
-  matches the report. Windows OpenGL stays optional for the QEMU VM.
+  Fedora with `SPOOLCUT_EGUI_VIDEO=software`. Verify **Copy Information**
+  matches the report. Windows system OpenGL stays optional for the QEMU VM.
 - [ ] Open a known 0.4.0 project. Verify cuts, undo and redo, playback
   across joins, then save and reopen with spaces and Unicode in the path.
 - [ ] Reopen with a moved source and relink it. Repeat when a source
@@ -137,8 +137,10 @@ For a local source build, run the camera regression with the supplied file:
 
 ```sh
 recording=/absolute/path/to/SpoolCut-stream-0-video-hevc.mp4
-python3 cpp/tests/stream_copy.py camera-retiming \
-  --cli build/spoolcut --core-tests build/spoolcut-core-tests --camera "$recording"
-SPOOLCUT_HEVC_REGRESSION="$recording" SPOOLCUT_QT_PREVIEW=software \
-  build/cpp/desktop/spoolcut-desktop-tests cameraRetimedPreview
+python3 tests/stream_copy.py camera-retiming \
+  --cli target/release/spoolcut --camera "$recording"
 ```
+
+For preview validation, open the same source in the Rust editor and exercise
+retimed playback, safe seeking, joins and EOF. The old Qt-specific test
+commands remain available at [v0.6.0](https://github.com/bugrakoc/SpoolCut/blob/v0.6.0/docs/MAINTAINER_TESTING.md).

@@ -1,0 +1,141 @@
+# SpoolCut Rust + egui
+
+This is the SpoolCut 0.6.1 Rust + egui editor. It targets native X11,
+Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
+Build from the repository root with the pinned Rust toolchain.
+The application version is defined in `Cargo.toml`. The desktop binary is
+`spoolcut-desktop`; the CLI is `spoolcut`.
+See the [0.6.1 roadmap](../ROADMAP.md#061--rust-migration-desktop-parity-and-stabilization)
+for qualification progress.
+
+```sh
+export CARGO_BUILD_JOBS=2
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo test --no-default-features --locked
+cargo build --release --locked
+```
+
+Use local libmpv client API 2.3+, FFmpeg and FFprobe, or the bundled copies.
+The libmpv build must support the desired decoders. Override the tools with
+`SPOOLCUT_EGUI_MPV`, `SPOOLCUT_EGUI_FFMPEG` and `SPOOLCUT_EGUI_FFPROBE`.
+Import or drop local MP4, MOV or MKV files into the editor. Preview-only
+clips are labeled in the Media Bin. Double-click media or drag it to the
+timeline to add an instance. The preview uses Space for play/pause and
+arrow keys for safe keyframes. Drag the ruler to scrub by frame.
+Ctrl+wheel zooms around the pointer. Drag a clip edge to trim or its body
+to reorder. Select a clip to see its source In and Out. Split is available
+in the timeline toolbar and with S. The timeline follows playback while
+zoomed in. Changing the effective timeline FPS prompts for confirmation
+and shows each clip's speed and duration changes.
+
+Projects use the 0.6.0 JSON format with exact source PTS and rational
+timeline FPS. Open an existing project, relink missing media from the
+Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
+projects migrate when all clips agree on one timeline FPS. Relative
+source paths resolve from the project file. If a referenced source is
+missing, relink it or remove its clips to resume playback and export.
+
+Choose **Export Video** for verified stream copy to MKV, MP4 or MOV.
+H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
+support mono or stereo 24-bit PCM. Compatible video-only footage can
+conform to the timeline rate between 0.4× and 2×, with codec level or
+tier promotion when the selected pictures need it. Export checks the
+staged packet hashes, stream configuration, timeline and audio samples
+before creating a new destination.
+
+## Command line
+
+Run `target/release/spoolcut` from a source build, the AppImage with
+`--cli` on Linux, or `bin/spoolcut-cli.exe` from the Windows archive.
+
+```sh
+spoolcut inspect source.mp4
+spoolcut plan project.spoolcut.json
+spoolcut export project.spoolcut.json output.mkv
+```
+
+Press Ctrl+C to cancel. Set `SPOOLCUT_FFMPEG` or `SPOOLCUT_FFPROBE` to
+override the bundled or installed media tools.
+
+## Compare with SpoolCut 0.6.0
+
+Generate the synthetic fixtures with codec-enabled FFmpeg and point the
+integration test at the verified 0.6.0 CLI or the extracted AppImage's
+`AppRun`.
+
+```sh
+python3 scripts/fixtures.py fixtures
+SPOOLCUT_060_CLI=/path/to/0.6.0/AppRun \
+  cargo test --locked --test qt_060_parity -- --ignored
+```
+
+The test compares complete inspection and plan JSON, project relocation
+and relinking, and H.264/AAC packet hashes and timing across all three
+export containers. The Linux workflow also runs the shared stream-copy
+suite against the Rust CLI.
+
+## Rendering and diagnostics
+
+eframe 0.38.0 gives the preview access to its root OpenGL context and
+procedure resolver. libmpv renders into a privately owned framebuffer
+backed by an egui-owned texture. The software video path instead uses an
+owned, aligned libmpv pixel buffer and updates an egui texture. Both paths
+use CPU video decoding. The editor does not enable hardware decoding.
+System Information shows the renderer, registered media tools and preview
+size. The program writes structured diagnostics to stderr.
+
+- `SPOOLCUT_EGUI_VIDEO=auto|opengl|software` selects video presentation.
+  The Cargo feature `opengl` enables libmpv OpenGL video presentation.
+  Mesa llvmpipe and softpipe use libmpv software video to avoid corrupt
+  OpenGL previews. An explicit OpenGL video request logs the fallback.
+- `SPOOLCUT_EGUI_GUI=auto|opengl|software` selects the OpenGL context.
+  The software setting requires verified Mesa llvmpipe and still uses
+  glow. On Linux it uses the host Mesa driver. The Windows package includes
+  an app-local WGL llvmpipe runtime in a separate folder. Auto attempts
+  software startup in a new process if eframe reports a GL startup error.
+- `SPOOLCUT_EGUI_MUTE=1` selects the null audio device for repeatable tests.
+
+```sh
+python3 scripts/fixtures.py fixtures --benchmark
+python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
+SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software \
+  target/release/spoolcut-desktop --smoke fixtures
+target/release/spoolcut-desktop --benchmark fixtures/bench-1080p-avc-aac.mp4 60 8
+```
+
+The [candidate workflow](../.github/workflows/rust.yml)
+builds the x86-64 Linux AppImage and Windows portable ZIP and verifies
+stream-copy export from each relocated package. Run the AppImage directly
+on Linux or use `--appimage-extract-and-run` on hosts without FUSE. On
+Windows, extract the complete ZIP and start `SpoolCut/bin/SpoolCut.exe`.
+The source archives include the Git
+revision, locked vendored Rust dependencies, reference packaging recipes,
+corresponding native sources and build information. Linux uses the host
+graphics stack. Windows software OpenGL is shipped with its matching source
+and notices. No system driver installation is needed.
+
+## Provenance
+
+The packet planner, verified muxing, and codec level and tier checks
+follow the 0.6.0 implementation in [`cpp/core` at v0.6.0](https://github.com/bugrakoc/SpoolCut/tree/v0.6.0/cpp/core). The Rust build uses FFmpeg
+and FFprobe directly at runtime.
+
+Copied from SpoolCut Rust + Slint candidate
+`757196c4f4fc5f36b8ac8af3cc886180dc25b220`, GPL-3.0-only:
+
+- `edit.rs`, `media.rs`, `project.rs`, `export.rs` and the native-speed
+  AVC fixture bytes with their regression tests.
+- `timing.rs` with a zero default for controller state. `process.rs`
+  changes tool discovery to the egui namespace and supports the sibling
+  Windows software launch directory.
+- `mpv.rs` retains the client ABI and load semantics. It adds an mpv
+  client wakeup callback, exposes bounded packed RGB output and supports
+  app-local Windows DLL dependency lookup.
+- `session.rs` adapts the playback, queued load, safe seek and exact
+  timeline-clock logic from the Slint controller. The GUI, native texture
+  integration and interaction handling are implemented for egui.
+- Fixture generation, differential verification, benchmark sampling and
+  packaging scripts reuse the sibling experiment's infrastructure. The
+  package has a distinct identity and adds the Windows Mesa fallback.

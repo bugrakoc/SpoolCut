@@ -1,0 +1,304 @@
+name: SpoolCut Rust release candidates
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
+  pull_request:
+    branches: [main]
+    paths: ['src/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: 2
+      LP_NUM_THREADS: 2
+    steps:
+      - name: Prepare the Debian build container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
+            ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb-xkb1 libdbus-1-3 fonts-dejavu-core x11-utils xvfb xauth xdotool \
+            squashfs-tools xz-utils zstd
+          sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
+            > /etc/apt/sources.list.d/debian-source.sources
+          apt-get update
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read package version
+        id: version
+        run: python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])' >> "$GITHUB_OUTPUT"
+      - name: Install pinned Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsS https://sh.rustup.rs -o /tmp/rustup-install
+          sh /tmp/rustup-install -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" show
+      - name: Validate and build the release
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo clippy --all-targets --no-default-features --locked -- -D warnings
+          cargo test --no-default-features --locked
+          cargo build --release --locked
+          python3 scripts/fixtures.py fixtures
+          python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
+      - name: Package the AppImage and matching source
+        run: |
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
+          python3 scripts/package.py target/release/spoolcut-desktop dist
+          (cd dist && sha256sum -c *.sha256)
+      - name: Verify the relocated AppImage, software video, keyboard and export
+        run: |
+          mkdir -p 'dist/Relocated ü'
+          cp dist/*.AppImage 'dist/Relocated ü/SpoolCut.AppImage'
+          image="$PWD/dist/Relocated ü/SpoolCut.AppImage"
+          fixtures="$PWD/fixtures"
+          SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software xvfb-run -a -s '-screen 0 1280x800x24' \
+            env PATH=/usr/bin:/bin "$image" --appimage-extract-and-run --smoke "$fixtures" \
+            > dist/render-software.log 2>&1 || {
+              cat dist/render-software.log
+              exit 1
+            }
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-package-keyboard.py \
+            "$image" "$fixtures" > dist/keyboard.log 2>&1 || {
+              cat dist/keyboard.log
+              exit 1
+            }
+          python3 scripts/verify-packaged-export.py "$image" "$fixtures/avc-aac-ntsc.mp4" \
+            > dist/export.log 2>&1 || {
+              cat dist/export.log
+              exit 1
+            }
+      - name: Verify the fallback after an explicit OpenGL video request on Debian llvmpipe
+        run: |
+          image="$PWD/dist/Relocated ü/SpoolCut.AppImage"
+          fixtures="$PWD/fixtures"
+          SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=opengl xvfb-run -a -s '-screen 0 1280x800x24' \
+            "$image" --appimage-extract-and-run --smoke "$fixtures" > dist/render-opengl.log 2>&1 || {
+              cat dist/render-opengl.log
+              exit 1
+            }
+          grep -F 'OpenGL video disabled for Mesa software drivers | libmpv software video' dist/render-opengl.log
+          grep -F 'smoke_pass' dist/render-opengl.log
+      - name: Run shared export regressions against the relocated AppImage
+        run: |
+          root="$PWD"
+          relocated="$root/dist/Relocated ü"
+          (cd "$relocated" && ./SpoolCut.AppImage --appimage-extract >/dev/null)
+          app="$relocated/squashfs-root"
+          cli="$relocated/spoolcut-cli"
+          printf '#!/bin/sh\nexec "%s/AppRun" --cli "$@"\n' "$app" > "$cli"
+          chmod +x "$cli"
+          test "$("$cli" --version)" = 'SpoolCut ${{ steps.version.outputs.version }}'
+          log=dist/stream-copy.log
+          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
+            echo "Testing $scenario" >> "$log"
+            python3 tests/stream_copy.py "$scenario" --cli "$cli" >> "$log" 2>&1 || {
+              cat "$log"
+              exit 1
+            }
+          done
+          qt="$RUNNER_TEMP/qt-0.6.0"
+          mkdir -p "$qt"
+          (cd "$qt"
+            curl --retry 3 -fsSL https://github.com/bugrakoc/SpoolCut/releases/download/v0.6.0/SpoolCut-0.6.0-Linux-x86_64.AppImage -o SpoolCut.AppImage
+            echo '015744356feb8ce96f3810bfae7b75a8151aa5d196432a431c012b45d2949c8d  SpoolCut.AppImage' | sha256sum -c -
+            chmod +x SpoolCut.AppImage
+            ./SpoolCut.AppImage --appimage-extract >/dev/null)
+          (
+            SPOOLCUT_060_CLI="$qt/squashfs-root/AppRun" SPOOLCUT_061_CLI="$cli" \
+              cargo test --locked --test qt_060_parity -- --ignored) > dist/qt-parity.log 2>&1 || {
+            cat dist/qt-parity.log
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SpoolCut-${{ steps.version.outputs.version }}-Linux-x86_64
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.sha256
+            dist/*-ABI.txt
+            dist/*.log
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SpoolCut-${{ steps.version.outputs.version }}-Linux-sources
+          path: dist/*.tar.zst*
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 70
+    env:
+      CARGO_BUILD_JOBS: 2
+      LP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git gnupg tar zstd
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-mesa
+            mingw-w64-ucrt-x86_64-python
+      - name: Read package version
+        id: version
+        shell: pwsh
+        run: python -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])' >> $env:GITHUB_OUTPUT
+      - name: Locate MSYS2 tools
+        shell: msys2 {0}
+        run: cygpath -w "$MINGW_PREFIX" > msys-prefix.txt
+      - name: Validate and build with MSVC
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $native = (Get-Content msys-prefix.txt).Trim()
+          $env:PATH = "$native\bin;$env:PATH"
+          rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          python scripts/fixtures.py fixtures
+      - name: Build the portable ZIP and matching source
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python scripts/package.py \
+            target/release/spoolcut-desktop.exe dist \
+            --msys2-prefix "$(cygpath -m "$MINGW_PREFIX")"
+          (cd dist && sha256sum -c *.sha256)
+      - name: Relocate and exercise the Mesa WGL fallback
+        shell: pwsh
+        run: |
+          $package = (Get-ChildItem dist/*.zip).FullName
+          Expand-Archive -LiteralPath $package -DestinationPath 'dist/Relocated ü'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:SPOOLCUT_EGUI_GUI = 'software'
+          $env:SPOOLCUT_EGUI_VIDEO = 'software'
+          $exe = (Get-ChildItem 'dist/Relocated ü' -Recurse -Filter SpoolCut.exe |
+            Where-Object { $_.Directory.Name -eq 'bin' }).FullName
+          $fixtures = (Resolve-Path 'fixtures').Path
+          $params = @{FilePath = $exe; ArgumentList = @('--smoke', ('"{0}"' -f $fixtures)); PassThru = $true; Wait = $true; RedirectStandardOutput = 'dist/stdout.txt'; RedirectStandardError = 'dist/stderr.txt'}
+          $process = Start-Process @params
+          Get-Content dist/stderr.txt
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (!(Select-String -Path dist/stderr.txt -Pattern 'llvmpipe') -or
+              !(Select-String -Path dist/stderr.txt -Pattern 'smoke_pass') -or
+              @(Select-String -Path dist/stderr.txt -Pattern 'source_duration_eof_pass').Count -ne 2) {
+            throw "Missing software GUI or composed-preview evidence"
+          }
+          $software = (Get-ChildItem 'dist/Relocated ü' -Recurse -Filter SpoolCut.exe |
+            Where-Object { $_.Directory.Name -eq 'software' }).FullName
+          Remove-Item Env:SPOOLCUT_EGUI_GUI
+          Remove-Item Env:SPOOLCUT_EGUI_VIDEO
+          $env:GALLIUM_DRIVER = 'd3d12'
+          $direct = Start-Process -FilePath $software -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist/direct-mesa.txt'
+          if ($direct.ExitCode -ne 0 -or
+              !(Select-String -Path dist/direct-mesa.txt -Pattern 'llvmpipe.*software video')) {
+            Get-Content dist/direct-mesa.txt
+            throw "Direct software editor did not select llvmpipe"
+          }
+          Remove-Item Env:GALLIUM_DRIVER
+          $auto = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist/auto-gui.txt'
+          if ($auto.ExitCode -ne 0 -or
+              !(Select-String -Path dist/auto-gui.txt -Pattern 'first_paint')) {
+            Get-Content dist/auto-gui.txt
+            throw "Automatic renderer startup failed"
+          }
+          $env:SPOOLCUT_EGUI_GUI = 'opengl'
+          $system = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -Wait -RedirectStandardError 'dist/system-gui.txt'
+          if ($system.ExitCode -ne 0 -and
+              !(Select-String -Path dist/system-gui.txt -Pattern 'Try SPOOLCUT_EGUI_GUI=software')) {
+            Get-Content dist/system-gui.txt
+            throw "Unsupported system GL mode failed without a diagnostic"
+          }
+      - name: Verify stream-copy export from the relocated ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Get-Command python).Source
+          $exe = (Get-ChildItem 'dist/Relocated ü' -Recurse -Filter spoolcut-cli.exe |
+            Where-Object { $_.Directory.Name -eq 'bin' }).FullName
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python scripts/verify-packaged-export.py $exe fixtures/avc-aac-ntsc.mp4 |
+            Tee-Object 'dist/export.txt'
+      - name: Exercise native Windows clipboard shortcuts
+        id: native_clipboard
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Get-Command python).Source
+          $exe = (Resolve-Path 'dist/Relocated ü/SpoolCut/bin/SpoolCut.exe').Path
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python scripts/verify-windows-clipboard.py $exe fixtures/vfr-avc.mp4 2>&1 |
+            Tee-Object 'dist/clipboard.txt'
+      - name: Record the native Windows clipboard result
+        shell: pwsh
+        run: |
+          'Hosted Win32 clipboard probe: ${{ steps.native_clipboard.outcome }}' >> $env:GITHUB_STEP_SUMMARY
+      - name: Run shared export regressions against the relocated portable ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = (Resolve-Path 'dist/Relocated ü/SpoolCut/bin/spoolcut-cli.exe').Path
+          $runtime = Split-Path $exe
+          $env:PATH = "$runtime;$env:SystemRoot\System32;$env:SystemRoot;$env:PATH"
+          if ((& $exe --version) -ne 'SpoolCut ${{ steps.version.outputs.version }}') { throw 'Unexpected CLI version' }
+          & {
+            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','codec-promotion')) {
+              "Testing $scenario"
+              python tests/stream_copy.py $scenario --cli $exe
+            }
+          } | Tee-Object 'dist/stream-copy.txt'
+          $qt = Join-Path $env:RUNNER_TEMP 'qt-0.6.0'
+          New-Item -Path $qt -ItemType Directory
+          $zip = Join-Path $qt 'SpoolCut.zip'
+          curl.exe --retry 3 -fsSL https://github.com/bugrakoc/SpoolCut/releases/download/v0.6.0/SpoolCut-0.6.0-Windows-x86_64.zip -o $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '19cb75bbe4c0a913c932467cff5a7aca4ea00aa853784e44b2423b6f275fceb3') {
+            throw 'Unexpected Qt reference ZIP checksum'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $qt
+          $env:SPOOLCUT_060_CLI = (Resolve-Path "$qt/SpoolCut/bin/spoolcut-cli.exe").Path
+          $env:SPOOLCUT_061_CLI = $exe
+          cargo test --locked --test qt_060_parity -- --ignored
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SpoolCut-${{ steps.version.outputs.version }}-Windows-x86_64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/*.txt
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SpoolCut-${{ steps.version.outputs.version }}-Windows-sources
+          path: dist/*.tar.zst*
+          compression-level: 0
+          if-no-files-found: error

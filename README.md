@@ -44,7 +44,7 @@ SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.6.1-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
-[rendering and diagnostics](prototypes/egui/README.md#rendering-and-diagnostics)
+[rendering and diagnostics](docs/BUILD.md#rendering-and-diagnostics)
 for the available renderer settings.
 
 ## Edit and export
@@ -129,7 +129,7 @@ rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
 ## Command line
 
-Use `target/release/spoolcut` from a Rust build (under `prototypes/egui`),
+Use `target/release/spoolcut` from a root-level Rust build,
 launch the AppImage with `--cli` on
 Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 
@@ -166,13 +166,12 @@ executables.
 
 ## Build and test
 
-Build the active Rust + egui implementation from `prototypes/egui`.
+Build the active Rust + egui implementation from the repository root.
 Use the pinned Rust toolchain, libmpv client API 2.3+, FFmpeg and FFprobe
-with the required codecs. See the [Rust build guide](prototypes/egui/README.md)
+with the required codecs. See the [Rust build guide](docs/BUILD.md)
 for platform dependencies, renderer settings and parity tests.
 
 ```sh
-cd prototypes/egui
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
@@ -180,11 +179,11 @@ cargo test --no-default-features --locked
 cargo build --release --locked
 ```
 
-The retained root CMake project and root VERSION file belong to the Qt
-0.6.0 reference, not the current Rust release. To build the historical Qt
-application, use the [cpp-qt branch's build instructions](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt#build-and-test).
-The retained C++ test fixtures and packaging helpers are also used for
-Rust regression and compatibility checks.
+Run `cargo run --release --locked` to start the editor. The built GUI
+is `target/release/spoolcut-desktop` (with `.exe` on Windows). The CLI is
+`target/release/spoolcut`. `Cargo.toml` is the application version source.
+The shared Python regression suite is `tests/stream_copy.py`.
+For the historical Qt application, use the [cpp-qt branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt#build-and-test).
 
 ## Reports and privacy
 
@@ -205,4 +204,4 @@ package inventories and corresponding source and build recipes. Binary
 packages include notices and a source revision. Download the matching
 archive from the same release and keep it available when redistributing
 a binary. See the [Rust package validation report](docs/RUST_EGUI_PACKAGE_VALIDATION.md)
-and [current packaging workflow](.github/workflows/rust-egui-prototype-v2.yml).
+and [current packaging workflow](.github/workflows/rust.yml).

@@ -8,8 +8,8 @@
   Retain outstanding 0.6.1 qualification checks and address regressions as needed.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
-  `prototypes/egui/` as the active implementation and its README for build
-  and test commands. The released C++/Qt 0.6.0 implementation is the
+  the root Cargo project (`src/`, `tests/`, `scripts/`) as the active
+  implementation. See [docs/BUILD.md](docs/BUILD.md) for build and test commands. The released C++/Qt 0.6.0 implementation is the
   behavioral and project-format reference, preserved on `cpp-qt` and
   `v0.6.0`, not the future development stack.
 - Retain Rust + egui, libmpv, FFmpeg and FFprobe. Do not replace the
