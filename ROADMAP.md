@@ -379,15 +379,33 @@ in integrated qualification.
 
 ### Phase B — Broader timing compatibility
 
-- [ ] Expand validated VFR retiming to more camera, codec and container
+- [x] Expand validated VFR retiming to more camera, codec and container
   combinations, including footage with incomplete decode timestamps where
   the original timing can be recovered and proved safe.
-- [ ] Map validated source cut timestamps to timeline coordinates using
+- [x] Map validated source cut timestamps to timeline coordinates using
   exact/rational timing for native-speed and retimed CFR/VFR clips.
   Use the same authoritative cut validation for interaction previews and
   committed edits; never infer safe boundaries from nominal FPS, thumbnail
   sampling or visual geometry. Preserve existing rejection behavior when
   timing or decoder safety cannot be established.
+
+Video-only VFR clips can use a verified nominal cadence with more frequent
+skipped frame intervals. MOV and MP4 can recover missing probe DTS when
+the stored sample clock agrees with the indexed packets, presentation
+timestamps, and available decode timestamps. Reordered Matroska clips
+whose selected packets lack a verifiable decode clock are rejected.
+The shared export regression exercises mixed-container AVC and HEVC Main
+10 timelines at native speed and at 30000/1001, using synthetic footage.
+It also simulates missing ISO probe timestamps and rejects contradictory
+decode clocks. Local Rust tests cover exact cut coordinates and snapping
+on native and retimed CFR and VFR clocks. The release build, all 16
+stream-copy scenarios, Qt 0.6.0 parity, isolated X11 editing with software
+rendering, and the local Wayland software preview smoke passed. The
+camera-derived 4K HEVC Main 10 fixture preserved all 1,170 selected
+packets and decoded frames in each retimed MP4, MOV, and Matroska
+export. Its mixed native and retimed joins also passed in all three
+containers. Windows and physical hardware coverage remain in integrated
+qualification.
 
 ### Phase C — Initial export settings dialog
 

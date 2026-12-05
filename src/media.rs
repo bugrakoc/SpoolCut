@@ -62,6 +62,51 @@ impl Media {
     pub fn source_clock(&self, pts: i64) -> Option<Time> {
         self.delta(self.start, pts)
     }
+    pub(crate) fn timeline_offset(&self, start: i64, pts: i64, speed: Time) -> Option<Time> {
+        let Some(nominal) = self.conformed_nominal() else {
+            return self.delta(start, pts)?.checked_div(speed);
+        };
+        let first = self.frames.binary_search(&start).ok()? as i64;
+        let index = self
+            .frames
+            .partition_point(|&frame| frame <= pts)
+            .saturating_sub(1)
+            .min(self.frames.len().checked_sub(1)?);
+        let (left, right) = self.frame_interval(index);
+        Time::integer(index as i64 - first)
+            .checked_add(Time::new(pts.checked_sub(left)?, right.checked_sub(left)?)?)?
+            .checked_div(nominal.checked_mul(speed)?)
+    }
+    pub(crate) fn ticks_at_offset(&self, start: i64, offset: Time, speed: Time) -> Option<Time> {
+        let elapsed = offset.checked_mul(speed)?;
+        let Some(nominal) = self.conformed_nominal() else {
+            return elapsed
+                .checked_div(self.base)?
+                .checked_add(Time::integer(start));
+        };
+        let first = self.frames.binary_search(&start).ok()? as i64;
+        let frame = elapsed
+            .checked_mul(nominal)?
+            .checked_add(Time::integer(first))?;
+        let (num, den) = frame.parts();
+        let index = (num / den).clamp(0, self.frames.len().checked_sub(1)? as i64);
+        let (left, right) = self.frame_interval(index as usize);
+        frame
+            .checked_sub(Time::integer(index))?
+            .checked_mul(Time::integer(right.checked_sub(left)?))?
+            .checked_add(Time::integer(left))
+    }
+    fn conformed_nominal(&self) -> Option<Time> {
+        // Video-only CFR export uses one exact timeline period per picture.
+        // Interpolate between the actual source PTS for pointer hit testing.
+        self.nominal.filter(|_| self.cfr && self.audio.is_none())
+    }
+    fn frame_interval(&self, index: usize) -> (i64, i64) {
+        (
+            self.frames[index],
+            self.frames.get(index + 1).copied().unwrap_or(self.end),
+        )
+    }
     pub fn label(&self) -> String {
         let audio = self.audio.as_deref().unwrap_or("video only");
         let rate = self.nominal.map_or("unknown rate".into(), |rate| {
@@ -212,11 +257,29 @@ pub(crate) fn metadata(path: &Path, cancel: &AtomicBool) -> Result<Probed> {
 }
 
 pub(crate) fn packets(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Vec<Packet>> {
+    probe_packets(path, hash, false, cancel)
+}
+
+// Read the ISO demuxer's sample clock without libavformat's parser, computed
+// timestamps or edit-list processing. The ordinary probe remains authoritative
+// for the selected pictures, flags, and project PTS.
+pub(crate) const RAW_ISO_TIMING: [&str; 4] =
+    ["-fflags", "+noparse+nofillin", "-ignore_editlist", "1"];
+
+fn probe_packets(
+    path: &Path,
+    hash: bool,
+    raw_iso_timing: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<Packet>> {
     let mut command = Command::new(process::tool("ffprobe"));
     command.args(["-v", "error", "-show_packets", "-show_entries",
         "packet=stream_index,pts,dts,duration,flags,pos,size,data_hash:packet_side_data=side_data_type", "-of", "json"]);
     if hash {
         command.args(["-show_data_hash", "sha256"]);
+    }
+    if raw_iso_timing {
+        command.args(RAW_ISO_TIMING);
     }
     input(&mut command, path)?;
     let data = process::run(command, cancel, Duration::from_secs(180), 180_000_000)?;
@@ -246,6 +309,7 @@ pub(crate) struct Index {
     pub audio_samples: Vec<i64>,
     pub video_header: Option<Arc<crate::video::Video>>,
     pub retime_problem: Option<String>,
+    pub raw_iso_timing: bool,
     identity: SourceIdentity,
     matroska: bool,
 }
@@ -478,7 +542,7 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         .flatten()
         .or(tail)
         .unwrap_or(last);
-    let (nominal, timing) = classify_timing(&video, &frames, end, base);
+    let (nominal, timing) = classify_timing(&video, &frames, end, base, audio.is_none());
     let mut index = Index {
         info: Media {
             width: video.width.unwrap_or(0),
@@ -504,6 +568,7 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         matroska,
         video_header: None,
         retime_problem: None,
+        raw_iso_timing: false,
         cuts: Default::default(),
         audio_samples: Vec::new(),
         audio_rate: 0,
@@ -541,6 +606,16 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         }
         if tail.is_none() || end <= last {
             return Err("The final video frame has no duration".into());
+        }
+        if !matroska && index.audio.is_none() && index.video_packets.iter().any(|p| p.dts.is_none())
+        {
+            let raw = probe_packets(path, false, true, cancel)?;
+            let raw: Vec<_> = raw
+                .iter()
+                .filter(|packet| packet.stream_index == index.video.index)
+                .collect();
+            recover_iso_decode_clock(&mut index.video_packets, &raw)?;
+            index.raw_iso_timing = true;
         }
         validate_timestamps(&index.video_packets, matroska, false)?;
         let config = index.video.configuration()?;
@@ -677,6 +752,45 @@ fn validate_timestamps(packets: &[Packet], matroska: bool, audio: bool) -> Resul
     Ok(())
 }
 
+fn recover_iso_decode_clock(packets: &mut [Packet], raw: &[&Packet]) -> Result<()> {
+    const ERROR: &str =
+        "Missing video DTS and the ISO sample clock does not match the packet index";
+    let shift = packets
+        .first()
+        .and_then(|packet| packet.pts)
+        .zip(raw.first().and_then(|packet| packet.pts))
+        .and_then(|(indexed, stored)| indexed.checked_sub(stored))
+        .ok_or(ERROR)?;
+    if packets.len() != raw.len() || !packets.iter().any(|p| p.dts.is_some()) {
+        return Err(ERROR.into());
+    }
+    let mut previous = None;
+    for (packet, raw) in packets.iter().zip(raw) {
+        let pts = packet.pts.ok_or(ERROR)?;
+        let dts = raw
+            .dts
+            .and_then(|dts| dts.checked_add(shift))
+            .ok_or(ERROR)?;
+        // A one-to-one sample match also excludes edits that skip, repeat,
+        // or move only part of the stream.
+        if packet.pos.is_none()
+            || packet.pos != raw.pos
+            || packet.size != raw.size
+            || raw.pts.and_then(|pts| pts.checked_add(shift)) != Some(pts)
+            || packet.dts.is_some_and(|known| known != dts)
+            || dts > pts
+            || previous.is_some_and(|previous| previous >= dts)
+        {
+            return Err(ERROR.into());
+        }
+        previous = Some(dts);
+    }
+    for (packet, raw) in packets.iter_mut().zip(raw) {
+        packet.dts = raw.dts.and_then(|dts| dts.checked_add(shift));
+    }
+    Ok(())
+}
+
 fn parse_rate(text: &str) -> Option<Time> {
     text.parse::<Time>().ok().filter(|rate| *rate > Time::ZERO)
 }
@@ -694,6 +808,7 @@ fn classify_timing(
     frames: &[i64],
     end: i64,
     base: Time,
+    video_only: bool,
 ) -> (Option<Time>, Timing) {
     if base > Time::new(1, 1000).unwrap() {
         return (None, Timing::Unknown);
@@ -796,6 +911,34 @@ fn classify_timing(
         .filter(|(_, timing)| *timing != Timing::Unknown);
     match (matches.next(), matches.next()) {
         (Some(result), None) => result,
+        (None, None) if video_only => {
+            // A dropped-frame cadence can have too few adjacent one-period
+            // intervals for the normal detector. Require a unique lattice
+            // with repeated evidence of its fundamental period.
+            let mut rates = reported.into_iter().chain(presets).filter(|&rate| {
+                let (rate_num, rate_den) = rate.parts();
+                let (base_num, base_den) = base.parts();
+                let tick = i128::from(rate_num) * i128::from(base_num);
+                let period = i128::from(rate_den) * i128::from(base_den);
+                let tail = (i128::from(end) - i128::from(*frames.last().unwrap())) * tick;
+                let (mut previous, mut adjacent) = (0, 0);
+                for &pts in &frames[1..] {
+                    let offset = from_start(pts) * tick;
+                    let nearest = (offset + period / 2) / period;
+                    if nearest <= previous || (nearest * period - offset).abs() > tick {
+                        return false;
+                    }
+                    adjacent += usize::from(nearest == previous + 1);
+                    previous = nearest;
+                }
+                adjacent >= 2.max((frames.len() - 1).div_ceil(3))
+                    && (1..=period + tick).contains(&tail)
+            });
+            match rates.next() {
+                Some(rate) if rates.all(|other| other == rate) => (Some(rate), Timing::Variable),
+                _ => (None, Timing::Unknown),
+            }
+        }
         _ => (None, Timing::Unknown),
     }
 }
@@ -1287,6 +1430,21 @@ fn closed_idr(mut bytes: &[u8], length: usize, hevc: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iso_decode_recovery_requires_a_corresponding_sample_clock() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let cancel = AtomicBool::new(false);
+        let mut indexed = packets(&path, false, &cancel).unwrap();
+        let mut raw = probe_packets(&path, false, true, &cancel).unwrap();
+        let expected = indexed[0].dts.take().unwrap();
+        let original_position = raw[0].pos.take();
+        assert!(recover_iso_decode_clock(&mut indexed, &raw.iter().collect::<Vec<_>>()).is_err());
+        assert_eq!(indexed[0].dts, None);
+        raw[0].pos = original_position;
+        recover_iso_decode_clock(&mut indexed, &raw.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(indexed[0].dts, Some(expected));
+    }
 
     #[test]
     fn keyflag_is_not_proof() {

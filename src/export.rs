@@ -376,6 +376,9 @@ fn write_clip(
         "-guess_layout_max",
         "0",
     ]);
+    if source.raw_iso_timing {
+        command.args(media::RAW_ISO_TIMING);
+    }
     media::input(&mut command, input)?;
     if clip.pcm.is_some() {
         command.args(["-v", "error"]);

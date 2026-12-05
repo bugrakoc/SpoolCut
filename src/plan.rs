@@ -15,7 +15,6 @@ use std::{
 };
 
 const MICROS: i64 = 1_000_000;
-const NANOS: i64 = 1_000_000_000;
 const CLOCK_ERROR: &str = "Timeline timestamp overflows";
 const DECODE_OVERLAP: &str = "video decode timestamps overlap the next clip";
 
@@ -155,19 +154,18 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
         clips: Vec::new(),
         sources,
     };
-    let (mut clock_ns, mut grid_frames, mut pcm_samples) = (0i64, 0i64, 0i64);
+    let (mut timeline_clock, mut pcm_samples) = (Time::ZERO, 0i64);
     for (i, clip) in sequence.clips.iter().enumerate() {
         media::check_cancel(cancel)?;
         let source = &plan.sources[&clip.source];
         let speed = sequence.speed(&inspected, &source.info)?;
-        let (planned, duration_ns) = plan_clip(
+        let (planned, end) = plan_clip(
             source,
             clip,
             rate,
             speed,
             plan.duration,
-            clock_ns,
-            grid_frames,
+            timeline_clock,
             process::media_format(&edit.sources[&clip.source].path)? == "matroska",
         )
         .map_err(|error| format!("Clip {} ({}): {error}", i + 1, clip.source))?;
@@ -183,14 +181,7 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
             }
             pcm_samples = pcm_samples.checked_add(pcm.count).ok_or(CLOCK_ERROR)?;
         }
-        grid_frames = if planned.grid.is_some() {
-            grid_frames
-                .checked_add(planned.video.len() as i64)
-                .ok_or(CLOCK_ERROR)?
-        } else {
-            0
-        };
-        clock_ns = clock_ns.checked_add(duration_ns).ok_or(CLOCK_ERROR)?;
+        timeline_clock = end;
         plan.duration = plan
             .duration
             .checked_add(planned.duration)
@@ -208,10 +199,9 @@ fn plan_clip(
     rate: Time,
     speed: Time,
     start: i64,
-    clock_ns: i64,
-    grid_frames: i64,
+    clock: Time,
     matroska: bool,
-) -> Result<(PlannedClip, i64)> {
+) -> Result<(PlannedClip, Time)> {
     if clip.start >= clip.end {
         return Err("in_pts must be less than out_pts".into());
     }
@@ -236,34 +226,23 @@ fn plan_clip(
     }
     let grid = (source.audio.is_none() && source.info.cfr).then_some(rate);
     let audio = source.audio.is_some();
-    let duration_ns = if let Some(grid) = grid {
-        let cumulative_frames = grid_frames
-            .checked_add(video.len() as i64)
-            .ok_or(CLOCK_ERROR)?;
-        frame_time(cumulative_frames, grid, NANOS)? - frame_time(grid_frames, grid, NANOS)?
-    } else {
+    if grid.is_none() {
         let packet = selected.iter().max_by_key(|packet| packet.pts).unwrap();
         if (audio || clip.end == source.info.end) && !video_ends_at(packet, clip.end, matroska) {
             return Err("The final video frame does not end at out_pts".into());
         }
-        source
-            .info
-            .delta(clip.start, clip.end)
-            .and_then(|time| time.checked_div(speed))
-            .and_then(|time| time.scaled(NANOS))
-            .ok_or(CLOCK_ERROR)?
-    };
+    }
+    let exact_duration = source
+        .info
+        .timeline_offset(clip.start, clip.end, speed)
+        .ok_or(CLOCK_ERROR)?;
+    let end = clock.checked_add(exact_duration).ok_or(CLOCK_ERROR)?;
+    let duration_us = exact_duration.scaled(MICROS).ok_or(CLOCK_ERROR)?;
     let duration = if audio {
-        source
-            .info
-            .delta(clip.start, clip.end)
-            .and_then(|time| time.scaled(MICROS))
-            .ok_or(CLOCK_ERROR)?
+        duration_us
     } else {
-        let end = clock_ns.checked_add(duration_ns).ok_or(CLOCK_ERROR)?;
-        Time::new(end, 1000)
+        end.scaled(MICROS)
             .ok_or(CLOCK_ERROR)?
-            .round()
             .checked_sub(start)
             .ok_or(CLOCK_ERROR)?
     };
@@ -288,10 +267,13 @@ fn plan_clip(
         speed,
         grid,
     };
-    if !audio && grid.is_none() && planned.decode(source, planned.video.len() - 1)? >= duration {
-        return Err(DECODE_OVERLAP.into());
+    if !audio && grid.is_none() {
+        check_decode_end(
+            planned.decode(source, planned.video.len() - 1)?,
+            exact_duration,
+        )?;
     }
-    Ok((planned, duration_ns))
+    Ok((planned, end))
 }
 
 fn video_ends_at(packet: &media::Packet, stop: i64, matroska: bool) -> bool {
@@ -541,21 +523,20 @@ impl EditCuts {
             };
             let first = at(&cuts.starts, clip.start).ok_or("The cut has no decode timestamp")?;
             let last = at(&cuts.ends, clip.end).ok_or("Missing decode timestamp")?;
-            let decode = rounded_us(media.delta(first, last).ok_or(CLOCK_ERROR)?, speed)?;
-            let duration =
-                rounded_us(media.delta(clip.start, clip.end).ok_or(CLOCK_ERROR)?, speed)?;
-            if decode >= duration {
-                return Err(DECODE_OVERLAP.into());
-            }
+            let decode = scaled_us(media, first, last, speed)?;
+            let duration = media
+                .timeline_offset(clip.start, clip.end, speed)
+                .ok_or(CLOCK_ERROR)?;
+            check_decode_end(decode, duration)?;
         }
         Ok(())
     }
 }
 
-fn frame_time(frames: i64, rate: Time, resolution: i64) -> Result<i64> {
+fn frame_time(frames: i64, rate: Time) -> Result<i64> {
     Time::integer(frames)
         .checked_div(rate)
-        .and_then(|time| time.scaled(resolution))
+        .and_then(|time| time.scaled(MICROS))
         .ok_or_else(|| CLOCK_ERROR.into())
 }
 
@@ -566,26 +547,12 @@ impl PlannedClip {
                 .checked_sub(ticks_us(source.info.base, self.clip.start)?)
                 .ok_or_else(|| CLOCK_ERROR.into());
         }
-        let offset = source.info.delta(self.clip.start, pts).ok_or(CLOCK_ERROR)?;
-        if let Some(grid) = self.grid {
-            let frames = offset
-                .checked_mul(
-                    source
-                        .info
-                        .nominal
-                        .ok_or("Source frame rate is unavailable")?,
-                )
-                .ok_or(CLOCK_ERROR)?
-                .round();
-            frame_time(frames, grid, MICROS)
-        } else {
-            rounded_us(offset, self.speed)
-        }
+        scaled_us(&source.info, self.clip.start, pts, self.speed)
     }
 
     pub fn decode(&self, source: &Index, ordinal: usize) -> Result<i64> {
         if let Some(grid) = self.grid {
-            return frame_time(ordinal as i64, grid, MICROS);
+            return frame_time(ordinal as i64, grid);
         }
         let first = source.video_packets[self.video.start]
             .dts
@@ -593,18 +560,28 @@ impl PlannedClip {
         let current = source.video_packets[self.video.start + ordinal]
             .dts
             .ok_or("Missing decode timestamp")?;
-        let offset = source.info.delta(first, current).ok_or(CLOCK_ERROR)?;
-        rounded_us(offset, self.speed)
+        scaled_us(&source.info, first, current, self.speed)
     }
 }
 
-fn rounded_us(offset: Time, speed: Time) -> Result<i64> {
-    offset
-        .checked_div(speed)
-        .and_then(|time| time.scaled(NANOS))
-        .and_then(|ns| Time::new(ns, 1000))
-        .map(Time::round)
+fn scaled_us(media: &media::Media, start: i64, end: i64, speed: Time) -> Result<i64> {
+    media
+        .timeline_offset(start, end, speed)
+        .and_then(|time| time.scaled(MICROS))
         .ok_or_else(|| CLOCK_ERROR.into())
+}
+
+fn check_decode_end(last_dts: i64, duration: Time) -> Result<()> {
+    // A clip's rounded span can be as short as the floor of its exact
+    // duration, depending on its position in a mixed timeline.
+    let (num, den) = duration
+        .checked_mul(Time::integer(MICROS))
+        .ok_or(CLOCK_ERROR)?
+        .parts();
+    if last_dts >= num / den {
+        return Err(DECODE_OVERLAP.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn ticks_us(base: Time, pts: i64) -> Result<i64> {

@@ -103,7 +103,7 @@ jobs:
           chmod +x "$cli"
           test "$("$cli" --version)" = 'SpoolCut ${{ steps.version.outputs.version }}'
           log=dist/stream-copy.log
-          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
+          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed broader-timing codec-promotion; do
             echo "Testing $scenario" >> "$log"
             python3 tests/stream_copy.py "$scenario" --cli "$cli" >> "$log" 2>&1 || {
               cat "$log"
@@ -270,7 +270,7 @@ jobs:
           $env:PATH = "$runtime;$env:SystemRoot\System32;$env:SystemRoot;$env:PATH"
           if ((& $exe --version) -ne 'SpoolCut ${{ steps.version.outputs.version }}') { throw 'Unexpected CLI version' }
           & {
-            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','codec-promotion')) {
+            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','broader-timing','codec-promotion')) {
               "Testing $scenario"
               python tests/stream_copy.py $scenario --cli $exe
             }

@@ -60,25 +60,12 @@ pub fn trim(
 ) -> Result<Proposal, String> {
     let edge = if left { span.start } else { span.end };
     let target = edge
-        .checked_add(drag_delta)
-        .and_then(|time| edit::source_ticks_at(clip, span, media, time))
+        .checked_sub(span.start)
+        .and_then(|time| time.checked_add(drag_delta))
         .ok_or(RANGE_ERROR)?;
-    let point = edit::trim_point(clip, media, left, target)?;
+    let (trimmed, length) = edit::trim_at(clip, media, span.speed, left, target)?;
+    let point = if left { trimmed.start } else { trimmed.end };
     let guide = edit::timeline_at(clip, span, media, point).ok_or(RANGE_ERROR)?;
-    let (start, end) = if left {
-        (point, clip.end)
-    } else {
-        (clip.start, point)
-    };
-    let length = edit::validated_duration(
-        &Clip {
-            start,
-            end,
-            ..clip.clone()
-        },
-        media,
-        span.speed,
-    )?;
     let end = span.start.checked_add(length).ok_or(RANGE_ERROR)?;
     let ripple = end.checked_sub(span.end).ok_or(RANGE_ERROR)?;
     duration.checked_add(ripple).ok_or(RANGE_ERROR)?;

@@ -148,8 +148,7 @@ impl Sequence {
                 validate_cut(clip, media)?;
                 let speed = self.speed(sources, media)?;
                 let duration = media
-                    .delta(clip.start, clip.end)
-                    .and_then(|time| time.checked_div(speed))
+                    .timeline_offset(clip.start, clip.end, speed)
                     .ok_or(RANGE_ERROR)?;
                 let end = cursor.checked_add(duration).ok_or(RANGE_ERROR)?;
                 let span = Span {
@@ -270,7 +269,6 @@ impl Edit {
             let reference = self.sources[&first.source].available()?;
             crate::media::compatible(reference, media)?;
         }
-        validate_cut(&clip, media)?;
         let rate = self
             .sequence
             .manual_rate
@@ -378,24 +376,21 @@ impl Edit {
     }
 
     pub fn trim(&mut self, index: usize, left: bool, target: i64) -> Result<()> {
-        let mut clip = self
+        let clip = self
             .sequence
             .clips
             .get(index)
-            .ok_or("Clip no longer exists")?
-            .clone();
+            .ok_or("Clip no longer exists")?;
         let media = self.sources[&clip.source].available()?;
-        let point = trim_point(&clip, media, left, Time::integer(target))?;
-        if (if left { clip.start } else { clip.end }) != point {
-            if left {
-                clip.start = point;
-            } else {
-                clip.end = point;
-            }
-            validated_duration(&clip, media, self.sequence.speed(&self.sources, media)?)?;
+        let speed = self.sequence.speed(&self.sources, media)?;
+        let target = media
+            .timeline_offset(clip.start, target, speed)
+            .ok_or(RANGE_ERROR)?;
+        let (trimmed, _) = trim_at(clip, media, speed, left, target)?;
+        if *clip != trimmed {
             let mut next = self.sequence.clone();
             next.selected = Some(clip.id);
-            next.clips[index] = clip;
+            next.clips[index] = trimmed;
             self.commit(next)?;
         }
         Ok(())
@@ -416,8 +411,11 @@ impl Edit {
         .ok_or("No safe boundary inside the clip")?;
         let mut right = clip.clone();
         clip.end = point;
-        right.id = self.id();
         right.start = point;
+        let speed = self.sequence.speed(&self.sources, media)?;
+        validated_duration(clip, media, speed)?;
+        validated_duration(&right, media, speed)?;
+        right.id = self.id();
         next.selected = Some(right.id);
         next.clips.insert(index + 1, right);
         self.commit(next)
@@ -530,10 +528,10 @@ pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
     Ok(())
 }
 
-pub fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Time> {
+fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Time> {
+    validate_cut(clip, media)?;
     let duration = media
-        .delta(clip.start, clip.end)
-        .and_then(|time| time.checked_div(speed))
+        .timeline_offset(clip.start, clip.end, speed)
         .ok_or(RANGE_ERROR)?;
     if duration.scaled(1_000_000).ok_or(RANGE_ERROR)? < 1 {
         return Err("Clip is shorter than one microsecond".into());
@@ -548,53 +546,65 @@ pub fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Tim
     Ok(duration)
 }
 
-/// Snap in source ticks, using only validated cuts that leave a nonempty clip.
-/// The target may fall between ticks. Ties choose the earlier cut.
-pub fn trim_point(clip: &Clip, media: &Media, left: bool, target: Time) -> Result<i64> {
+/// Snap a timeline offset from the clip start and validate the proposed trim.
+pub fn trim_at(
+    clip: &Clip,
+    media: &Media,
+    speed: Time,
+    left: bool,
+    target: Time,
+) -> Result<(Clip, Time)> {
     let points = if left {
         &media.boundaries[..media.boundaries.partition_point(|&pts| pts < clip.end)]
     } else {
         &media.boundaries[media.boundaries.partition_point(|&pts| pts <= clip.start)..]
     };
-    let next = points.partition_point(|&pts| Time::integer(pts) < target);
-    match (
+    let ticks = media
+        .ticks_at_offset(clip.start, target, speed)
+        .ok_or(RANGE_ERROR)?;
+    let next = points.partition_point(|&pts| Time::integer(pts) < ticks);
+    // Compare against the exact midpoint. Ties choose the earlier cut.
+    let point = match (
         next.checked_sub(1).map(|index| points[index]),
         points.get(next),
     ) {
         (Some(before), Some(&after)) => {
-            let (num, den) = target.parts();
-            let midpoint = (i128::from(before) + i128::from(after)) * i128::from(den);
-            Ok(if 2 * i128::from(num) <= midpoint {
-                before
-            } else {
-                after
-            })
+            let midpoint = media
+                .timeline_offset(clip.start, before, speed)
+                .and_then(|before| {
+                    before.checked_add(media.timeline_offset(clip.start, after, speed)?)
+                })
+                .and_then(|sum| sum.checked_div(Time::integer(2)))
+                .ok_or(RANGE_ERROR)?;
+            if target <= midpoint { before } else { after }
         }
-        (Some(point), None) | (None, Some(&point)) => Ok(point),
-        (None, None) => Err("No safe trim boundary".into()),
+        (Some(point), None) | (None, Some(&point)) => point,
+        (None, None) => return Err("No safe trim boundary".into()),
+    };
+    let mut trimmed = clip.clone();
+    if left {
+        trimmed.start = point;
+    } else {
+        trimmed.end = point;
     }
+    let duration = validated_duration(&trimmed, media, speed)?;
+    Ok((trimmed, duration))
 }
 
 pub fn source_ticks_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<Time> {
-    position
-        .checked_sub(span.start)?
-        .checked_mul(span.speed)?
-        .checked_div(media.base)?
-        .checked_add(Time::integer(clip.start))
+    media.ticks_at_offset(clip.start, position.checked_sub(span.start)?, span.speed)
 }
 
 pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {
-    position
-        .checked_sub(span.start)?
-        .checked_mul(span.speed)?
-        .checked_div(media.base)?
+    source_ticks_at(clip, span, media, position)?
+        .checked_sub(Time::integer(clip.start))?
         .round()
         .checked_add(clip.start)
 }
 
 pub fn timeline_at(clip: &Clip, span: Span, media: &Media, pts: i64) -> Option<Time> {
     span.start
-        .checked_add(media.delta(clip.start, pts)?.checked_div(span.speed)?)
+        .checked_add(media.timeline_offset(clip.start, pts, span.speed)?)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -725,6 +735,71 @@ mod tests {
         edit.paste(0).unwrap();
         assert_ne!(edit.sequence.clips[0].id, right);
         assert_eq!(edit.sequence.clips[0].start, 48);
+    }
+
+    #[test]
+    fn source_cut_coordinates_round_trip_on_native_and_retimed_clocks() {
+        let (edit, id) = example();
+        let mut media = edit.sources[&id].available().unwrap().clone();
+        media.base = Time::new(1, 1000).unwrap();
+        media.nominal = Time::new(30000, 1001);
+        media.start = 100;
+        media.end = 300;
+        media.boundaries = vec![100, 133, 200, 300];
+        let clip = Clip {
+            id: 1,
+            source: id,
+            start: media.start,
+            end: media.end,
+        };
+        for cfr in [false, true] {
+            media.cfr = cfr;
+            media.frames = if cfr {
+                vec![100, 133, 167, 200, 233, 267]
+            } else {
+                vec![100, 133, 174, 200, 250, 267]
+            };
+            let (cut_offset, midpoint) = if cfr {
+                (
+                    Time::new(1001, 30000).unwrap(),
+                    Time::new(1001, 15000).unwrap(),
+                )
+            } else {
+                (Time::new(33, 1000).unwrap(), Time::new(133, 2000).unwrap())
+            };
+            for speed in [Time::ONE, Time::new(1001, 1000).unwrap()] {
+                let start = Time::new(5, 7).unwrap();
+                let duration = validated_duration(&clip, &media, speed).unwrap();
+                let span = Span {
+                    start,
+                    end: start.checked_add(duration).unwrap(),
+                    speed,
+                };
+                let cut = timeline_at(&clip, span, &media, 133).unwrap();
+                assert_eq!(
+                    cut,
+                    start
+                        .checked_add(cut_offset.checked_div(speed).unwrap())
+                        .unwrap()
+                );
+                assert_eq!(timeline_at(&clip, span, &media, clip.end), Some(span.end));
+                for &point in &media.boundaries {
+                    let position = timeline_at(&clip, span, &media, point).unwrap();
+                    assert_eq!(
+                        source_ticks_at(&clip, span, &media, position),
+                        Some(Time::integer(point))
+                    );
+                }
+                let midpoint = midpoint.checked_div(speed).unwrap();
+                let (trimmed, _) = trim_at(&clip, &media, speed, true, midpoint).unwrap();
+                assert_eq!(trimmed.start, 133);
+                let after = midpoint
+                    .checked_add(Time::new(1, 1_000_000).unwrap())
+                    .unwrap();
+                let (trimmed, _) = trim_at(&clip, &media, speed, true, after).unwrap();
+                assert_eq!(trimmed.start, 200);
+            }
+        }
     }
 
     #[test]

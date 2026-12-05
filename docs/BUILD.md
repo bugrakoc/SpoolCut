@@ -79,6 +79,15 @@ and relinking, and H.264/AAC packet hashes and timing across all three
 export containers. The Linux workflow also runs the shared stream-copy
 suite against the Rust CLI.
 
+The broader timing regression generates reordered AVC and HEVC Main 10
+VFR footage. It checks mixed MOV, MP4 and Matroska timelines, packet and
+decoded frame identity, rational retiming, and rejection of conflicting
+decode clocks.
+
+```sh
+python3 tests/stream_copy.py broader-timing --cli target/release/spoolcut
+```
+
 Run the magnetic timeline regression with native mouse and keyboard input
 on an isolated Linux X11 display. This requires Xvfb and xdotool.
 
