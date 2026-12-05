@@ -25,6 +25,13 @@ This root ROADMAP.md is the sole active development roadmap. Prototype
 plans and reports are historical evidence, not current instructions.
 See [AGENTS.md](AGENTS.md) for development rules.
 
+Follow the release sequence below. Future milestones are planning scope,
+not authorization to start them during the current release. Obtain
+maintainer approval before publishing each release; use patch releases
+for stabilization as needed. Keep video export stream-copy-only and make
+any permitted audio re-encoding explicit. Retain local operation without
+mandatory accounts or cloud services.
+
 ### V2 parity checkpoint — 2026-12-05
 
 Tested candidate: [6b1564ee][rust-parity-revision]. Both packaged CLIs
@@ -355,6 +362,8 @@ effects or audio retiming in this milestone.
   repeated project mutations and cumulative timestamp rounding during
   pointer movement. Request animation repaint only while necessary;
   maintain responsive editing on legacy hardware and software renderers.
+  Preserve the existing visible safe-cut boundary indicators through
+  the timeline overhaul and test their timestamp mapping and density.
 
 ### Phase B — Broader timing compatibility
 
@@ -404,10 +413,131 @@ effects or audio retiming in this milestone.
 - [ ] Address post-0.7.0 interaction bugs, usability refinements and
   measured performance regressions without expanding media scope.
 
-## 0.8.0 — Audio retiming
+## 0.8.0 — Audio capabilities
 
-- [ ] Investigate explicit audio-only re-encoding for speed changes, with
-  optional pitch preservation. Keep video stream-copy-only.
+- [ ] Support explicit audio-only re-encoding for speed changes, with
+  optional pitch preservation. Retain the existing lossless video
+  retiming safety envelope. Make audio encoding, output codec and settings
+  explicit to the user; never silently re-encode audio. Video remains
+  stream-copy-only throughout.
+- [ ] Support external compatible audio replacement for the edited
+  sequence, including externally processed WAV within the supported
+  PCM scope. Validate stream/container compatibility, alignment, exact
+  duration and sample/packet coverage; preserve original compressed
+  video. Report mismatches and require an explicit correction rather
+  than silently stretching, padding, truncating or transcoding audio.
+- [ ] Support video-only and audio-only exports from the edited timeline.
+  Determine available containers from the selected streams and verified
+  muxer capabilities. Keep existing cut semantics and verify retained
+  stream payloads, timing and safe publication. Explain missing audio
+  or other unsupported output choices.
+- [ ] Add timeline audio waveforms using asynchronous, bounded generation
+  and caching; map samples to the visible clip interval and retimed
+  coordinates accurately. Reuse data safely and invalidate stale results
+  on source replacement/relink. Keep preview and interaction responsive.
+- [ ] Add compact audio level meters to the existing playback UI, with
+  appropriate channel indication and no effect on exported audio.
+- [ ] Qualify supported audio operations with positive and negative
+  fixtures, timing/alignment checks, sample and packet identity for
+  stream-copy paths, explicit audio encoding checks where authorized,
+  playback and project persistence, and full video lossless regressions.
+
+## 0.9.0 — Editing productivity
+
+- [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
+  copy, duplicate and delete. Define predictable ordering for disjoint
+  selections and preserve stable clip identities, exact source cuts and
+  contiguous timeline geometry. Each committed group edit is one undoable
+  operation; reuse the 0.7.0 interaction architecture.
+- [ ] Add named, colored timeline markers. Define and test their behavior
+  under ripple edits, reorder, retiming, save/reopen and undo/redo;
+  preserve deterministic timeline positions and provide the marker model
+  needed for chapter export in 0.12.0.
+- [ ] Add cut-point inspection showing static images of the last retained
+  presentation frame before a join and the first retained presentation
+  frame after it. Reuse thumbnail infrastructure where appropriate,
+  resolve exact frame timestamps, handle VFR and reordered pictures, and
+  keep asynchronous extraction bounded and independent of edit state.
+- [ ] Add JKL forward/reverse playback and pause controls, including
+  supported speed steps. Qualify reverse navigation on supported media
+  and document limitations; playback speed controls must not change
+  committed project timing.
+- [ ] Add customizable keyboard shortcuts with sensible defaults,
+  conflict handling, reset to defaults and persistent settings.
+  Preserve native text-entry and platform shortcut behavior.
+- [ ] Test native editing workflows, marker persistence, group editing
+  and undo/redo, keyboard focus and bindings, static join frame accuracy,
+  and lossless export parity on Linux and Windows.
+
+## 0.10.0 — Media management
+
+- [ ] Add batch file and folder import with explicit import ordering
+  (e.g. filename or recording date), responsive inspection, cancellation
+  and clear per-source failures. Retain existing compatibility and
+  project-state safety rules.
+- [ ] Add media-bin compatibility indicators for the current timeline,
+  with accessible distinctions and explanations for compatible footage,
+  supported retiming and incompatible/unknown cases. Refresh as the
+  timeline rate or stream configuration changes.
+- [ ] Add a compatibility inspector exposing the authoritative validator's
+  differing stream properties, timing constraints and actionable reasons.
+- [ ] Extend the existing relinking workflow to find and validate multiple
+  missing sources, including moved folders. Require disambiguation for
+  ambiguous matches and validate every replacement against existing cuts
+  and timing before committing; keep unresolved sources identifiable.
+- [ ] Add a bounded persistent media inspection cache with reliable source
+  identity/change detection, schema and backend version invalidation,
+  safe writes and graceful recovery from corrupt/stale records. Treat the
+  cache as an optimization, not a substitute for authoritative export
+  and source replacement checks.
+- [ ] Test large batches, Unicode and long paths, changed/replaced media,
+  partial failures, cache invalidation, bulk relinking and exact project
+  cut preservation on both platforms.
+
+## 0.11.0 — Project management and reliability
+
+- [ ] Add periodic autosave to separate recovery files, using safe atomic
+  writes and bounded recovery retention. Include unsaved new projects.
+- [ ] Add crash recovery with explicit restore/discard choices; never
+  silently overwrite the user's manually saved project. Handle corrupted
+  or incomplete recovery records and missing sources safely.
+- [ ] Add recent projects with convenient reopening and handling of
+  missing or moved project files.
+- [ ] Add compact visual undo history via a popover or collapsible panel.
+  Allow navigation to retained history states with consistent undo/redo
+  semantics and minimal permanent UI space.
+- [ ] Qualify interrupted writes, simulated crashes, recovery selection,
+  backward-compatible project loading, history navigation, and
+  preservation of exact source cuts and timeline timing.
+
+## 0.12.0 — Export productivity
+
+- [ ] Add export preflight using the authoritative export planner and
+  capability checks. Show actionable problems before starting, and
+  revalidate at execution.
+- [ ] Estimate output file size from retained media payloads and relevant
+  container overhead; distinguish estimates from verified final size.
+- [ ] Estimate required temporary and destination disk space and warn
+  about insufficient capacity. Account for staging and joining strategy.
+- [ ] Add a sequential export queue for multiple jobs/projects using the
+  existing planner, cancellation, verification and safe publication
+  mechanisms. Capture job inputs/settings consistently, recheck sources
+  when executing and handle failures without damaging other jobs.
+- [ ] Add individual timeline clip export, preserving the edited clip
+  intervals, retiming and selected stream policy with safe output naming.
+- [ ] Expose lossless verification results in a user-facing export report
+  with optional file export. Distinguish actual stream-copy verification
+  from explicitly encoded audio and accurately disclose verification scope.
+- [ ] Add editing of supported descriptive container metadata such as
+  title, author and description, with format capability checks.
+- [ ] Export timeline markers as optional chapter metadata in supported
+  containers. Validate chapter positions and container representation.
+- [ ] Add chapter-based individual file export from timeline markers.
+  Make chapter boundaries and any required safe-cut snapping explicit;
+  preserve exact authorized cut points and report unrepresentable cases.
+- [ ] Test queued cancellation/failure, destination collisions, insufficient
+  disk space, metadata/chapter representation, individual exports and
+  report accuracy. Reuse the full lossless export regression suites.
 
 ## Before 1.0 — broader validation and stability
 
@@ -421,6 +551,16 @@ effects or audio retiming in this milestone.
 
 ## 1.0.0 — stable release and Flatpak distribution
 
+Treat 1.0.0 as stabilization and distribution qualification of the
+approved pre-1.0 feature set. Address release-blocking defects before
+publication.
+
+- [ ] Complete full cross-platform regression and native desktop
+  qualification, including project backward compatibility, legacy
+  hardware, measured performance bottlenecks, AppImage and Windows
+  packages, and safe export behavior.
+- [ ] Finalize user documentation, keyboard shortcut reference,
+  compatibility matrix and release acceptance records.
 - [ ] Continue Linux AppImage distribution and add a Linux Flatpak
   alongside it, with stable application ID io.github.bugrakoc.SpoolCut.
   During rapid pre-1.0 beta development AppImage remains the Linux
@@ -439,6 +579,84 @@ effects or audio retiming in this milestone.
   compatibility on supported Linux hosts.
 - [ ] Publish and document the Flatpak with 1.0 only after its package,
   permission, functional and redistribution checks pass.
+
+## Post-1.0 development
+
+The following features are scheduled only after the stable 1.0.0 release.
+Qualify each milestone independently on supported platforms before
+publication. Retain the single-track editing model, explicit audio
+encoding policy and stream-copy-only video export.
+
+## 1.1.0 — Source workflow improvements
+
+- [ ] Add Source and Timeline modes to the existing preview panel, using
+  one active player, one video surface and shared playback controls.
+  Open source preview from the media bin; timeline interaction returns
+  to timeline preview. Keep source and timeline positions/state distinct.
+- [ ] Add source In/Out selection snapped to validated lossless cut
+  boundaries, with selected duration feedback and insertion of the chosen
+  interval into the timeline. Preserve compatibility checks and exact
+  source PTS semantics.
+- [ ] Add media-bin search, filtering (including compatibility and media
+  properties) and sorting by name, date, duration and relevant properties.
+- [ ] Test source/timeline switching, keyboard and pointer interaction,
+  exact selected cuts, repeated insertion and missing/incompatible sources.
+
+## 1.2.0 — Hardware acceleration and adaptive preview
+
+- [ ] Add optional hardware-accelerated video decoding through libmpv,
+  evaluating supported VA-API, NVDEC and Windows hardware decoding paths.
+  Detect capabilities, report the actual decoder and recover safely to
+  software decoding when initialization or playback fails.
+- [ ] Add adjustable/adaptive preview rendering quality. Evaluate optional
+  local proxy previews for difficult footage; if implemented, validate
+  source-to-proxy time mapping and keep original media authoritative for
+  cut selection, inspection and export.
+- [ ] Qualify physical GPU/driver combinations, fallback, seeking,
+  synchronization and resource use; verify preview settings do not affect
+  export correctness.
+
+## 1.3.0 — Extended audio compatibility
+
+- [ ] Expand supported PCM sample formats with exact sample preservation
+  and validated container mappings.
+- [ ] Add FLAC audio import/export for demonstrably compatible stream and
+  container combinations; verify lossless framing, timing and samples.
+- [ ] Support multiple audio tracks with explicit selection/preservation
+  through media properties and export settings. Keep the existing
+  single-track editing interface; validate track correspondence,
+  configuration, sample/packet coverage and synchronization.
+- [ ] Add representative positive and negative fixtures for each supported
+  combination and retain prior single-audio-stream regression coverage.
+
+## 1.4.0 — Rotation and HDR compatibility
+
+- [ ] Preserve and correctly interpret supported rotation/display
+  transformation metadata in preview and exported containers.
+- [ ] Preserve and validate supported HDR metadata, including applicable
+  stream and container signaling, and ensure appropriate preview
+  presentation. Validate joins and reject incompatible or ambiguous
+  metadata combinations; verify metadata and retained video payloads.
+
+## 1.5.0 — ProRes support
+
+- [ ] Add validated ProRes import, editing and stream-copy export for
+  explicitly supported profiles and containers. Establish safe cut,
+  configuration, timing and join rules with positive/negative fixtures.
+
+## 1.6.0 — VP9 support
+
+- [ ] Add validated VP9 import, editing and stream-copy export for
+  explicitly supported profiles and containers. Establish random-access,
+  reference dependency, configuration, timing and join safety rules with
+  positive/negative fixtures.
+
+## 1.7.0 — AV1 support
+
+- [ ] Add validated AV1 import, editing and stream-copy export for
+  explicitly supported profiles and containers. Establish random-access,
+  reference dependency, bitstream configuration, timing and join safety
+  rules with positive/negative fixtures.
 
 ## Future platforms
 
