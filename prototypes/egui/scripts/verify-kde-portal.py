@@ -126,6 +126,29 @@ def check(package, fixture, x11, scratch, desktop, env):
             else:
                 raise RuntimeError('Save did not update the opened project with the exact edited cuts')
             print(json.dumps({'event': 'native_project_save_passed', 'source_cuts': edited['clips']}))
+            x11.command('mousemove', '--window', window, 880, 579, 'click', 1, check=True)
+            x11.key(window, 'ctrl+c')
+            x11.key(window, 'ctrl+v')
+            pasted = scratch / 'clipboard-pasted.json'
+            choose_file(x11, window, desktop, 'ctrl+shift+s', pasted)
+            with_duplicate = [edited['clips'][0], edited['clips'][1], edited['clips'][1]]
+            if wait_for_project(pasted)['clips'] != with_duplicate:
+                raise RuntimeError('Native copy/paste did not duplicate the selected clip and source cuts')
+
+            x11.key(window, 'ctrl+x')
+            x11.key(window, 'ctrl+z')
+            undone = scratch / 'clipboard-undone.json'
+            choose_file(x11, window, desktop, 'ctrl+shift+s', undone)
+            if wait_for_project(undone)['clips'] != with_duplicate:
+                raise RuntimeError('Undo did not restore the cut clip')
+
+            x11.key(window, 'ctrl+y')
+            redone = scratch / 'clipboard-redone.json'
+            choose_file(x11, window, desktop, 'ctrl+shift+s', redone)
+            if wait_for_project(redone)['clips'] != edited['clips']:
+                raise RuntimeError('Redo did not remove the cut clip')
+            print(json.dumps({'event': 'native_clipboard_and_history_passed'}))
+
             choose_file(x11, window, desktop, 'ctrl+shift+o', broken_project)
             choose_file(x11, window, desktop, (42, 145), media)
             choose_file(x11, window, desktop, 'ctrl+shift+s', restored)

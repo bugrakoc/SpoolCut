@@ -650,7 +650,7 @@ impl Editor {
             return;
         }
         let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        if ctx.egui_wants_keyboard_input() || self.info {
+        if ctx.text_edit_focused() || self.info {
             for (shortcut, action) in [
                 (Key::X, egui::ViewportCommand::RequestCut),
                 (Key::C, egui::ViewportCommand::RequestCopy),
@@ -870,7 +870,8 @@ impl Editor {
                 if ui.button("Add to Timeline").clicked() {
                     self.add_selected(self.session.edit.sequence.clips.len());
                 }
-            } else if ui.button("Relink…").clicked()
+            }
+            if ui.button("Relink…").clicked()
                 && let Some(id) = self.session.selected_source.clone()
             {
                 self.dialog(Dialog::Relink(id));

@@ -238,6 +238,21 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & $python prototypes/egui/scripts/verify-packaged-export.py $exe prototypes/egui/fixtures/avc-aac-ntsc.mp4 |
             Tee-Object 'dist-rust-egui-v2/export.txt'
+      - name: Exercise native Windows clipboard shortcuts
+        id: native_clipboard
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Get-Command python).Source
+          $exe = (Resolve-Path 'dist-rust-egui-v2/Relocated ü/SpoolCut/bin/SpoolCut.exe').Path
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python prototypes/egui/scripts/verify-windows-clipboard.py $exe prototypes/egui/fixtures/vfr-avc.mp4 2>&1 |
+            Tee-Object 'dist-rust-egui-v2/clipboard.txt'
+      - name: Record the native Windows clipboard result
+        shell: pwsh
+        run: |
+          'Hosted Win32 clipboard probe: ${{ steps.native_clipboard.outcome }}' >> $env:GITHUB_STEP_SUMMARY
       - name: Run shared export regressions against the relocated portable ZIP
         shell: pwsh
         run: |

@@ -488,6 +488,16 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         {
             return Err("Unsupported video codec tag".into());
         }
+        // Report a codec outside the supported audio scope before testing
+        // safe video cuts, matching the Qt inspector's diagnostic order.
+        if let Some(audio) = &index.audio {
+            let codec = audio.codec_name.as_deref().unwrap_or("unknown");
+            if !matches!(codec, "aac" | "pcm_s24le") {
+                return Err(format!(
+                    "Expected AAC-LC audio or 24-bit little-endian PCM, found {codec}"
+                ));
+            }
+        }
         if tail.is_none() || end <= last {
             return Err("The final video frame has no duration".into());
         }

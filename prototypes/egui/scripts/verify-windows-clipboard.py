@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Verify native Win32 clip shortcuts on the relocated portable editor."""
+
+import argparse
+import ctypes as c
+from ctypes import wintypes as w
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+class Desktop:
+    def __init__(self):
+        self.user = c.WinDLL("user32", use_last_error=True)
+        self.user.SetProcessDpiAwarenessContext.argtypes = [w.HANDLE]
+        self.user.SetProcessDpiAwarenessContext(w.HANDLE(-4))
+        self.user.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
+        self.user.FindWindowW.restype = w.HWND
+        self.user.SetForegroundWindow.argtypes = [w.HWND]
+        self.user.GetForegroundWindow.restype = w.HWND
+        self.user.GetDpiForWindow.argtypes = [w.HWND]
+        self.user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+        self.user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        self.user.mouse_event.argtypes = [w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.WPARAM]
+        self.user.keybd_event.argtypes = [w.BYTE, w.BYTE, w.DWORD, w.WPARAM]
+
+    def locate(self, process):
+        until = time.monotonic() + 25
+        while time.monotonic() < until and process.poll() is None:
+            window = self.user.FindWindowW(None, "SpoolCut")
+            if window:
+                return window
+            time.sleep(0.15)
+        raise RuntimeError("The portable editor did not open a Win32 window")
+
+    def select_clip(self, window):
+        scale = self.user.GetDpiForWindow(window) / 96
+        point = w.POINT(round(160 * scale), round(578 * scale))
+        if not self.user.ClientToScreen(window, c.byref(point)):
+            raise c.WinError(c.get_last_error())
+        self.user.SetForegroundWindow(window)
+        if not self.user.SetCursorPos(point.x, point.y):
+            raise c.WinError(c.get_last_error())
+        self.user.mouse_event(2, 0, 0, 0, 0)
+        self.user.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.1)
+        if self.user.GetForegroundWindow() != window:
+            raise RuntimeError("SpoolCut could not receive Win32 foreground input")
+
+    def control_key(self, character):
+        key = ord(character.upper())
+        self.user.keybd_event(0x11, 0, 0, 0)
+        self.user.keybd_event(key, 0, 0, 0)
+        self.user.keybd_event(key, 0, 2, 0)
+        self.user.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.15)
+
+    def save(self, project, expected):
+        self.control_key("s")
+        until = time.monotonic() + 8
+        while time.monotonic() < until:
+            if json.loads(project.read_text(encoding="utf-8")) == expected:
+                return
+            time.sleep(0.1)
+        raise RuntimeError(f"Saved timeline did not match {expected}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("fixture", type=Path)
+    args = parser.parse_args()
+    desktop = Desktop()
+    with tempfile.TemporaryDirectory(prefix="spoolcut-win32-") as directory:
+        project = Path(directory) / "Clipboard ü.spoolcut.json"
+        fixture = project.with_name("Source ü.mp4")
+        shutil.copyfile(args.fixture, fixture)
+        clip = {"source": "sample", "in_pts": 0, "out_pts": 48000}
+        document = {
+            "sources": {"sample": fixture.name},
+            "clips": [clip],
+            "timeline_fps": {"mode": "manual", "rate": "30/1"},
+        }
+        project.write_text(json.dumps(document), encoding="utf-8")
+        duplicate = dict(document, clips=[clip, clip])
+        env = dict(os.environ, SPOOLCUT_EGUI_GUI="software", SPOOLCUT_EGUI_VIDEO="software",
+                   SPOOLCUT_EGUI_MUTE="1")
+        with subprocess.Popen([args.exe.resolve(), project], env=env) as process:
+            window = None
+            try:
+                window = desktop.locate(process)
+                time.sleep(2)
+                desktop.select_clip(window)
+                desktop.control_key("c")
+                desktop.control_key("v")
+                desktop.save(project, duplicate)
+                desktop.control_key("x")
+                desktop.save(project, document)
+                desktop.control_key("z")
+                desktop.save(project, duplicate)
+                desktop.control_key("y")
+                desktop.save(project, document)
+            finally:
+                if window:
+                    desktop.user.PostMessageW(window, 0x0010, 0, 0)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False)
+        print("Native Win32 copy, paste, cut, undo and redo preserved exact source cuts.")
+
+
+if __name__ == "__main__":
+    main()

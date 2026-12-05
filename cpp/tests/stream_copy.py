@@ -1056,6 +1056,15 @@ def rejected(root, cli):
     run(cli, "inspect", root / "missing.mp4", failure="inspecting")
     assert not list(root.glob(".spoolcut-*"))
 
+    sony_audio = root / "unsupported big-endian PCM.mov"
+    sony_project = root / "unsupported big-endian PCM.json"
+    run("ffmpeg", "-nostdin", "-v", "error", "-i", source, "-c:v", "copy",
+        "-c:a", "pcm_s16be", sony_audio)
+    run(cli, "inspect", sony_audio, failure="found pcm_s16be")
+    save_project(sony_project, {"a": sony_audio.name}, [a_valid])
+    run(cli, "export", sony_project, output, failure="found pcm_s16be")
+    assert not output.exists() and not list(root.glob(".spoolcut-*"))
+
     if os.name != "nt":
         child = root / "subdirectory"
         child.mkdir()
