@@ -1,5 +1,10 @@
 # SpoolCut Rust + egui feasibility report
 
+> **Historical report — superseded planning recommendations.** This report
+> preserves the evidence and conclusions at the time of the prototype.
+> The current architecture and development scope are defined in
+> [ROADMAP.md](../ROADMAP.md) and [AGENTS.md](../AGENTS.md).
+
 ## Executive summary
 
 Retain Qt for production. The Rust editor model transfers across GUI

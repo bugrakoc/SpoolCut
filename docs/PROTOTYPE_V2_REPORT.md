@@ -1,5 +1,10 @@
 # SpoolCut Rust + egui prototype V2
 
+> **Historical report — superseded planning recommendations.** This report
+> preserves the evidence and conclusions at the time of the prototype.
+> The current architecture and development scope are defined in
+> [ROADMAP.md](../ROADMAP.md) and [AGENTS.md](../AGENTS.md).
+
 ## Executive summary
 
 V2 retains the egui interface, glow renderer, CPU decoding, libmpv
