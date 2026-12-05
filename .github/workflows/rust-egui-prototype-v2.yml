@@ -79,7 +79,7 @@ jobs:
               cat dist-rust-egui-v2/export.log
               exit 1
             }
-      - name: Verify forced libmpv OpenGL composition on Debian llvmpipe
+      - name: Verify the fallback after an explicit OpenGL video request on Debian llvmpipe
         run: |
           image="$PWD/dist-rust-egui-v2/Relocated ü/SpoolCut.AppImage"
           fixtures="$PWD/prototypes/egui/fixtures"
@@ -88,6 +88,8 @@ jobs:
               cat dist-rust-egui-v2/render-opengl.log
               exit 1
             }
+          grep -F 'OpenGL video disabled for Mesa software drivers | libmpv software video' dist-rust-egui-v2/render-opengl.log
+          grep -F 'smoke_pass' dist-rust-egui-v2/render-opengl.log
       - name: Run shared export regressions against the relocated AppImage
         run: |
           root="$PWD"

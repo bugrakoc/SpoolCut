@@ -87,6 +87,8 @@ size. The program writes structured diagnostics to stderr.
 
 - `SPOOLCUT_EGUI_VIDEO=auto|opengl|software` selects video presentation.
   The Cargo feature `opengl` enables libmpv OpenGL video presentation.
+  Mesa llvmpipe and softpipe use libmpv software video to avoid corrupt
+  OpenGL previews. An explicit OpenGL video request logs the fallback.
 - `SPOOLCUT_EGUI_GUI=auto|opengl|software` selects the OpenGL context.
   The software setting requires verified Mesa llvmpipe and still uses
   glow. On Linux it uses the host Mesa driver. The Windows package includes

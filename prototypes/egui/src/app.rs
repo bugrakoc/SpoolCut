@@ -649,59 +649,78 @@ impl Editor {
         if self.rate_change.is_some() || self.task.as_ref().is_some_and(|task| task.dialog) {
             return;
         }
-        let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        if ctx.text_edit_focused() || self.info {
-            for (shortcut, action) in [
-                (Key::X, egui::ViewportCommand::RequestCut),
-                (Key::C, egui::ViewportCommand::RequestCopy),
-                (Key::V, egui::ViewportCommand::RequestPaste),
-            ] {
-                if key(Modifiers::COMMAND, shortcut) {
-                    ctx.send_viewport_cmd(action);
-                    ctx.request_repaint();
+        let text = ctx.text_edit_focused() || self.info;
+        let keys = ctx.input_mut(|input| {
+            let mut keys = Vec::new();
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let command = modifiers.matches_exact(Modifiers::COMMAND);
+                let shift = modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT);
+                let plain = modifiers.matches_exact(Modifiers::NONE);
+                let clipboard = command && matches!(key, Key::X | Key::C | Key::V);
+                let handled = clipboard
+                    || !text
+                        && (command && matches!(key, Key::O | Key::S | Key::Z | Key::Y)
+                            || shift && matches!(key, Key::O | Key::S | Key::Z)
+                            || plain
+                                && matches!(
+                                    key,
+                                    Key::S
+                                        | Key::Space
+                                        | Key::ArrowLeft
+                                        | Key::ArrowRight
+                                        | Key::Delete
+                                ));
+                if handled {
+                    keys.push((*key, command, shift));
+                }
+                !handled
+            });
+            keys
+        });
+        for (key, command, shift) in keys {
+            if text {
+                let action = match key {
+                    Key::X => egui::ViewportCommand::RequestCut,
+                    Key::C => egui::ViewportCommand::RequestCopy,
+                    Key::V => egui::ViewportCommand::RequestPaste,
+                    _ => continue,
+                };
+                ctx.send_viewport_cmd(action);
+                ctx.request_repaint();
+            } else if command || shift {
+                match key {
+                    Key::O => self.dialog(if shift { Dialog::Open } else { Dialog::Import }),
+                    Key::S if shift => self.dialog(Dialog::Save),
+                    Key::S => self.save_project(),
+                    Key::Z => self.undo(shift),
+                    Key::Y => self.undo(true),
+                    Key::X => self.copy(true),
+                    Key::C => self.copy(false),
+                    Key::V => self.paste(),
+                    _ => {}
+                }
+            } else {
+                match key {
+                    Key::S => self.split(),
+                    Key::Space => self.session.toggle(&self.preview.player),
+                    Key::ArrowLeft => self.session.jump(&self.preview.player, false),
+                    Key::ArrowRight => self.session.jump(&self.preview.player, true),
+                    Key::Delete => {
+                        let result = self.session.edit.remove();
+                        self.edit_result(result);
+                    }
+                    _ => {}
                 }
             }
-            return;
-        }
-        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::O) {
-            self.dialog(Dialog::Open);
-        } else if key(Modifiers::COMMAND, Key::O) {
-            self.dialog(Dialog::Import);
-        }
-        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
-            self.dialog(Dialog::Save);
-        } else if key(Modifiers::COMMAND, Key::S) {
-            self.save_project();
-        }
-        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
-            self.undo(true);
-        } else if key(Modifiers::COMMAND, Key::Z) {
-            self.undo(false);
-        }
-        if key(Modifiers::COMMAND, Key::X) {
-            self.copy(true);
-        }
-        if key(Modifiers::COMMAND, Key::C) {
-            self.copy(false);
-        }
-        if key(Modifiers::COMMAND, Key::V) {
-            self.paste();
-        }
-        if key(Modifiers::NONE, Key::S) {
-            self.split();
-        }
-        if key(Modifiers::NONE, Key::Space) {
-            self.session.toggle(&self.preview.player);
-        }
-        if key(Modifiers::NONE, Key::ArrowLeft) {
-            self.session.jump(&self.preview.player, false);
-        }
-        if key(Modifiers::NONE, Key::ArrowRight) {
-            self.session.jump(&self.preview.player, true);
-        }
-        if key(Modifiers::NONE, Key::Delete) {
-            let result = self.session.edit.remove();
-            self.edit_result(result);
         }
     }
 

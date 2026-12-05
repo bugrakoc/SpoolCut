@@ -69,10 +69,23 @@ impl Preview {
                 gl.get_parameter_string(glow::VERSION)
             )
         };
-        let mode = if mode == Mode::Auto && info.contains("llvmpipe") {
-            Mode::Software
+        let (mode, info) = if mode != Mode::Software
+            && ["llvmpipe", "softpipe"]
+                .iter()
+                .any(|driver| info.contains(driver))
+        {
+            // Mesa's software GL can paint corrupt tiles when libmpv changes
+            // clips or resizes its framebuffer. Keep the window's GL context
+            // and feed its texture from libmpv's software renderer.
+            let info = if mode == Mode::OpenGl {
+                tracing::warn!(renderer = %info, "Using software video after detecting a Mesa software OpenGL driver");
+                format!("{info} | OpenGL video disabled for Mesa software drivers")
+            } else {
+                info
+            };
+            (Mode::Software, info)
         } else {
-            mode
+            (mode, info)
         };
         let mut player = library.create(mute, fast)?;
         player.set_wakeup(repaint(&cc.egui_ctx));
@@ -223,11 +236,8 @@ impl Preview {
     pub fn shutdown(&mut self, _gl: Option<&glow::Context>) {
         self.player.free_render();
         #[cfg(feature = "opengl")]
-        if let (Output::Gl(target), Some(gl)) = (&mut self.output, _gl)
-            && let Some(fbo) = target.fbo.take()
-        {
-            // Texture remains owned by eframe and may still be in its paint list.
-            unsafe { gl.delete_framebuffer(fbo) };
+        if let (Output::Gl(target), Some(gl)) = (&mut self.output, _gl) {
+            target.release(gl);
         }
     }
 }
@@ -431,9 +441,20 @@ struct GlTarget {
 #[cfg(feature = "opengl")]
 impl GlTarget {
     fn clear(&mut self, frame: &Frame) -> Result<(), String> {
+        let gl = frame.gl().ok_or("Missing root GL context")?;
+        self.release(gl);
         clear_texture(frame, self.texture)?;
         self.size = [0, 0];
         Ok(())
+    }
+
+    fn release(&mut self, gl: &glow::Context) {
+        // Texture remains owned by eframe and may still be in its paint list.
+        unsafe {
+            if let Some(fbo) = self.fbo.take() {
+                gl.delete_framebuffer(fbo);
+            }
+        }
     }
 
     fn draw(&mut self, player: &Player, frame: &mut Frame, size: [u32; 2]) -> Result<(), String> {
@@ -489,15 +510,17 @@ impl GlTarget {
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
             gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
             gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             let result = (|| {
+                let [w, h] = size.map(|axis| axis as i32);
                 if self.size != size {
                     gl.bind_texture(glow::TEXTURE_2D, Some(texture));
                     gl.tex_image_2d(
                         glow::TEXTURE_2D,
                         0,
                         glow::RGBA8 as i32,
-                        size[0] as i32,
-                        size[1] as i32,
+                        w,
+                        h,
                         0,
                         glow::RGBA,
                         glow::UNSIGNED_BYTE,
