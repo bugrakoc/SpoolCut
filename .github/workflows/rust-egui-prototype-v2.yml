@@ -100,13 +100,14 @@ jobs:
           printf '#!/bin/sh\nexec "%s/AppRun" --cli "$@"\n' "$app" > "$cli"
           chmod +x "$cli"
           test "$("$cli" --version)" = 'SpoolCut 0.6.1'
+          log=dist-rust-egui-v2/stream-copy.log
           for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
-            echo "Testing $scenario"
-            python3 cpp/tests/stream_copy.py "$scenario" --cli "$cli"
-          done > dist-rust-egui-v2/stream-copy.log 2>&1 || {
-            cat dist-rust-egui-v2/stream-copy.log
-            exit 1
-          }
+            echo "Testing $scenario" >> "$log"
+            python3 cpp/tests/stream_copy.py "$scenario" --cli "$cli" >> "$log" 2>&1 || {
+              cat "$log"
+              exit 1
+            }
+          done
           qt="$RUNNER_TEMP/qt-0.6.0"
           mkdir -p "$qt"
           (cd "$qt"

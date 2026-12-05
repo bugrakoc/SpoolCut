@@ -23,6 +23,7 @@ class Desktop:
         self.user.SetForegroundWindow.argtypes = [w.HWND]
         self.user.GetForegroundWindow.restype = w.HWND
         self.user.GetDpiForWindow.argtypes = [w.HWND]
+        self.user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
         self.user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
         self.user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
         self.user.mouse_event.argtypes = [w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.WPARAM]
@@ -39,12 +40,20 @@ class Desktop:
 
     def select_clip(self, window):
         scale = self.user.GetDpiForWindow(window) / 96
-        point = w.POINT(round(160 * scale), round(578 * scale))
+        rect = w.RECT()
+        if not self.user.GetClientRect(window, c.byref(rect)):
+            raise c.WinError(c.get_last_error())
+        # The timeline is pinned to the bottom of the actual client area.
+        # The host can clamp the requested initial window to its work area.
+        point = w.POINT(round(160 * scale), rect.bottom - round(96 * scale))
+        print(f"Win32 client {rect.right} × {rect.bottom}, scale {scale:.2f}, "
+              f"timeline point ({point.x}, {point.y})", flush=True)
         if not self.user.ClientToScreen(window, c.byref(point)):
             raise c.WinError(c.get_last_error())
         self.user.SetForegroundWindow(window)
         if not self.user.SetCursorPos(point.x, point.y):
             raise c.WinError(c.get_last_error())
+        time.sleep(0.15)
         self.user.mouse_event(2, 0, 0, 0, 0)
         self.user.mouse_event(4, 0, 0, 0, 0)
         time.sleep(0.1)
@@ -63,10 +72,11 @@ class Desktop:
         self.control_key("s")
         until = time.monotonic() + 8
         while time.monotonic() < until:
-            if json.loads(project.read_text(encoding="utf-8")) == expected:
+            actual = json.loads(project.read_text(encoding="utf-8"))
+            if actual == expected:
                 return
             time.sleep(0.1)
-        raise RuntimeError(f"Saved timeline did not match {expected}")
+        raise RuntimeError(f"Saved timeline did not match {expected}. Actual: {actual}")
 
 
 def main():

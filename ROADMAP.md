@@ -209,39 +209,56 @@ retiming rules unchanged.
   failure from Dolphin on the physical Wayland host). Verify single and
   multiple files from Dolphin and Windows Explorer, including spaces and
   Unicode in filenames; check rejected input leaves project state intact.
-- [ ] Follow the playhead by scrolling the timeline viewport during
+  Native Dolphin drops and rejection of a mixed valid/invalid batch passed
+  in isolated KWin Wayland. Windows Explorer and physical Wayland remain
+  to be checked.
+- [x] Follow the playhead by scrolling the timeline viewport during
   playback when it reaches the visible boundary. Preserve zoom and avoid
   interfering with manual trimming or scrubbing.
-- [ ] Move Split to the timeline toolbar on the same row as zoom controls.
-- [ ] Investigate incorrect In/Out marker updates on the second timeline
+- [x] Move Split to the timeline toolbar on the same row as zoom controls.
+- [x] Investigate incorrect In/Out marker updates on the second timeline
   instance of the same media after trimming the preceding instance.
   Check presentation, saved source cut points, timeline timing and export.
 
 ### Project and timeline behavior
 
-- [ ] Restore the missing-media preview message ("Relink or remove the
+- [x] Restore the missing-media preview message ("Relink or remove the
   missing media from the timeline.") and muted red fill with dashed
   borders in the media bin and timeline.
-- [ ] Match Qt's disabled playback/export behavior when referenced
+- [x] Match Qt's disabled playback/export behavior when referenced
   timeline media is missing; do not block valid timelines merely because
   an unused bin source is missing.
-- [ ] Refresh timeline scale, geometry and timing after successful
+- [x] Refresh timeline scale, geometry and timing after successful
   relinking without requiring manual Fit. Preserve exact source PTS cuts.
-- [ ] Restore timeline FPS-change impact confirmation with total and
+- [x] Restore timeline FPS-change impact confirmation with total and
   per-clip speed/duration details. Cancel must leave the project unchanged;
   apply and undo/redo must retain exact cut points and timing.
 
 ### Renderer and platform compatibility
 
-- [ ] Investigate and resolve the forced libmpv OpenGL video
+- [x] Investigate and resolve the forced libmpv OpenGL video
   palette/orientation failure under XWayland. Retest composed previews.
+  The candidate uses libmpv software video on Mesa software OpenGL and
+  logs recovery for an explicit OpenGL request. Composed playback,
+  resize, seek and EOF passed on Fedora XWayland with that recovery and
+  with hardware OpenGL on Nouveau NVC1.
 - [ ] Verify Windows system OpenGL capability detection, clear diagnostics
   and safe fallback where appropriate; do not require unsupported QXL
   hardware OpenGL. Preserve the working default/bundled Mesa path.
+  The hosted Windows candidate passed default and direct bundled Mesa
+  startup and reported unsupported system OpenGL. Physical Windows
+  hardware and the Windows 11 QXL guest remain open.
 - [ ] Verify and improve QEMU virtualization detection.
+  QEMU/KVM detection passed on Debian CI. The Windows 11 QEMU guest and
+  its active vCPU count remain to be verified.
 - [ ] Complete Windows and Linux clipboard validation.
-- [ ] Review differing Sony ZV-E1 rejection diagnostics without relaxing
+  Linux passed native clip cut/copy/paste and Wayland status copying.
+  Hosted Windows did not verify a pasted clip. An interactive Windows
+  desktop retest remains open.
+- [x] Review differing Sony ZV-E1 rejection diagnostics without relaxing
   safe cut or audio acceptance requirements.
+  Both supplied clips now report unsupported `pcm_s16be`, matching Qt's
+  primary diagnosis. The synthetic rejection test also requires no output.
 
 ### Release qualification
 
@@ -249,21 +266,33 @@ retiming rules unchanged.
   trim/split/reorder and undo/redo tests on Linux and Windows.
 - [ ] Verify existing-project GUI save/reopen, relinking, export and
   cancellation, including the remaining Fedora native desktop checks.
+  Fedora passed the native KDE picker, save, reopen, relink, verified
+  export and cancellation checks. Windows GUI coverage remains open.
 - [ ] Verify physical audio output and A/V synchronization, extended
   playback, join transitions and source/timeline EOF behavior.
-- [ ] Recheck legacy GPU 4K preview presentation drops and validate an
+- [x] Recheck legacy GPU 4K preview presentation drops and validate an
   appropriate quality-preserving renderer/profile or document its limits.
+  The OpenGL gap remains on Intel HD 3000 and GT 540M. Software video
+  passed a reduced-viewport recheck. See the [compatibility matrix](docs/COMPATIBILITY.md#061-release-candidate).
 - [ ] Check HiDPI scaling, relocated packages and normal AppImage launch
   on supported systems. Record renderer and hardware coverage accurately;
   resolve the VM processor-count discrepancy before performance comparison.
-- [ ] Correct version metadata, update release/build documentation and
+  Both relocated packages passed smoke checks. Fedora passed a normal
+  FUSE launch and a separate isolated X11 smoke at 2× scaling.
+- [x] Correct version metadata, update release/build documentation and
   record results and remaining limits in the compatibility documentation.
 - [ ] Repeat the complete packaged lossless export regression and DJI
   Action 4 suites on Linux and Windows; include a live Qt comparison on
   Linux when the reference AppImage is available.
+  All 15 synthetic scenarios and the released Qt comparison passed on
+  both packages. The available DJI trim, join and re-import passed on
+  the AppImage. The long DJI original and the Windows camera rerun are
+  still needed.
 - [ ] Produce a 0.6.1 release candidate, complete cross-platform
   qualification and obtain maintainer approval before publishing the first
   Rust release. Begin 0.7.0 after the stabilized 0.6.1 release.
+  [The AppImage and Windows ZIP from `ecf24aa`](docs/COMPATIBILITY.md#061-release-candidate)
+  are available for maintainer qualification.
 
 ## 0.7.0 — Broader timing compatibility
 
