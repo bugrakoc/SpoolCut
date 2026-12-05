@@ -206,12 +206,11 @@ passed. It retains a separate maintainer checklist and packages.
 
 ## 0.6.1 — Rust migration, desktop parity and stabilization
 
-First public Rust + egui release. On 2026-12-05, the maintainer reported
-completing testing and explicitly approved publication of 0.6.1. The
-candidate packages are from `69da3da` (workflow 47518085288).
-Publication is pending; retain the specific qualification gaps below
-unless separately verified. Do not start 0.7.0 until 0.6.1 is published.
-Keep the current lossless media acceptance and retiming rules unchanged.
+The first public Rust + egui release was published on 2026-12-05 after
+maintainer approval. The release tag and packages use `69da3da` (workflow
+47518085288). The remaining qualification checks are listed below. The
+release preserves the existing lossless media acceptance and retiming
+rules. [SpoolCut 0.6.1](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1)
 
 ### Desktop integration and editing
 
@@ -298,11 +297,9 @@ Keep the current lossless media acceptance and retiming rules unchanged.
   both packages. The available DJI trim, join and re-import passed on
   the AppImage, as did the supplied camera-derived retiming suite. The
   long DJI original and the Windows camera rerun are still needed.
-- [ ] Produce a 0.6.1 release candidate, complete cross-platform
-  qualification and obtain maintainer approval before publishing the first
-  Rust release. Begin 0.7.0 after the stabilized 0.6.1 release.
-  [The AppImage and Windows ZIP from `69da3da`](docs/COMPATIBILITY.md#061-release-candidate)
-  are available for maintainer qualification.
+- [x] Produce and verify the 0.6.1 packages and publish them after
+  maintainer approval. The release includes the AppImage, Windows ZIP,
+  their corresponding source archives and SHA-256 checksums.
 
 ## 0.7.0 — Interactive timeline and broader timing compatibility
 

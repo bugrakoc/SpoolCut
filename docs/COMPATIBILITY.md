@@ -5,7 +5,9 @@ the [five-minute guide](TESTING.md) to report a new configuration.
 
 ## 0.6.1 release candidate
 
-Candidate source revision [`69da3da`](https://github.com/bugrakoc/SpoolCut/tree/69da3da8b9bb04c68aeef08808d12f0c10ee33c0).
+These tests qualified the packages for the
+[SpoolCut 0.6.1 release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1)
+at source revision [`69da3da`](https://github.com/bugrakoc/SpoolCut/tree/69da3da8b9bb04c68aeef08808d12f0c10ee33c0).
 
 The [candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288)
 provides revision-specific test logs and artifacts during its retention

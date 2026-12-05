@@ -8,48 +8,42 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-The 0.6.0 release is built with native C++20 and Qt Widgets,
-with a focus on speed, responsive editing and low overhead.
+SpoolCut 0.6.1 is the first release built with Rust and egui. The 0.6.0
+C++ and Qt release is the reference for project files and lossless export.
+See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 
-SpoolCut 0.6.1 is the first Rust + egui release candidate. Follow qualification in the
-[project roadmap](ROADMAP.md#rust-and-egui-development).
-
-> **Help test SpoolCut 0.6.0.** A five-minute run with two short clips helps
+> **Help test SpoolCut 0.6.1.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
 > [compatibility matrix](docs/COMPATIBILITY.md).
 
 ## Download and run
 
-Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from
-[GitHub Releases](https://github.com/bugrakoc/SpoolCut/releases).
-The packages include Qt, libmpv, FFmpeg and FFprobe. See the
-[0.6.0 release notes](docs/RELEASE_NOTES_0.6.0.md) and [changelog](CHANGELOG.md).
+Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from the
+[SpoolCut 0.6.1 release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1).
+Both packages include libmpv, FFmpeg and FFprobe. See the
+[0.6.1 release notes](docs/RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
 
 The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
 filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
 0.4.0 download retains its original filename. See the
 [compatibility matrix](docs/COMPATIBILITY.md) for observed host and renderer results.
 
-- **Linux.** Make the AppImage executable and open it. It adds a SpoolCut
-  application launcher on first run. If you move it, run it from the new
-  location to update the launcher. Use `--appimage-extract-and-run` if
-  FUSE is unavailable.
-- **Windows.** Extract the ZIP and open `SpoolCut/bin/SpoolCut.exe`. Keep
-  the contents of `bin` together. See the [Windows guide](docs/WINDOWS.md).
+- **Linux.** Make the AppImage executable and open it. Use
+  `--appimage-extract-and-run` if FUSE is unavailable.
+- **Windows.** Extract the complete ZIP and open `SpoolCut/bin/SpoolCut.exe`.
 
-Linux defaults to OpenGL with a software fallback. To force software,
-run your downloaded AppImage with `SPOOLCUT_QT_PREVIEW=software`. For
-example, with SpoolCut 0.6.0:
+SpoolCut uses libmpv for preview with CPU decoding. On Windows, it can
+fall back to bundled Mesa if system OpenGL is unsupported. To select
+software video preview on Linux, run the AppImage as follows.
 
 ```sh
-SPOOLCUT_QT_PREVIEW=software ./SpoolCut-0.6.0-Linux-x86_64.AppImage
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.6.1-Linux-x86_64.AppImage
 ```
 
-Windows defaults to software preview. The [Windows guide](docs/WINDOWS.md#portable-package)
-shows how to opt into OpenGL. Both modes decode footage on the CPU.
-The preview tooltip and **Help → System Information** show the active
-renderer after you play a clip.
+**Help → System Information** shows the active renderer. See
+[rendering and diagnostics](prototypes/egui/README.md#rendering-and-diagnostics)
+for the available renderer settings.
 
 ## Edit and export
 

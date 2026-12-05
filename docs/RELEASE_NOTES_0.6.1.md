@@ -1,6 +1,6 @@
-# SpoolCut 0.6.1 release candidate
+# SpoolCut 0.6.1
 
-This candidate migrates the editor and CLI to Rust and egui. It retains
+This release migrates the editor and CLI to Rust and egui. It retains
 libmpv for preview and FFmpeg and FFprobe for lossless export. Existing
 SpoolCut projects retain their source cuts and rational timeline rates.
 
@@ -8,8 +8,8 @@ On Linux x86-64, make the AppImage executable and run it directly. On hosts
 without FUSE, use `--appimage-extract-and-run`. On Windows x86-64, extract
 the entire portable ZIP and launch `SpoolCut/bin/SpoolCut.exe`. Run the
 AppImage with `--cli` or use `SpoolCut/bin/spoolcut-cli.exe` on Windows for
-CLI commands. Check the package's SHA-256 and the accompanying source
-archive before testing.
+CLI commands. Checksums and corresponding source archives accompany both
+packages on the [GitHub release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1).
 
 - Drop local media into the editor to import it. Use the timeline toolbar
   to split at a safe boundary. The timeline follows the playhead during

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 release candidate
+## 0.6.1
 
 - Migrated the desktop editor and CLI to Rust and egui while keeping libmpv,
   FFmpeg and FFprobe and the 0.6.0 project format.
@@ -14,8 +14,8 @@
   to avoid corrupt previews. The Windows ZIP retains the bundled Mesa
   fallback for systems without a suitable OpenGL driver.
 
-See the [0.6.1 candidate notes](docs/RELEASE_NOTES_0.6.1.md) and the
-[compatibility matrix](docs/COMPATIBILITY.md) for qualification status.
+See the [0.6.1 release notes](docs/RELEASE_NOTES_0.6.1.md) and the
+[compatibility matrix](docs/COMPATIBILITY.md) for validation and known limits.
 
 ## 0.6.0
 
