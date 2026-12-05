@@ -6,7 +6,7 @@ egui, libmpv and FFmpeg/FFprobe. The C++/Qt 0.6.0 reference is preserved on
 [`cpp-qt`](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt) and `v0.6.0`. Linux x86-64 and Windows 11
 x86-64 are first-class platforms. Keep the shared core portable.
 
-The [0.4.x public testing campaign](docs/TESTING.md) continues alongside
+The [public testing campaign](docs/TESTING.md) continues alongside
 development. Consult the [compatibility matrix](docs/COMPATIBILITY.md)
 for observed results. No automatic telemetry.
 
@@ -23,6 +23,8 @@ public Rust + egui release, 0.6.1, was published on 2026-12-05. Outstanding
 qualification checks remain recorded below; the interactive timeline and
 broader timing compatibility are planned for 0.7.0.
 
+The active Rust Cargo project is at the repository root; the old Qt and
+prototype implementations are preserved in their historical branches and tags.
 This root ROADMAP.md is the sole active development roadmap. Prototype
 plans and reports are historical evidence, not current instructions.
 See [AGENTS.md](AGENTS.md) for development rules.
@@ -91,7 +93,7 @@ reveals a specific performance regression.
 [rust-parity-revision]: https://github.com/bugrakoc/SpoolCut/tree/6b1564ee37845134711f8193837de259cf61ac34
 [rust-package-validation]: https://github.com/bugrakoc/SpoolCut/blob/ff0d2fe1e3ed95225cf5e3cd700d798062dd4e70/docs/RUST_EGUI_PACKAGE_VALIDATION.md
 [rust-branch]: https://github.com/bugrakoc/SpoolCut/tree/main
-[rust-build]: https://github.com/bugrakoc/SpoolCut/blob/main/prototypes/egui/README.md
+[rust-build]: https://github.com/bugrakoc/SpoolCut/blob/main/docs/BUILD.md
 [rust-evaluation]: https://github.com/bugrakoc/SpoolCut/blob/0a7a64a79a0621086da21c7cecf8bbaff29ee1e2/docs/PROTOTYPE_V2_REPORT.md
 
 ## 0.5.0 — Lossless media and container compatibility

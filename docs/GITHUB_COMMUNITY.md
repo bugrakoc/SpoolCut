@@ -27,7 +27,7 @@ The existing description is “Cut and join video without re-encoding.”
 For more context in GitHub search results, use the gear beside **About** to
 set the description to **Lossless, keyframe-aligned video trimming and
 joining for Linux and Windows.** In the same panel add `video-editing`,
-`lossless`, `ffmpeg`, `qt6`, `libmpv`, `linux`, and `windows`.
+`lossless`, `ffmpeg`, `rust`, `egui`, `libmpv`, `linux`, and `windows`.
 
 ## Candidate publication
 
@@ -36,6 +36,6 @@ For an anonymous download link after candidate acceptance, create a GitHub
 pre-release and check **Set as a pre-release**. Attach both tested binary
 packages, their corresponding source archives and all four SHA-256 files.
 Verify the tagged commit matches the packages' embedded source revision.
-For final `0.4.0`, change [`VERSION`](../VERSION) to `0.4.0` and rebuild the
-stable packages before publishing. See [release notes](RELEASE_NOTES_0.4.0.md)
-and [packaging](PACKAGING.md).
+For a new release, update the package version in [Cargo.toml](../Cargo.toml)
+and its lockfile, run the Rust packaging workflow and obtain maintainer
+approval before tagging or publishing. See [packaging](PACKAGING.md).
