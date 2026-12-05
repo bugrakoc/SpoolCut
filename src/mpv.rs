@@ -11,14 +11,18 @@ use std::ptr::{NonNull, null_mut};
 type Handle = c_void;
 type Render = c_void;
 type Callback = extern "C" fn(*mut c_void);
+// Double boxing gives the C callback a thin, stable userdata pointer to
+// the boxed trait object rather than passing a fat pointer through C.
 type Notification = Box<dyn Fn() + Send + Sync>;
 
 extern "C" fn notify(data: *mut c_void) {
     // Registration owns the box until libmpv has stopped calling it.
+    // SAFETY: Registration keeps the outer box alive until unregistration.
     let callback = unsafe { &*data.cast::<Notification>() };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
 }
 
+/// C-layout render parameter; its pointee must live through the API call.
 #[repr(C)]
 struct Param {
     kind: c_int,
@@ -71,6 +75,7 @@ struct PropertyEvent {
 const CLOCK_PROPERTY: u64 = 2;
 const EOF_PROPERTY: u64 = 3;
 
+/// Loaded C entry points; retaining the library keeps their addresses valid.
 struct Api {
     _library: Library,
     version: unsafe extern "C" fn() -> std::ffi::c_ulong,
@@ -105,6 +110,7 @@ impl Api {
             };
             // Load adjacent dependencies of the absolute, trusted libmpv path.
             // The Mesa process and the packaged media tools use sibling folders.
+            // SAFETY: The selected library is trusted executable code.
             unsafe {
                 WinLibrary::load_with_flags(
                     path,
@@ -114,8 +120,11 @@ impl Api {
             .map(Library::from)
         };
         #[cfg(not(windows))]
+        // SAFETY: The configured library or system libmpv is trusted code.
         let library = unsafe { Library::new(path) };
         let library = library.map_err(|e| format!("{}: {e}", path.display()))?;
+        // SAFETY: Symbol types must match the mpv 2.x C ABI declared in Api.
+        // The library remains owned by this struct.
         macro_rules! symbol {
             ($name:literal) => {
                 unsafe {
@@ -152,11 +161,14 @@ impl Api {
             return Ok(());
         }
         // mpv_error_string returns a static, NUL-terminated message.
+        // SAFETY: libmpv owns the static error string; it is read, not freed.
         let message = unsafe { CStr::from_ptr((self.error)(code)) };
         Err(format!("libmpv: {}", message.to_string_lossy()))
     }
 }
 
+/// Owned playback notifications consumed by the session state machine.
+/// No borrowed event data escapes the libmpv event queue.
 pub enum Notice {
     Started(i64),
     Loaded,
@@ -168,6 +180,8 @@ pub enum Notice {
     Error(String),
 }
 
+/// Owns the client, optional renderer and callback userdata on the UI thread.
+/// OpenGL render operations and destruction require the originating context.
 pub struct Player {
     api: Api,
     handle: NonNull<Handle>,
@@ -215,9 +229,11 @@ fn library_location() -> Result<PathBuf, String> {
 }
 
 impl PlayerLibrary {
+    /// Loads libmpv and checks the required client API version.
     pub fn load() -> Result<Self, String> {
         let path = library_location()?;
         let api = Api::load(&path)?;
+        // SAFETY: The retained library supplies the no-argument C function.
         let version = unsafe { (api.version)() };
         if version >> 16 != 2 || version & 65535 < 3 {
             return Err(format!(
@@ -232,8 +248,12 @@ impl PlayerLibrary {
         })
     }
 
+    /// Creates a paused client with controlled local-file playback options.
+    /// Mute mode also selects a null audio device for hosted validation.
     pub fn create(self, mute: bool, fast: bool) -> Result<Player, String> {
         // Player owns the non-null handle even if an option fails.
+        // SAFETY: mpv_create transfers handle ownership on success; Player
+        // performs cleanup on subsequent failures.
         let handle = NonNull::new(unsafe { (self.api.create)() }).ok_or("mpv_create failed")?;
         let player = Player {
             api: self.api,
@@ -243,6 +263,8 @@ impl PlayerLibrary {
             event_notify: None,
             version: self.version,
         };
+        // SAFETY: Option calls use the live client and NUL-terminated
+        // option/value strings for the duration of each call.
         if fast {
             player.api.check(unsafe {
                 (player.api.option)(handle.as_ptr(), c"profile".as_ptr(), c"fast".as_ptr())
@@ -279,6 +301,8 @@ impl PlayerLibrary {
                 (player.api.option)(handle.as_ptr(), c"ao".as_ptr(), c"null".as_ptr())
             })?;
         }
+        // SAFETY: The live client has not yet been initialized. Subsequent
+        // property observations pass C strings and scalar format identifiers.
         player
             .api
             .check(unsafe { (player.api.init)(handle.as_ptr()) })?;
@@ -305,11 +329,15 @@ impl Player {
         }
         let mut context = null_mut();
         // A terminated parameter array is borrowed for the duration of this call.
+        // SAFETY: The caller supplies renderer-specific parameters terminated
+        // by Param::END, with live pointees for synchronous use.
         self.api.check(unsafe {
             (self.api.render_create)(&mut context, self.handle.as_ptr(), params.as_mut_ptr())
         })?;
         let context = NonNull::new(context).ok_or("libmpv did not create a renderer")?;
         let mut callback: Box<Notification> = Box::new(Box::new(notify));
+        // SAFETY: The box stays allocated across the move into render_notify;
+        // free_render unregisters the callback before releasing that storage.
         unsafe {
             (self.api.render_callback)(
                 context.as_ptr(),
@@ -322,6 +350,7 @@ impl Player {
         Ok(())
     }
 
+    /// Initializes software rendering; notification only wakes the UI.
     pub fn init_software(
         &mut self,
         notify: impl Fn() + Send + Sync + 'static,
@@ -329,6 +358,8 @@ impl Player {
         self.init_render(&mut [Param::string(1, c"sw"), Param::END], notify)
     }
 
+    /// Initializes rendering with the current GL context and its resolver.
+    /// The caller must use the original context for subsequent GL rendering.
     #[cfg(feature = "opengl")]
     pub fn init_gl(
         &mut self,
@@ -342,6 +373,8 @@ impl Player {
         }
         extern "C" fn lookup(ctx: *mut c_void, name: *const c_char) -> *const c_void {
             // libmpv resolves entry points synchronously during render creation.
+            // SAFETY: ctx points to the resolver reference used during creation;
+            // name is a NUL-terminated GL procedure name supplied by mpv.
             let resolver = unsafe { &*ctx.cast::<&dyn Fn(&CStr) -> *const c_void>() };
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 resolver(unsafe { CStr::from_ptr(name) })
@@ -363,9 +396,12 @@ impl Player {
         )
     }
 
+    /// Unregisters the callback, destroys the renderer, then releases userdata.
+    /// For GL, the caller must make the original context current first.
     pub fn free_render(&mut self) {
         if let Some(context) = self.render.take() {
             // For GL the caller must have the original context current.
+            // SAFETY: The context and callback data are still live during teardown.
             unsafe {
                 (self.api.render_callback)(context.as_ptr(), None, null_mut());
                 (self.api.render_free)(context.as_ptr());
@@ -374,8 +410,12 @@ impl Player {
         }
     }
 
+    /// Registers a client-event notification without processing events inside
+    /// the callback. Replaces registration before releasing old userdata.
     pub fn set_wakeup(&mut self, callback: impl Fn() + Send + Sync + 'static) {
         let mut callback: Box<Notification> = Box::new(Box::new(callback));
+        // SAFETY: New callback storage remains boxed until replacement or Drop;
+        // registration occurs while the client handle is live.
         unsafe {
             (self.api.wakeup)(
                 self.handle.as_ptr(),
@@ -386,17 +426,22 @@ impl Player {
         self.event_notify = Some(callback);
     }
 
+    /// Consumes pending renderer notifications and tests the new-frame bit.
     pub fn update_renderer(&self) -> bool {
+        // SAFETY: Any stored render handle is live and used on the UI thread.
         self.render
             .is_some_and(|context| unsafe { (self.api.render_update)(context.as_ptr()) & 1 != 0 })
     }
 
     fn draw(&self, params: &mut [Param]) -> Result<(), String> {
         let context = self.render.ok_or("Preview renderer is unavailable")?;
+        // SAFETY: The live renderer receives a terminated parameter array
+        // whose pointees remain valid through the synchronous call.
         self.api
             .check(unsafe { (self.api.render)(context.as_ptr(), params.as_mut_ptr()) })
     }
 
+    /// Renders into a framebuffer in the current originating GL context.
     #[cfg(feature = "opengl")]
     pub fn draw_gl(&self, fbo: u32, width: u32, height: u32) -> Result<(), String> {
         #[repr(C)]
@@ -420,6 +465,7 @@ impl Player {
         ])
     }
 
+    /// Queues an asynchronous command; success means accepted, not completed.
     pub fn command(&self, arguments: &[&str]) -> Result<(), String> {
         self.command_with_id(0, arguments)
     }
@@ -433,10 +479,14 @@ impl Player {
         let mut args: Vec<_> = strings.iter().map(|arg| arg.as_ptr()).collect();
         args.push(std::ptr::null());
         // The asynchronous client command copies arguments before returning.
+        // SAFETY: The live client receives a NULL-terminated pointer array;
+        // the CString owners remain alive until the copying call returns.
         self.api
             .check(unsafe { (self.api.command)(self.handle.as_ptr(), id, args.as_ptr()) })
     }
 
+    /// Queues a local media load with source-relative times in seconds.
+    /// An end time bounds timeline playback; None requests source preview.
     pub fn load(
         &self,
         path: &Path,
@@ -461,11 +511,14 @@ impl Player {
         self.command_with_id(1, &["loadfile", &path, "replace", "-1", &options])
     }
 
+    /// Requests an exact absolute seek in the current source clock.
     pub fn seek(&self, time: f64) -> Result<(), String> {
         self.command(&["seek", &format!("{time:.9}"), "absolute+exact"])
     }
 
+    /// Queues a pause-property change without waiting for its reply.
     pub fn pause(&self, paused: bool) -> Result<(), String> {
+        // SAFETY: MPV_FORMAT_FLAG expects a C int; the async setter copies it.
         let mut flag: c_int = paused.into();
         self.api.check(unsafe {
             (self.api.property_async)(
@@ -478,7 +531,9 @@ impl Player {
         })
     }
 
+    /// Reads a double-valued property, returning None when unavailable.
     pub fn number(&self, name: &CStr) -> Option<f64> {
+        // SAFETY: MPV_FORMAT_DOUBLE writes an f64 into the local buffer.
         let mut value = 0.0;
         self.api
             .check(unsafe {
@@ -493,9 +548,14 @@ impl Player {
         Some(value)
     }
 
+    /// Polls without blocking and copies relevant event payloads before the
+    /// next wait invalidates libmpv's event data.
     pub fn next_event(&self) -> Option<Notice> {
         loop {
             // The event and data are owned by mpv until the next wait call.
+            // SAFETY: The live client returns an event owned by libmpv. Event
+            // IDs identify payload types; property formats are checked before
+            // reading their values. No pointer is retained across waits.
             let event = unsafe { &*(self.api.wait)(self.handle.as_ptr(), 0.0) };
             let notice = match event.id {
                 0 => return None,
@@ -543,8 +603,11 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        // Release render resources before terminating the client.
         self.free_render();
         unsafe {
+            // SAFETY: Client and userdata are still live; unregister before
+            // destroying the client and releasing the callback box.
             (self.api.wakeup)(self.handle.as_ptr(), None, null_mut());
             (self.api.destroy)(self.handle.as_ptr());
         }
@@ -552,17 +615,20 @@ impl Drop for Player {
     }
 }
 
+// Align the base address as well as each row stride for software rendering.
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct AlignedRow {
     _bytes: [u8; 64],
 }
 
+/// Reusable aligned storage for the software renderer's padded RGB0 image.
 #[derive(Default)]
 pub struct SoftwareFrame {
     storage: Vec<AlignedRow>,
 }
 
+/// Borrowed rendered pixels with a byte stride that may exceed width * 4.
 pub struct SoftwarePixels<'a> {
     pub bytes: &'a [u8],
     pub stride: usize,
@@ -573,6 +639,7 @@ impl SoftwareFrame {
         self.storage.capacity() * std::mem::size_of::<AlignedRow>()
     }
 
+    /// Renders a bounded image; the returned slice borrows the reusable storage.
     pub fn draw(
         &mut self,
         player: &Player,
@@ -606,6 +673,8 @@ impl SoftwareFrame {
             Param::END,
         ])?;
         // All blocks are contiguous, initialized and sized to the padded stride.
+        // SAFETY: AlignedRow has size 64 and initialized bytes; len covers
+        // exactly the contiguous initialized vector elements.
         let bytes = unsafe { std::slice::from_raw_parts(self.storage.as_ptr().cast::<u8>(), len) };
         Ok(SoftwarePixels { bytes, stride })
     }

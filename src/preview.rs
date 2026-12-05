@@ -8,6 +8,7 @@ use glow::HasContext;
 use spoolcut::mpv::{Player, PlayerLibrary, SoftwareFrame, SoftwarePixels};
 use std::time::{Duration, Instant};
 
+/// Requested video rendering policy, distinct from the window's GL backend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
     Auto,
@@ -15,6 +16,7 @@ pub enum Mode {
     Software,
 }
 
+/// Couples the UI-thread mpv client with the selected texture upload path.
 pub struct Preview {
     pub player: Player,
     pub info: String,
@@ -27,6 +29,7 @@ pub struct Preview {
     pub profile: Option<RenderProfile>,
 }
 
+/// Benchmark counters separating video rendering and pixel upload.
 #[derive(Debug, Default)]
 pub struct RenderProfile {
     render: Duration,
@@ -53,6 +56,8 @@ fn repaint(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
 }
 
 impl Preview {
+    /// Creates the preview with the root viewport's current GL context.
+    /// Auto can fall back to software video when GL initialization fails.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         mode: Mode,
@@ -62,6 +67,7 @@ impl Preview {
     ) -> Result<Self, String> {
         let gl = cc.gl.as_ref().ok_or("eframe did not create a GL context")?;
         // CreationContext provides a current root GL context.
+        // SAFETY: CreationContext supplies the current root GL context.
         let info = unsafe {
             format!(
                 "{} / {}",
@@ -110,6 +116,7 @@ impl Preview {
                 .and_then(|resolver| {
                     // libmpv changes dither at initialization. Restore the
                     // driver's existing setting before eframe starts painting.
+                    // SAFETY: The root context is current during creation.
                     let dither = unsafe { gl.is_enabled(glow::DITHER) };
                     let result = preview.player.init_gl(&**resolver, repaint(&cc.egui_ctx));
                     if dither {
@@ -150,6 +157,8 @@ impl Preview {
         Ok(())
     }
 
+    /// Consumes renderer updates and returns the texture to paint. Retains
+    /// the old picture during a transition until the next frame is ready.
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
@@ -167,6 +176,7 @@ impl Preview {
             }
             return Ok(None);
         }
+        // Redraw only for a new frame, an invalidated target or a size change.
         if can_render && (self.force_draw || self.size != size) {
             let result = match &mut self.output {
                 #[cfg(feature = "opengl")]
@@ -189,6 +199,8 @@ impl Preview {
                     self.profile.as_mut(),
                 ),
             };
+            // Auto can replace a failed GL renderer in the same window;
+            // explicit OpenGL requests propagate draw errors instead.
             #[cfg(feature = "opengl")]
             if let Err(error) = &result
                 && matches!(self.output, Output::Gl(_))
@@ -225,6 +237,7 @@ impl Preview {
         Ok(())
     }
 
+    /// Reports retained CPU-side software frame capacity, excluding GPU memory.
     pub fn buffer_bytes(&self) -> usize {
         match &self.output {
             #[cfg(feature = "opengl")]
@@ -233,6 +246,8 @@ impl Preview {
         }
     }
 
+    /// Releases mpv rendering and preview-owned framebuffer resources with
+    /// the root context current; registered textures remain painter-owned.
     pub fn shutdown(&mut self, _gl: Option<&glow::Context>) {
         self.player.free_render();
         #[cfg(feature = "opengl")]
@@ -246,6 +261,8 @@ fn software() -> Output {
     Output::Software(SoftwareTarget::default())
 }
 
+/// Uploads software-rendered pixels directly or through egui's managed
+/// texture path depending on GL capabilities.
 #[derive(Default)]
 struct SoftwareTarget {
     buffer: SoftwareFrame,
@@ -283,6 +300,8 @@ impl SoftwareTarget {
             // GL 3.3 and ES 3.0 support row length and opaque alpha swizzle.
             // The input remains borrowed until the synchronous upload returns.
             // The painter owns the registered texture until context teardown.
+            // SAFETY: The root context is current, the source slice is live
+            // and its padded stride matches the unpack row length.
             unsafe {
                 let bound = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
                 let unpack_buffer = gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING);
@@ -309,6 +328,8 @@ impl SoftwareTarget {
                 gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
                 gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
                 let [w, h] = size.map(|value| value as i32);
+                // Reuse texture storage at the same dimensions instead of
+                // reallocating the image for each decoded frame.
                 if previous == size {
                     gl.tex_sub_image_2d(
                         glow::TEXTURE_2D,
@@ -340,6 +361,8 @@ impl SoftwareTarget {
                 gl.bind_texture(glow::TEXTURE_2D, bound);
             }
         } else {
+            // Older GL contexts use managed textures: remove row padding
+            // and convert RGB0 to opaque Color32 pixels before upload.
             if let Some(profile) = &mut profile {
                 profile.software_image_allocations += 1;
             }
@@ -377,8 +400,13 @@ impl SoftwareTarget {
     }
 }
 
+/// Applies filtering and wrapping to the currently bound preview texture.
+///
+/// # Safety
+/// The root GL context must be current and the intended texture bound.
 unsafe fn configure_texture(gl: &glow::Context) {
     // The caller has the root context current and the preview texture bound.
+    // SAFETY: The caller supplies the current context and bound texture.
     unsafe {
         for (parameter, value) in [
             (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
@@ -398,6 +426,8 @@ fn clear_texture(
     let gl = frame.gl().ok_or("Missing root GL context")?;
     if let Some((texture, _)) = texture {
         // Release image storage and preserve the painter-owned texture name.
+        // SAFETY: The painter-owned texture is live in the current context;
+        // unbind the unpack buffer before allocating without pixel data.
         unsafe {
             let bound = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
             let unpack_buffer = gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING);
@@ -421,6 +451,7 @@ fn clear_texture(
     Ok(())
 }
 
+/// Caps the target at 1920 by 1080 using one scale for both dimensions.
 fn bounded_size(w: f32, h: f32) -> [u32; 2] {
     let (w, h) = (w.max(1.0), h.max(1.0));
     let scale = (1920.0 / w).min(1080.0 / h).min(1.0);
@@ -430,6 +461,7 @@ fn bounded_size(w: f32, h: f32) -> [u32; 2] {
     ]
 }
 
+/// OpenGL target with a preview-owned framebuffer and painter-owned texture.
 #[cfg(feature = "opengl")]
 #[derive(Default)]
 struct GlTarget {
@@ -450,6 +482,8 @@ impl GlTarget {
 
     fn release(&mut self, gl: &glow::Context) {
         // Texture remains owned by eframe and may still be in its paint list.
+        // SAFETY: The framebuffer belongs to the current root context and
+        // is taken from the Option so it cannot be deleted twice.
         unsafe {
             if let Some(fbo) = self.fbo.take() {
                 gl.delete_framebuffer(fbo);
@@ -461,6 +495,8 @@ impl GlTarget {
         let gl = frame.gl().ok_or("Missing root GL context")?.clone();
         // eframe's pre-paint clear leaves the root context current. The
         // native texture name remains stable for the life of the painter.
+        // SAFETY: GL objects used here belong to the current root context.
+        // The painter retains ownership of the registered texture.
         unsafe {
             let fbo = match self.fbo {
                 Some(fbo) => fbo,
@@ -511,6 +547,8 @@ impl GlTarget {
             gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            // Capture errors so the state restoration below runs even if
+            // framebuffer allocation or drawing fails.
             let result = (|| {
                 let [w, h] = size.map(|axis| axis as i32);
                 if self.size != size {
