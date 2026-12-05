@@ -1,0 +1,660 @@
+use super::{CLIP_HEIGHT, MISSING_WIDTH, RULER_HEIGHT, Timeline, handle_width};
+use crate::{
+    app::filename,
+    magnetic::{Layout, Proposal},
+    session::Session,
+    thumbnails,
+};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind};
+use spoolcut::{
+    edit::{self, Clip, Span, View},
+    media::Media,
+    timing::Time,
+};
+use std::{borrow::Cow, ops::Range};
+
+const MOTION_SECONDS: f64 = 0.12;
+
+pub(super) struct TrackFrame<'a> {
+    pub rect: Rect,
+    pub proposal: Result<Option<Proposal>, &'a str>,
+    pub floating: Option<(usize, f64)>,
+    pub hover: Option<Pos2>,
+    pub allow_thumbnails: bool,
+}
+
+pub(super) struct Motion {
+    from: [f64; 2],
+    to: [f64; 2],
+    started: f64,
+}
+
+impl Motion {
+    fn sample(&mut self, target: [f64; 2], now: f64) -> [f64; 2] {
+        let elapsed = ((now - self.started) / MOTION_SECONDS).clamp(0.0, 1.0);
+        let amount = 1.0 - (1.0 - elapsed).powi(3);
+        let current = std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * amount);
+        if self.to != target {
+            self.from = current;
+            self.to = target;
+            self.started = now;
+        }
+        current
+    }
+}
+
+struct Tile {
+    key: thumbnails::Key,
+    rect: Rect,
+}
+
+struct Picture<'a> {
+    clip: Cow<'a, Clip>,
+    span: Option<Span>,
+    bounds: Rect,
+    offset: f64,
+    floating: bool,
+    tiles: Range<usize>,
+}
+
+impl Timeline {
+    pub(super) fn paint_track(
+        &mut self,
+        ui: &egui::Ui,
+        paint: &egui::Painter,
+        s: &Session,
+        frame: TrackFrame<'_>,
+    ) {
+        let TrackFrame {
+            rect: track,
+            proposal,
+            floating,
+            hover,
+            allow_thumbnails,
+        } = frame;
+        let proposal_value = proposal.ok().flatten();
+        let layout = Layout {
+            baseline: &s.spans,
+            proposal: proposal_value,
+        };
+        let placeholder = s.spans.is_empty() && !s.edit.sequence.clips.is_empty();
+        if layout.len() == 0 && !placeholder {
+            paint.text(
+                track.center(),
+                Align2::CENTER_CENTER,
+                "Drag media here to add a clip",
+                FontId::proportional(13.0),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        let (first, end) = if placeholder {
+            let last = ((self.view.scroll + self.view.width) / MISSING_WIDTH).ceil() as usize;
+            (
+                (self.view.scroll / MISSING_WIDTH) as usize,
+                last.min(s.edit.sequence.clips.len()),
+            )
+        } else {
+            let first = layout.first_visible(self.view.time(-100.0));
+            let last = layout.first_visible(self.view.time(self.view.width + 100.0));
+            (first, (last + 1).min(layout.len()))
+        };
+        let now = ui.input(|input| input.time);
+        if !self.animations
+            || self.motion_scale != self.view.scale
+            || self.motion_revision != s.revision
+        {
+            self.motion.clear();
+        }
+        self.motion_scale = self.view.scale;
+        self.motion_revision = s.revision;
+        let mut prior = std::mem::take(&mut self.motion);
+        let mut slots: Vec<_> = (first..end).collect();
+        if self.animations && proposal_value.is_some() && !placeholder {
+            // Retain outgoing clips even when a large insertion puts their
+            // destination past the viewport.
+            let baseline = Layout {
+                baseline: &s.spans,
+                proposal: None,
+            };
+            let first = baseline.first_visible(self.view.time(-100.0));
+            let last = baseline.first_visible(self.view.time(self.view.width + 100.0));
+            slots
+                .extend((first..(last + 1).min(baseline.len())).map(|index| layout.slot_of(index)));
+        }
+        slots.extend(prior.keys().map(|&index| layout.slot_of(index)));
+        slots.sort_unstable();
+        slots.dedup();
+        let mut pictures = Vec::new();
+        let mut gap = None;
+        for slot in slots {
+            let (index, span, world) = if placeholder {
+                (
+                    Some(slot),
+                    None,
+                    [
+                        slot as f64 * MISSING_WIDTH,
+                        (slot + 1) as f64 * MISSING_WIDTH,
+                    ],
+                )
+            } else if let Some((index, span)) = layout.slot(slot) {
+                (index, Some(span), world_bounds(self.view, span))
+            } else {
+                continue;
+            };
+            let is_gap = index.is_none() || floating.is_some_and(|(drag, _)| Some(drag) == index);
+            if is_gap {
+                gap = Some(clip_rect(track, self.view, world));
+                continue;
+            }
+            let index = index.unwrap();
+            let mut clip = Cow::Borrowed(&s.edit.sequence.clips[index]);
+            let trimming = if let Some(Proposal::Trim {
+                index: active,
+                left,
+                point,
+                ..
+            }) = proposal_value
+                && active == index
+            {
+                if left {
+                    clip.to_mut().start = point;
+                } else {
+                    clip.to_mut().end = point;
+                }
+                true
+            } else {
+                false
+            };
+            let base = s
+                .spans
+                .get(index)
+                .map_or(world, |&span| world_bounds(self.view, span));
+            let animated =
+                if self.animations && !trimming && !placeholder && world[1] - world[0] >= 1.0 {
+                    let mut motion = prior.remove(&index).unwrap_or(Motion {
+                        from: base,
+                        to: base,
+                        started: now,
+                    });
+                    let animated = motion.sample(world, now);
+                    let on_screen = |edges: [f64; 2]| {
+                        edges[1] >= self.view.scroll - 100.0
+                            && edges[0] <= self.view.scroll + self.view.width + 100.0
+                    };
+                    let moving = animated != world && (on_screen(animated) || on_screen(world));
+                    if moving {
+                        ui.ctx().request_repaint();
+                    }
+                    if moving || (world != base && (on_screen(world) || on_screen(base))) {
+                        self.motion.insert(index, motion);
+                    }
+                    animated
+                } else {
+                    world
+                };
+            let bounds = clip_rect(track, self.view, animated);
+            if bounds.intersect(track).width() >= 0.75 {
+                pictures.push(Picture {
+                    clip,
+                    span,
+                    bounds,
+                    offset: animated[0] - world[0],
+                    floating: false,
+                    tiles: 0..0,
+                });
+            }
+        }
+        if let Some((index, offset)) = floating {
+            let span = s.spans[index];
+            let world = world_bounds(self.view, span).map(|x| x + offset);
+            pictures.push(Picture {
+                clip: Cow::Borrowed(&s.edit.sequence.clips[index]),
+                span: Some(span),
+                bounds: clip_rect(track, self.view, world),
+                offset,
+                floating: true,
+                tiles: 0..0,
+            });
+        }
+        let mut tiles = Vec::new();
+        if self.thumbnails {
+            for picture in &mut pictures {
+                let start = tiles.len();
+                self.tiles(s, track, picture, &mut tiles);
+                picture.tiles = start..tiles.len();
+                if tiles.len() >= thumbnails::VISIBLE_LIMIT {
+                    break;
+                }
+            }
+        }
+        let visible: Vec<_> = tiles.iter().map(|tile| tile.key.clone()).collect();
+        self.thumbnail_store.update(
+            ui.ctx(),
+            &visible,
+            self.thumbnails,
+            self.thumbnails && allow_thumbnails,
+        );
+        let accent = ui.visuals().selection.bg_fill;
+        if let Some(gap) = gap {
+            paint.rect(
+                gap,
+                3.0,
+                accent.gamma_multiply(0.18),
+                Stroke::new(1.5, accent),
+                StrokeKind::Inside,
+            );
+        }
+        for picture in &pictures {
+            self.paint_picture(ui, paint, s, picture, hover, &tiles[picture.tiles.clone()]);
+        }
+        if let Some(gap) = gap {
+            paint.vline(
+                gap.left(),
+                (track.top() + 2.0)..=gap.bottom(),
+                Stroke::new(2.0, accent),
+            );
+        }
+        if let Some(Proposal::Trim {
+            index,
+            left,
+            point,
+            span,
+            guide,
+            ..
+        }) = proposal_value
+        {
+            let clip = &s.edit.sequence.clips[index];
+            let media = s.edit.sources[&clip.source].media.as_deref().unwrap();
+            let edge = if left { span.start } else { span.end };
+            let x = track.left() + self.view.x(edge) as f32;
+            let guide_x = track.left() + self.view.x(guide) as f32;
+            let snap = Color32::from_rgb(109, 211, 170);
+            paint.vline(
+                x,
+                track.top()..=(track.top() + CLIP_HEIGHT + 2.0),
+                Stroke::new(2.0, snap),
+            );
+            if left && (guide_x - x).abs() > 2.0 {
+                paint.vline(
+                    guide_x,
+                    track.top()..=(track.top() + CLIP_HEIGHT + 2.0),
+                    Stroke::new(1.0, snap),
+                );
+            }
+            let start = if left { point } else { clip.start };
+            let end = if left { clip.end } else { point };
+            if let (Some(start), Some(end), Some(length)) = (
+                media.base.checked_mul(Time::integer(start)),
+                media.base.checked_mul(Time::integer(end)),
+                span.end.checked_sub(span.start),
+            ) {
+                feedback(
+                    ui,
+                    paint,
+                    track,
+                    &format!(
+                        "In {:.3} s   Out {:.3} s   Duration {:.3} s",
+                        start.seconds(),
+                        end.seconds(),
+                        length.seconds()
+                    ),
+                    snap,
+                );
+            }
+        }
+        if let Err(reason) = proposal {
+            let warning = ui.visuals().error_fg_color;
+            paint.rect_stroke(
+                track.shrink(1.0),
+                3.0,
+                Stroke::new(1.5, warning),
+                StrokeKind::Inside,
+            );
+            feedback(ui, paint, track, reason, warning);
+        }
+    }
+
+    fn tiles(&self, s: &Session, track: Rect, picture: &Picture<'_>, out: &mut Vec<Tile>) {
+        let Picture {
+            ref clip,
+            span: Some(span),
+            bounds,
+            offset,
+            ..
+        } = *picture
+        else {
+            return;
+        };
+        let source = &s.edit.sources[&clip.source];
+        let Some(media) = &source.media else { return };
+        if bounds.width() < 36.0 || !bounds.intersects(track) {
+            return;
+        }
+        let Some(thumbnail_source) = thumbnails::Source::new(&source.path, media) else {
+            return;
+        };
+        let Some(length) = span.end.checked_sub(span.start) else {
+            return;
+        };
+        let pixels = length.seconds() * self.view.scale;
+        let count = (pixels / thumbnails::TILE_WIDTH).ceil() as usize;
+        let width = pixels / count as f64;
+        let left = self.view.x(span.start) + offset;
+        let first = (-left / width).floor().max(0.0) as usize;
+        let last = ((self.view.width - left) / width).ceil() as usize;
+        for tile in (first..last.min(count)).take(thumbnails::VISIBLE_LIMIT - out.len()) {
+            if let Some(pts) = thumbnails::sample(media, clip, tile, count) {
+                let rect = Rect::from_min_max(
+                    egui::pos2(
+                        track.left() + (left + tile as f64 * width) as f32,
+                        bounds.top() + 21.0,
+                    ),
+                    egui::pos2(
+                        track.left() + (left + (tile + 1) as f64 * width) as f32,
+                        bounds.bottom() - 2.0,
+                    ),
+                );
+                out.push(Tile {
+                    key: thumbnails::Key {
+                        source: thumbnail_source.clone(),
+                        pts,
+                    },
+                    rect,
+                });
+            }
+        }
+    }
+
+    fn paint_picture(
+        &self,
+        ui: &egui::Ui,
+        paint: &egui::Painter,
+        s: &Session,
+        picture: &Picture<'_>,
+        hover: Option<Pos2>,
+        tiles: &[Tile],
+    ) {
+        let Picture {
+            ref clip,
+            span,
+            bounds,
+            offset,
+            floating,
+            ..
+        } = *picture;
+        let visible = bounds.intersect(paint.clip_rect());
+        if !visible.is_positive() {
+            return;
+        }
+        let source = &s.edit.sources[&clip.source];
+        let missing = span.is_none() && !source.path.is_file();
+        let selected = s.edit.sequence.selected == Some(clip.id) || floating;
+        let hovered = hover.is_some_and(|pos| bounds.contains(pos));
+        let color = ui.visuals().selection.bg_fill;
+        if missing {
+            paint_missing(paint, bounds, selected);
+        } else {
+            let emphasis = |state, part| {
+                if self.animations {
+                    ui.ctx().animate_bool_with_time(
+                        ui.scope_id().with(("timeline", clip.id, part)),
+                        state,
+                        MOTION_SECONDS as f32,
+                    )
+                } else {
+                    f32::from(state)
+                }
+            };
+            let focus = emphasis(selected, "selected");
+            let over = emphasis(hovered, "hovered");
+            paint.rect(
+                bounds,
+                3.0,
+                color.gamma_multiply(0.42 + 0.36 * focus + 0.15 * over),
+                Stroke::new(1.0 + focus, color),
+                StrokeKind::Inside,
+            );
+        }
+        let clipped = paint.with_clip_rect(visible);
+        if !missing && self.thumbnails {
+            let strip = Rect::from_min_max(
+                bounds.left_top() + egui::vec2(1.0, 21.0),
+                bounds.right_bottom() - egui::vec2(1.0, 2.0),
+            );
+            for tile in tiles.iter().filter(|tile| tile.rect.intersects(visible)) {
+                let tile_paint = clipped
+                    .with_clip_rect(strip.intersect(tile.rect.shrink2(egui::vec2(0.5, 0.0))));
+                tile_paint.rect_filled(tile.rect, 0.0, color.gamma_multiply(0.25));
+                if let Some(texture) = self.thumbnail_store.texture(&tile.key) {
+                    let size = tile.rect.size();
+                    let width = size.x.min(size.y * 128.0 / 72.0);
+                    let image = Rect::from_center_size(
+                        tile.rect.center(),
+                        egui::vec2(width, width * 72.0 / 128.0),
+                    );
+                    tile_paint.image(
+                        texture.id(),
+                        image,
+                        Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+            }
+        }
+        if visible.width() > 30.0 {
+            let name = filename(&source.path);
+            let label = if missing {
+                format!("{name}  [Missing]")
+            } else if let Some(span) = span {
+                format!("{name}   {:.2}×", span.speed.seconds())
+            } else {
+                name
+            };
+            clipped
+                .with_clip_rect(visible.shrink2(egui::vec2(4.0, 0.0)))
+                .text(
+                    visible.left_top() + egui::vec2(8.0, 4.0),
+                    Align2::LEFT_TOP,
+                    label,
+                    FontId::proportional(13.0),
+                    ui.visuals().text_color(),
+                );
+        }
+        if let (Some(span), Some(media)) = (span, source.media.as_deref()) {
+            let mut view = self.view;
+            view.scroll -= offset;
+            for x in boundary_marks(clip, span, media, view) {
+                let x = paint.clip_rect().left() + x as f32;
+                clipped.vline(
+                    x,
+                    (bounds.bottom() - 11.0)..=(bounds.bottom() - 3.0),
+                    Stroke::new(1.5, color),
+                );
+            }
+            if bounds.width() >= 14.0 {
+                let handle = handle_width(f64::from(bounds.width())) as f32 * 0.5;
+                let handle_color = if selected || hovered {
+                    ui.visuals().text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                for x in [bounds.left() + handle, bounds.right() - handle] {
+                    clipped.vline(
+                        x,
+                        (bounds.center().y - 7.0)..=(bounds.center().y + 7.0),
+                        Stroke::new(2.0, handle_color),
+                    );
+                }
+            }
+        }
+    }
+    pub(super) fn paint_ruler(&self, paint: &egui::Painter, rect: Rect, color: Color32) {
+        let nominal = 78.0 / self.view.scale;
+        let order = 10.0_f64.powf(nominal.log10().floor());
+        let step = [order, 2.0 * order, 5.0 * order, 10.0 * order]
+            .into_iter()
+            .find(|s| *s >= nominal)
+            .unwrap_or(10.0 * order);
+        let mut tick = (self.view.scroll / self.view.scale / step).ceil() * step;
+        loop {
+            let x = (tick * self.view.scale - self.view.scroll) as f32;
+            if x > rect.width() {
+                break;
+            }
+            let x = rect.left() + x;
+            paint.vline(
+                x,
+                (rect.top() + 18.0)..=(rect.top() + RULER_HEIGHT),
+                Stroke::new(1.0, color),
+            );
+            paint.text(
+                egui::pos2(x + 3.0, rect.top() + 3.0),
+                Align2::LEFT_TOP,
+                format!("{:.2}s", tick),
+                FontId::monospace(11.0),
+                color,
+            );
+            tick += step;
+        }
+    }
+}
+
+pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
+    let fill = Color32::from_rgb(76, 43, 48);
+    let border = Color32::from_rgb(190, 121, 124);
+    paint.rect_filled(rect, 2.0, fill);
+    let width = if selected { 2.0 } else { 1.0 };
+    let outline = rect.shrink(width / 2.0);
+    // Bound the horizontal segments to the viewport even at extreme zoom.
+    let visible = outline.intersect(paint.clip_rect());
+    let stroke = Stroke::new(width, border);
+    if visible.is_positive() {
+        for y in [outline.top(), outline.bottom()] {
+            paint.extend(egui::Shape::dashed_line(
+                &[
+                    egui::pos2(visible.left(), y),
+                    egui::pos2(visible.right(), y),
+                ],
+                stroke,
+                4.0,
+                3.0,
+            ));
+        }
+        for x in [outline.left(), outline.right()] {
+            if visible.x_range().contains(x) {
+                paint.extend(egui::Shape::dashed_line(
+                    &[
+                        egui::pos2(x, visible.top()),
+                        egui::pos2(x, visible.bottom()),
+                    ],
+                    stroke,
+                    4.0,
+                    3.0,
+                ));
+            }
+        }
+    }
+}
+
+fn world_bounds(view: View, span: Span) -> [f64; 2] {
+    [
+        span.start.seconds() * view.scale,
+        span.end.seconds() * view.scale,
+    ]
+}
+
+fn clip_rect(track: Rect, view: View, world: [f64; 2]) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(
+            track.left() + (world[0] - view.scroll) as f32,
+            track.top() + 5.0,
+        ),
+        egui::pos2(
+            track.left() + (world[1] - view.scroll) as f32,
+            track.top() + CLIP_HEIGHT,
+        ),
+    )
+}
+
+fn boundary_marks(clip: &Clip, span: Span, media: &Media, view: View) -> impl Iterator<Item = f64> {
+    let low = edit::pts_at(clip, span, media, view.time(0.0)).unwrap_or(clip.start);
+    let mut index = media
+        .boundaries
+        .partition_point(|&pts| pts < low.saturating_sub(1).max(clip.start));
+    std::iter::from_fn(move || {
+        loop {
+            let pts = *media.boundaries.get(index)?;
+            if pts >= clip.end {
+                return None;
+            }
+            index += 1;
+            let x = view.x(edit::timeline_at(clip, span, media, pts)?);
+            if x < 0.0 {
+                continue;
+            }
+            if x >= view.width {
+                return None;
+            }
+            if let Some(next) = edit::pts_at(clip, span, media, view.time(x + 3.0)) {
+                index +=
+                    media.boundaries[index..].partition_point(|&pts| pts < next.saturating_sub(1));
+            }
+            // The conversion from pixels rounds for hit testing. Require the exact
+            // mapped marker to meet the display spacing.
+            while let Some(&pts) = media.boundaries.get(index)
+                && pts < clip.end
+                && edit::timeline_at(clip, span, media, pts)
+                    .is_some_and(|time| view.x(time) - x < 3.0)
+            {
+                index += 1;
+            }
+            return Some(x);
+        }
+    })
+}
+fn feedback(ui: &egui::Ui, paint: &egui::Painter, track: Rect, message: &str, color: Color32) {
+    let font = FontId::proportional(13.0);
+    let galley = paint.layout(message.into(), font, color, (track.width() - 20.0).max(1.0));
+    let pos = track.left_bottom() + egui::vec2(9.0, -galley.size().y - 5.0);
+    paint.rect_filled(
+        Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(5.0, 3.0)),
+        3.0,
+        ui.visuals().extreme_bg_color,
+    );
+    paint.galley(pos, galley, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn boundary_marks_map_exact_cut_ticks_at_retimed_speed_and_limit_density() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let mut media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
+        media.boundaries = vec![4000, 12000, 12001, 24000, 48000, 72000];
+        media.cfr = false;
+        let clip = Clip {
+            id: 1,
+            source: "camera".into(),
+            start: 4000,
+            end: 48000,
+        };
+        let span = Span {
+            start: Time::integer(2),
+            end: Time::new(35, 12).unwrap(),
+            speed: Time::integer(2),
+        };
+        let view = View {
+            scale: 240.0,
+            scroll: 500.0,
+            width: 120.0,
+        };
+        let marks: Vec<_> = boundary_marks(&clip, span, &media, view).collect();
+        let expected =
+            [12000, 24000].map(|pts| view.x(edit::timeline_at(&clip, span, &media, pts).unwrap()));
+        assert_eq!(marks, expected);
+    }
+}

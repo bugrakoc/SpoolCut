@@ -55,6 +55,7 @@ pub struct Session {
     pub decoder_dropped: f64,
     pub max_av_sync: f64,
     pub missing_media: bool,
+    pub revision: u64,
     source_clock: Option<SourceClock>,
     active: Option<Active>,
     loading: bool,
@@ -102,6 +103,7 @@ impl Session {
             self.status = error;
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         self.stop(player);
         self.missing_media = self.edit.has_missing_timeline_media();
         if self.missing_media {

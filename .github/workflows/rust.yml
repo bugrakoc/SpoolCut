@@ -53,6 +53,7 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py target/release/spoolcut-desktop fixtures
       - name: Package the AppImage and matching source
         run: |
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"

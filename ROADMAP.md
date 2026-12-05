@@ -317,39 +317,39 @@ effects or audio retiming in this milestone.
 
 ### Phase A — Direct-manipulation magnetic timeline
 
-- [ ] Introduce temporary interaction state separate from committed project
+- [x] Introduce temporary interaction state separate from committed project
   state. Derive proposed geometry, insertion positions, valid cut points
   and ripple displacement from a consistent baseline; render the proposed
   arrangement during the gesture. Validate and commit exactly one undoable
   operation on a successful drop or trim. Escape, invalid drops and lost
   pointer capture must restore the original arrangement without modifying
   project state or undo/redo history.
-- [ ] Implement live clip reordering: the dragged clip follows the pointer
+- [x] Implement live clip reordering: the dragged clip follows the pointer
   immediately, neighboring clips visibly move aside, and an insertion
   indicator or placeholder shows the prospective destination before release.
   Preserve exact clip identities, source cuts, durations and timeline order
   semantics, including repeated instances of the same media.
-- [ ] Implement live left- and right-edge ripple trimming: clip rectangles
+- [x] Implement live left- and right-edge ripple trimming: clip rectangles
   grow and shrink as the pointer moves, and subsequent clips shift to
   maintain a contiguous timeline. Snap the actual proposed boundary to
   the existing validated lossless cut points, not arbitrary frames or
   merely nominal keyframes. Respect source bounds, minimum legal duration
   and existing audio/timing constraints. Show snap indicators and live
   source In/Out and duration feedback; make invalid operations clear.
-- [ ] Implement magnetic media-bin-to-timeline insertion with a visible
+- [x] Implement magnetic media-bin-to-timeline insertion with a visible
   insertion gap and live displacement of neighboring clips. Preserve
   existing compatibility checks and actionable rejection diagnostics;
   incompatible or missing media must not result in a committed invalid edit.
-- [ ] Add edge-triggered horizontal autoscroll during drag/resize while
+- [x] Add edge-triggered horizontal autoscroll during drag/resize while
   preserving zoom, pointer-to-time mapping and manual gesture control.
   Coordinate with playback-follow scrolling and scrubbing so they do not
   fight the active gesture.
-- [ ] Add lightweight smooth displacement animations (target approximately
+- [x] Add lightweight smooth displacement animations (target approximately
   100–150 ms), clip hover and selection transitions, clear trim handles,
   and consistent visual feedback for accepted/rejected gestures. Keep the
   active dragged clip responsive and provide an option to disable decorative
   animations without disabling functional live feedback.
-- [ ] Add video thumbnails inside timeline clips as required 0.7.0 scope.
+- [x] Add video thumbnails inside timeline clips as required 0.7.0 scope.
   Sample the visible selected source interval using the existing media
   backend, accounting for trim, retiming and VFR timestamp mapping.
   Generate thumbnails asynchronously, prioritize visible clips, use bounded
@@ -360,13 +360,22 @@ effects or audio retiming in this milestone.
   alter project/export state or trigger an export encoder. Keep memory and
   GPU texture usage bounded; support a thumbnail visibility toggle for
   low-resource systems. Defer audio waveforms.
-- [ ] Cache validated cut-boundary information and reusable timeline
+- [x] Cache validated cut-boundary information and reusable timeline
   geometry. Avoid synchronous media probing, repeated preview reloads,
   repeated project mutations and cumulative timestamp rounding during
   pointer movement. Request animation repaint only while necessary;
   maintain responsive editing on legacy hardware and software renderers.
   Preserve the existing visible safe-cut boundary indicators through
   the timeline overhaul and test their timestamp mapping and density.
+
+Phase A passed local Linux X11 input checks under Xvfb with llvmpipe,
+including visible thumbnails, live reorder and both trim edges, bin
+insertion, autoscroll, cancellation, and undo/redo. The regression is
+included in the Linux workflow. All 15 shared source CLI stream-copy
+scenarios and Qt 0.6.0 parity passed. The desktop smoke passed with the
+bundled libmpv. The host libmpv reported no active HEVC decoder. Windows
+native input, physical Wayland, HiDPI, and hardware responsiveness remain
+in integrated qualification.
 
 ### Phase B — Broader timing compatibility
 

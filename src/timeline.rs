@@ -1,19 +1,32 @@
-//! Pixel geometry, hit testing and native pointer gestures. Exact edit
-//! commands go through the reusable model when a gesture commits.
+//! Native pointer capture and rendering for the contiguous timeline.
 
-use crate::{app::filename, session::Session};
-use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
+mod paint;
+
+pub use paint::paint_missing;
+use paint::{Motion, TrackFrame};
+
+use crate::{
+    magnetic::{self, Proposal},
+    session::{MISSING_MEDIA, Session},
+    thumbnails,
 };
+use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke};
 use spoolcut::{
-    edit::{self, Span, View},
+    edit::{self, Clip, Span, View},
     mpv::Player,
     timing::Time,
 };
+use std::{collections::HashMap, sync::Arc};
 
 const RULER_HEIGHT: f32 = 27.0;
-const CLIP_HEIGHT: f32 = 52.0;
+const CLIP_HEIGHT: f32 = 58.0;
 const MISSING_WIDTH: f64 = 125.0;
+
+#[derive(Clone)]
+pub struct BinDrag {
+    pub source: String,
+    pub widget: egui::Id,
+}
 
 #[derive(Clone, Copy)]
 enum Drag {
@@ -23,23 +36,88 @@ enum Drag {
 }
 
 struct Gesture {
-    origin: f64,
+    origin: Time,
     original_time: Time,
+    revision: u64,
     kind: Drag,
 }
 
-#[derive(Default)]
+struct BinGesture {
+    payload: Arc<BinDrag>,
+    revision: u64,
+    candidate: Result<(Clip, Span), String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Capture {
+    Held,
+    Released,
+    Lost,
+}
+
+impl Capture {
+    fn from_pointer(
+        eligible: bool,
+        held: bool,
+        released: bool,
+        owns_drag: bool,
+        stopped: bool,
+    ) -> Self {
+        if !eligible {
+            Self::Lost
+        } else if released && stopped {
+            Self::Released
+        } else if held && owns_drag {
+            Self::Held
+        } else {
+            Self::Lost
+        }
+    }
+}
+
 pub struct Timeline {
     pub view: View,
+    pub animations: bool,
+    pub thumbnails: bool,
     drag: Option<Gesture>,
+    bin: Option<BinGesture>,
     fit_requested: bool,
     last_position: Option<Time>,
     scrolling: bool,
+    motion: HashMap<usize, Motion>,
+    motion_scale: f64,
+    motion_revision: u64,
+    thumbnail_store: thumbnails::Store,
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Self {
+            view: View::default(),
+            animations: true,
+            thumbnails: true,
+            drag: None,
+            bin: None,
+            fit_requested: false,
+            last_position: None,
+            scrolling: false,
+            motion: HashMap::new(),
+            motion_scale: 0.0,
+            motion_revision: 0,
+            thumbnail_store: thumbnails::Store::default(),
+        }
+    }
 }
 
 impl Timeline {
     pub fn cancel(&mut self) {
         self.drag = None;
+        self.bin = None;
+        self.motion.clear();
+    }
+
+    pub fn interacting(&self) -> bool {
+        self.drag.is_some() || self.bin.is_some()
     }
 
     pub fn fit(&mut self) {
@@ -56,15 +134,10 @@ impl Timeline {
 
     pub fn insertion(&self, s: &Session, time: Time) -> usize {
         if s.spans.is_empty() {
-            return s.edit.sequence.clips.len();
+            s.edit.sequence.clips.len()
+        } else {
+            magnetic::insertion(&s.spans, time)
         }
-        s.spans.partition_point(|span| {
-            span.end
-                .checked_sub(span.start)
-                .and_then(|duration| duration.checked_div(Time::integer(2)))
-                .and_then(|half| span.start.checked_add(half))
-                .is_some_and(|mid| mid <= time)
-        })
     }
 
     fn hit(&self, s: &Session, x: f64) -> Option<usize> {
@@ -84,7 +157,7 @@ impl Timeline {
         let span = s.spans.get(index)?;
         let left = self.view.x(span.start);
         let right = self.view.x(span.end);
-        let edge = ((right - left) * 0.25).clamp(1.0, 10.0);
+        let edge = handle_width(right - left);
         Some(if x - left <= edge {
             Drag::Trim(index, true)
         } else if right - x <= edge {
@@ -94,31 +167,135 @@ impl Timeline {
         })
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, s: &mut Session, player: &Player) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &mut Session,
+        player: &Player,
+        editing: bool,
+        busy: bool,
+    ) {
         let height = (ui.available_height() - 28.0).clamp(RULER_HEIGHT + CLIP_HEIGHT, 260.0);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             Sense::click_and_drag(),
         );
+        let ruler_y = rect.top() + RULER_HEIGHT;
+        let track = Rect::from_min_max(egui::pos2(rect.left(), ruler_y), rect.right_bottom());
         self.view.width = f64::from(rect.width().max(1.0));
         let duration = s.duration();
         if std::mem::take(&mut self.fit_requested) {
             self.view.fit(duration);
         }
         let placeholder = s.spans.is_empty() && !s.edit.sequence.clips.is_empty();
-        let clip_count = s.edit.sequence.clips.len();
-        let max_scroll = |view: View| {
-            let width = if placeholder {
-                MISSING_WIDTH * clip_count as f64
-            } else {
-                duration.seconds() * view.scale
-            };
-            (width - view.width).max(0.0)
+        let content_width = if placeholder {
+            MISSING_WIDTH * s.edit.sequence.clips.len() as f64
+        } else {
+            duration.seconds() * self.view.scale
         };
         let to_x = |pos: Pos2| f64::from(pos.x - rect.left());
+        let primary = PointerButton::Primary;
+        let (pointer, held, released, allowed, dt) = ui.input(|input| {
+            (
+                input.pointer.latest_pos(),
+                input.pointer.button_down(primary),
+                input.pointer.button_released(primary),
+                editing
+                    && input.focused
+                    && !input.key_pressed(egui::Key::Escape)
+                    && !input.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::WindowFocused(false) | egui::Event::PointerGone
+                        )
+                    }),
+                f64::from(input.stable_dt).min(0.05),
+            )
+        });
+        let in_track =
+            response.contains_pointer() && pointer.is_some_and(|pos| track.contains(pos));
+        let eligible = allowed && pointer.is_some();
+        let local_capture = Capture::from_pointer(
+            eligible,
+            held,
+            released,
+            response.dragged(),
+            response.drag_stopped(),
+        );
+        let payload = egui::DragAndDrop::payload::<BinDrag>(ui.ctx());
+        let bin_capture = payload.as_ref().map_or(Capture::Lost, |bin| {
+            Capture::from_pointer(
+                eligible,
+                held,
+                released,
+                ui.ctx().is_being_dragged(bin.widget),
+                ui.ctx().drag_stopped_id() == Some(bin.widget),
+            )
+        });
 
+        let cancel_local = local_capture == Capture::Lost
+            || self
+                .drag
+                .as_ref()
+                .is_some_and(|drag| drag.revision != s.revision);
+        if cancel_local
+            && let Some(drag) = self.drag.take()
+            && drag.revision == s.revision
+            && matches!(drag.kind, Drag::Scrub)
+        {
+            s.seek(player, drag.original_time, false);
+        }
+        if bin_capture == Capture::Lost
+            || self
+                .bin
+                .as_ref()
+                .is_some_and(|bin| bin.revision != s.revision)
+        {
+            self.bin = None;
+            if payload.is_some() {
+                egui::DragAndDrop::clear_payload(ui.ctx());
+            }
+        } else if in_track
+            && self.bin.is_none()
+            && let Some(payload) = payload
+        {
+            let candidate = if placeholder {
+                Err(if s.missing_media {
+                    MISSING_MEDIA.into()
+                } else {
+                    "Resolve the timeline timing before adding clips".into()
+                })
+            } else {
+                s.edit.preview_insert(&payload.source, duration)
+            };
+            self.bin = Some(BinGesture {
+                payload,
+                revision: s.revision,
+                candidate,
+            });
+        }
+
+        if local_capture == Capture::Held
+            && response.drag_started_by(primary)
+            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
+            && pos.y <= ruler_y + CLIP_HEIGHT
+            && let Some(kind) = self.drag_kind(s, to_x(pos), pos.y < ruler_y)
+        {
+            if matches!(kind, Drag::Scrub) {
+                s.pause(player);
+            }
+            self.drag = Some(Gesture {
+                origin: self.view.time(to_x(pos)),
+                original_time: s.position,
+                revision: s.revision,
+                kind,
+            });
+        }
+
+        let bins_dragging = bin_capture != Capture::Lost;
+        let active = self.interacting() || bins_dragging;
         let mut manual_scroll = false;
-        if let Some(pos) = response.hover_pos() {
+        if !active && let Some(pos) = response.hover_pos() {
             let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
             if zoom != 1.0 && !placeholder {
                 manual_scroll = true;
@@ -127,142 +304,147 @@ impl Timeline {
                 manual_scroll = true;
                 self.view.scroll -= f64::from(if scroll.x != 0.0 { scroll.x } else { scroll.y });
             }
-            if matches!(
-                self.drag_kind(s, to_x(pos), pos.y < rect.top() + RULER_HEIGHT),
-                Some(Drag::Trim(..))
-            ) {
+            if pos.y <= ruler_y + CLIP_HEIGHT
+                && matches!(
+                    self.drag_kind(s, to_x(pos), pos.y < ruler_y),
+                    Some(Drag::Trim(..))
+                )
+            {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
         }
 
-        self.view.scroll = self.view.scroll.clamp(0.0, max_scroll(self.view));
+        let max_scroll = if placeholder {
+            (content_width - self.view.width).max(0.0)
+        } else {
+            (duration.seconds() * self.view.scale - self.view.width).max(0.0)
+        };
+        let (min, max) = self.scroll_bounds(s, max_scroll);
+        self.view.scroll = self.view.scroll.clamp(min, max);
+        if in_track
+            && let Some(pos) = pointer
+            && (self
+                .drag
+                .as_ref()
+                .is_some_and(|drag| !matches!(drag.kind, Drag::Scrub))
+                && local_capture == Capture::Held
+                || self.bin.as_ref().is_some_and(|bin| bin.candidate.is_ok())
+                    && bin_capture == Capture::Held)
+        {
+            let scroll = edge_scroll(self.view, to_x(pos), dt, min, max);
+            if scroll != self.view.scroll {
+                self.view.scroll = scroll;
+                if scroll > min && scroll < max {
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         if s.playing
             && !placeholder
             && !manual_scroll
             && !self.scrolling
+            && !active
             && !response.is_pointer_button_down_on()
-            && self.drag.is_none()
             && self.last_position.is_none_or(|previous| {
-                self.view.x(previous) >= 0.0 && self.view.x(previous) <= self.view.width
-                    || s.position < previous
+                (0.0..=self.view.width).contains(&self.view.x(previous)) || s.position < previous
             })
         {
             self.view.follow(s.position, duration);
         }
         self.last_position = s.playing.then_some(s.position);
+
+        let mut floating = None;
+        let mut proposal = Ok(None);
+        if let Some(pos) = pointer
+            && let Some(drag) = &self.drag
+        {
+            let time = self.view.time(to_x(pos));
+            if matches!(drag.kind, Drag::Scrub) {
+                if s.position != time {
+                    s.seek(player, time, false);
+                }
+            } else if in_track {
+                proposal = self.propose(s, drag, time, &mut floating).map(Some);
+            }
+        } else if let Some(pos) = pointer
+            && in_track
+            && let Some(bin) = &self.bin
+        {
+            proposal = bin
+                .candidate
+                .as_ref()
+                .map(|(_, span)| {
+                    Some(Proposal::Insert {
+                        index: self.insertion(s, self.view.time(to_x(pos))),
+                        span: *span,
+                    })
+                })
+                .map_err(Clone::clone);
+        }
+        if active && !matches!(self.drag.as_ref().map(|drag| drag.kind), Some(Drag::Scrub)) {
+            ui.ctx().set_cursor_icon(if !in_track || proposal.is_err() {
+                CursorIcon::NotAllowed
+            } else if matches!(proposal, Ok(Some(Proposal::Trim { .. }))) {
+                CursorIcon::ResizeHorizontal
+            } else {
+                CursorIcon::Grabbing
+            });
+        }
+        if (self.drag.is_some() && local_capture == Capture::Released)
+            || (self.bin.is_some() && bin_capture == Capture::Released)
+        {
+            let source = self.bin.take().map(|bin| bin.payload);
+            self.drag = None;
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            if in_track {
+                self.commit(s, player, proposal, source.as_deref());
+            }
+            proposal = Ok(None);
+            floating = None;
+        } else if eligible
+            && !active
+            && response.clicked_by(primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let x = to_x(pos);
+            if pos.y < ruler_y {
+                s.pause(player);
+                s.seek(player, self.view.time(x), true);
+            } else {
+                let index = self.hit(s, x);
+                s.edit.select(index.map(|i| s.edit.sequence.clips[i].id));
+                if let Some(span) = index.and_then(|i| s.spans.get(i)).copied() {
+                    s.pause(player);
+                    s.seek(player, span.start, false);
+                }
+            }
+        }
+
+        let proposal_ref = proposal
+            .as_ref()
+            .map(|value| *value)
+            .map_err(String::as_str);
         let paint = ui.painter().with_clip_rect(rect);
         paint.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-        let ruler_y = rect.top() + RULER_HEIGHT;
         paint.hline(
             rect.x_range(),
             ruler_y,
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
         self.paint_ruler(&paint, rect, ui.visuals().weak_text_color());
-
-        if s.edit.sequence.clips.is_empty() {
-            paint.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "Drag media here to add a clip",
-                FontId::proportional(13.0),
-                ui.visuals().weak_text_color(),
-            );
-        }
-        let visible_start = self.view.time(0.0);
-        let visible_end = self.view.time(self.view.width);
-        let first = if placeholder {
-            (self.view.scroll / MISSING_WIDTH) as usize
-        } else {
-            s.spans.partition_point(|span| span.end <= visible_start)
-        };
-        let color = ui.visuals().selection.bg_fill;
-        for (index, clip) in s.edit.sequence.clips.iter().enumerate().skip(first) {
-            let (left, right) = if placeholder {
-                (
-                    index as f64 * MISSING_WIDTH - self.view.scroll,
-                    (index + 1) as f64 * MISSING_WIDTH - self.view.scroll,
-                )
-            } else {
-                let span = s.spans[index];
-                (self.view.x(span.start), self.view.x(span.end))
-            };
-            if left >= self.view.width {
-                break;
-            }
-            let x = rect.left() + left as f32;
-            let right = rect.left() + right as f32;
-            let clip_rect = Rect::from_min_max(
-                egui::pos2(x, ruler_y + 5.0),
-                egui::pos2(right, ruler_y + CLIP_HEIGHT),
-            );
-            let source = &s.edit.sources[&clip.source];
-            let missing = !source.path.is_file();
-            let selected = s.edit.sequence.selected == Some(clip.id);
-            if missing {
-                paint_missing(&paint, clip_rect, selected);
-            } else {
-                paint.rect(
-                    clip_rect,
-                    3.0,
-                    color.gamma_multiply(if selected { 0.8 } else { 0.46 }),
-                    Stroke::new(1.0, color),
-                    StrokeKind::Inside,
-                );
-            }
-            let visible_clip = clip_rect.intersect(rect);
-            if visible_clip.width() > 30.0 {
-                let name = filename(&source.path);
-                let label = if missing {
-                    format!("{name}  [Missing]")
-                } else if let Some(span) = s.spans.get(index) {
-                    format!("{name}   {:.2}×", span.speed.seconds())
-                } else {
-                    name
-                };
-                paint
-                    .with_clip_rect(visible_clip.shrink2(egui::vec2(4.0, 0.0)))
-                    .text(
-                        visible_clip.left_top() + egui::vec2(8.0, 8.0),
-                        Align2::LEFT_TOP,
-                        label,
-                        FontId::proportional(13.0),
-                        ui.visuals().text_color(),
-                    );
-            }
-            if let (Some(span), Some(media)) =
-                (s.spans.get(index).copied(), source.media.as_deref())
-            {
-                let low = edit::pts_at(clip, span, media, visible_start)
-                    .unwrap_or(clip.start)
-                    .max(clip.start);
-                let high = edit::pts_at(clip, span, media, visible_end)
-                    .unwrap_or(clip.end)
-                    .min(clip.end);
-                let start = media
-                    .boundaries
-                    .partition_point(|point| *point < low.saturating_sub(1));
-                let mut last = f64::NEG_INFINITY;
-                for &pts in media.boundaries[start..]
-                    .iter()
-                    .take_while(|&&pts| pts <= high.saturating_add(1) && pts < clip.end)
-                {
-                    if let Some(time) = edit::timeline_at(clip, span, media, pts) {
-                        let x = self.view.x(time);
-                        if x - last < 3.0 {
-                            continue;
-                        }
-                        last = x;
-                        let x = rect.left() + x as f32;
-                        paint.vline(
-                            x,
-                            (clip_rect.bottom() - 12.0)..=(clip_rect.bottom() - 3.0),
-                            Stroke::new(1.0, color),
-                        );
-                    }
-                }
-            }
-        }
+        let track_paint = paint.with_clip_rect(track);
+        self.paint_track(
+            ui,
+            &track_paint,
+            s,
+            TrackFrame {
+                rect: track,
+                proposal: proposal_ref,
+                floating,
+                hover: response.hover_pos(),
+                allow_thumbnails: !active && !busy && !s.playing,
+            },
+        );
 
         let x = rect.left() + self.view.x(s.position) as f32;
         if rect.x_range().contains(x) {
@@ -274,87 +456,16 @@ impl Timeline {
                 red,
             );
         }
-
-        if let Some(payload) = response.dnd_release_payload::<String>() {
-            let position = ui
-                .input(|i| i.pointer.latest_pos())
-                .map_or(duration, |p| self.view.time(to_x(p)));
-            let result = s.edit.insert(payload.as_ref(), self.insertion(s, position));
-            s.changed(player, result);
-        } else if response.drag_started()
-            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
-            && let Some(kind) = self.drag_kind(s, to_x(pos), pos.y < ruler_y)
-        {
-            s.pause(player);
-            if let Drag::Trim(index, _) | Drag::Move(index) = kind {
-                s.edit.select(Some(s.edit.sequence.clips[index].id));
-            }
-            self.drag = Some(Gesture {
-                origin: to_x(pos),
-                original_time: s.position,
-                kind,
-            });
+        let max = if placeholder {
+            max_scroll
+        } else {
+            (s.duration().seconds() * self.view.scale - self.view.width).max(0.0)
+        };
+        if !self.interacting() {
+            self.view.scroll = self.view.scroll.clamp(0.0, max);
         }
-
-        if let Some(pos) = response.interact_pointer_pos() {
-            let x = to_x(pos);
-            if response.dragged()
-                && self
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| matches!(drag.kind, Drag::Scrub))
-            {
-                s.seek(player, self.view.time(x), false);
-            }
-            if response.drag_stopped()
-                && let Some(drag) = self.drag.take()
-            {
-                match drag.kind {
-                    Drag::Scrub => s.seek(player, self.view.time(x), false),
-                    Drag::Move(index) => {
-                        let result = s.edit.reorder(index, self.insertion(s, self.view.time(x)));
-                        s.changed(player, result);
-                    }
-                    Drag::Trim(index, left) => {
-                        let clip = &s.edit.sequence.clips[index];
-                        let span = s.spans[index];
-                        let media = s.edit.sources[&clip.source].media.as_deref().unwrap();
-                        let edge = if left { span.start } else { span.end };
-                        if let Some(pts) = self
-                            .view
-                            .time(x)
-                            .checked_sub(self.view.time(drag.origin))
-                            .and_then(|delta| edge.checked_add(delta))
-                            .and_then(|time| edit::pts_at(clip, span, media, time))
-                        {
-                            let result = s.edit.trim(index, left, pts);
-                            s.changed(player, result);
-                        }
-                    }
-                }
-            }
-            if response.clicked() {
-                if pos.y < ruler_y {
-                    s.pause(player);
-                    s.seek(player, self.view.time(x), true);
-                } else {
-                    let index = self.hit(s, x);
-                    s.edit.select(index.map(|i| s.edit.sequence.clips[i].id));
-                    if let Some(span) = index.and_then(|i| s.spans.get(i)).copied() {
-                        s.pause(player);
-                        s.seek(player, span.start, false);
-                    }
-                }
-            }
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape))
-            && let Some(drag) = self.drag.take()
-            && matches!(drag.kind, Drag::Scrub)
-        {
-            s.seek(player, drag.original_time, false);
-        }
-        let max = max_scroll(self.view);
         self.scrolling = max > 0.0
+            && !active
             && ui
                 .add(
                     egui::Slider::new(&mut self.view.scroll, 0.0..=max)
@@ -364,70 +475,91 @@ impl Timeline {
                 .is_pointer_button_down_on();
     }
 
-    fn paint_ruler(&self, paint: &egui::Painter, rect: Rect, color: Color32) {
-        let nominal = 78.0 / self.view.scale;
-        let order = 10.0_f64.powf(nominal.log10().floor());
-        let step = [order, 2.0 * order, 5.0 * order, 10.0 * order]
-            .into_iter()
-            .find(|s| *s >= nominal)
-            .unwrap_or(10.0 * order);
-        let mut tick = (self.view.scroll / self.view.scale / step).ceil() * step;
-        loop {
-            let x = (tick * self.view.scale - self.view.scroll) as f32;
-            if x > rect.width() {
-                break;
+    fn scroll_bounds(&self, s: &Session, max: f64) -> (f64, f64) {
+        if let Some(bin) = &self.bin
+            && let Ok((_, span)) = &bin.candidate
+        {
+            let width = (s.duration().seconds() + span.end.seconds()) * self.view.scale;
+            return (0.0, max.max(width - self.view.width));
+        }
+        if let Some(Gesture {
+            kind: Drag::Trim(index, left),
+            ..
+        }) = &self.drag
+        {
+            let clip = &s.edit.sequence.clips[*index];
+            let media = s.edit.sources[&clip.source].media.as_deref().unwrap();
+            let span = s.spans[*index];
+            if *left {
+                let first = media.boundaries[0];
+                if let Some(edge) = edit::timeline_at(clip, span, media, first) {
+                    return ((edge.seconds() * self.view.scale).min(0.0), max);
+                }
+            } else if let Some(edge) = edit::timeline_at(clip, span, media, media.end) {
+                let width = (s.duration().seconds() + (edge.seconds() - span.end.seconds()))
+                    * self.view.scale;
+                return (0.0, max.max(width - self.view.width));
             }
-            let x = rect.left() + x;
-            paint.vline(
-                x,
-                (rect.top() + 18.0)..=(rect.top() + RULER_HEIGHT),
-                Stroke::new(1.0, color),
-            );
-            paint.text(
-                egui::pos2(x + 3.0, rect.top() + 3.0),
-                Align2::LEFT_TOP,
-                format!("{:.2}s", tick),
-                FontId::monospace(11.0),
-                color,
-            );
-            tick += step;
+        }
+        (0.0, max)
+    }
+
+    fn propose(
+        &self,
+        s: &Session,
+        drag: &Gesture,
+        time: Time,
+        floating: &mut Option<(usize, f64)>,
+    ) -> Result<Proposal, String> {
+        let delta = time
+            .checked_sub(drag.origin)
+            .ok_or("The time cannot be represented exactly")?;
+        match drag.kind {
+            Drag::Move(from) => {
+                let span = s.spans[from];
+                let center = magnetic::midpoint(span)
+                    .and_then(|center| center.checked_add(delta))
+                    .ok_or("The time cannot be represented exactly")?;
+                let to = magnetic::move_target(&s.spans, from, center);
+                *floating = Some((from, delta.seconds() * self.view.scale));
+                Ok(Proposal::Move { from, to })
+            }
+            Drag::Trim(index, left) => {
+                let clip = &s.edit.sequence.clips[index];
+                let media = s.edit.sources[&clip.source].media.as_deref().unwrap();
+                magnetic::trim(
+                    clip,
+                    media,
+                    s.spans[index],
+                    index,
+                    left,
+                    delta,
+                    s.duration(),
+                )
+            }
+            Drag::Scrub => unreachable!(),
         }
     }
-}
 
-pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
-    let fill = Color32::from_rgb(76, 43, 48);
-    let border = Color32::from_rgb(190, 121, 124);
-    paint.rect_filled(rect, 2.0, fill);
-    let width = if selected { 2.0 } else { 1.0 };
-    let outline = rect.shrink(width / 2.0);
-    // Bound the horizontal segments to the viewport even at extreme zoom.
-    let visible = outline.intersect(paint.clip_rect());
-    let stroke = Stroke::new(width, border);
-    if visible.is_positive() {
-        for y in [outline.top(), outline.bottom()] {
-            paint.extend(egui::Shape::dashed_line(
-                &[
-                    egui::pos2(visible.left(), y),
-                    egui::pos2(visible.right(), y),
-                ],
-                stroke,
-                4.0,
-                3.0,
-            ));
-        }
-        for x in [outline.left(), outline.right()] {
-            if visible.x_range().contains(x) {
-                paint.extend(egui::Shape::dashed_line(
-                    &[
-                        egui::pos2(x, visible.top()),
-                        egui::pos2(x, visible.bottom()),
-                    ],
-                    stroke,
-                    4.0,
-                    3.0,
-                ));
+    fn commit(
+        &self,
+        s: &mut Session,
+        player: &Player,
+        proposal: Result<Option<Proposal>, String>,
+        source: Option<&BinDrag>,
+    ) {
+        match proposal.and_then(|proposal| match proposal {
+            Some(proposal) => {
+                proposal.commit(&mut s.edit, source.map(|source| source.source.as_str()))
             }
+            None => Ok(false),
+        }) {
+            Ok(true) => {
+                s.status.clear();
+                s.changed(player, Ok(()));
+            }
+            Ok(false) => {}
+            Err(error) => s.status = error,
         }
     }
 }
@@ -440,6 +572,19 @@ fn hit(spans: &[Span], time: Time) -> Option<usize> {
     (index < spans.len()).then_some(index)
 }
 
+fn handle_width(width: f64) -> f64 {
+    (width * 0.25).clamp(1.0, 10.0)
+}
+
+fn edge_scroll(view: View, x: f64, dt: f64, min: f64, max: f64) -> f64 {
+    let zone = (view.width * 0.2).min(48.0);
+    let direction = if x < zone {
+        (x - zone) / zone
+    } else {
+        ((x - (view.width - zone)) / zone).max(0.0)
+    };
+    (view.scroll + 1050.0 * direction * direction.abs() * dt).clamp(min, max)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,5 +609,57 @@ mod tests {
         assert_eq!(hit(&spans, t(2)), Some(1));
         assert_eq!(hit(&spans, t(5)), None);
         assert_eq!(hit(&[], t(0)), None);
+    }
+
+    #[test]
+    fn capture_requires_a_focused_owned_primary_release() {
+        assert_eq!(
+            Capture::from_pointer(true, true, false, true, false),
+            Capture::Held
+        );
+        assert_eq!(
+            Capture::from_pointer(true, false, true, false, true),
+            Capture::Released
+        );
+        assert_eq!(
+            Capture::from_pointer(false, false, true, false, true),
+            Capture::Lost
+        );
+        assert_eq!(
+            Capture::from_pointer(true, true, false, false, true),
+            Capture::Lost
+        );
+        assert_eq!(
+            Capture::from_pointer(true, false, true, false, false),
+            Capture::Lost
+        );
+    }
+
+    #[test]
+    fn edge_scroll_changes_pointer_time_without_changing_zoom_or_baseline() {
+        let mut view = View {
+            scale: 200.0,
+            scroll: 300.0,
+            width: 500.0,
+        };
+        let x = 495.0;
+        let press = view.time(x);
+        assert_eq!(edge_scroll(view, 250.0, 0.02, 0.0, 1000.0), view.scroll);
+        view.scroll = edge_scroll(view, x, 0.02, 0.0, 1000.0);
+        assert_eq!(view.scale, 200.0);
+        assert!(view.time(x) > press);
+        assert_eq!(edge_scroll(view, x, 0.05, 0.0, view.scroll), view.scroll);
+        assert!(
+            edge_scroll(
+                View {
+                    scroll: 0.0,
+                    ..view
+                },
+                0.0,
+                0.02,
+                -200.0,
+                1000.0
+            ) < 0.0
+        );
     }
 }

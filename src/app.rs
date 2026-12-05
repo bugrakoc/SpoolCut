@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{
     session::{MISSING_MEDIA, Session},
-    timeline::{Timeline, paint_missing},
+    timeline::{BinDrag, Timeline, paint_missing},
     validation::Validation,
 };
 use eframe::{
@@ -117,7 +117,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             if diagnostic {
                 tracing::info!(%backend, platform = %crate::system::describe(), "system_information");
             }
-            Ok(Box::new(Editor::new(
+            let mut editor = Editor::new(
                 run,
                 preview,
                 cc.egui_ctx.clone(),
@@ -130,7 +130,14 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 } else {
                     crate::wayland_drop::FileDrop::new(cc)
                 },
-            )))
+            );
+            if !diagnostic && let Some(storage) = cc.storage {
+                editor.timeline.animations =
+                    storage.get_string("timeline_animations").as_deref() != Some("false");
+                editor.timeline.thumbnails =
+                    storage.get_string("timeline_thumbnails").as_deref() != Some("false");
+            }
+            Ok(Box::new(editor))
         }),
     )?;
     if let Some(Err(error)) = result.take() {
@@ -305,6 +312,7 @@ impl Editor {
             Ok(Response::Opened(edit, path)) => {
                 self.project_path = Some(path);
                 self.timeline.cancel();
+                egui::DragAndDrop::clear_payload(&self.ctx);
                 self.session.status = "Project opened".into();
                 self.session.replace(&self.preview.player, *edit);
                 self.timeline.fit();
@@ -507,6 +515,7 @@ impl Editor {
 
     pub fn edit_result(&mut self, result: Result<()>) {
         self.timeline.cancel();
+        egui::DragAndDrop::clear_payload(&self.ctx);
         if result.is_ok() {
             self.session.status.clear();
         }
@@ -646,7 +655,11 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.rate_change.is_some() || self.task.as_ref().is_some_and(|task| task.dialog) {
+        if self.rate_change.is_some()
+            || self.task.as_ref().is_some_and(|task| task.dialog)
+            || self.timeline.interacting()
+            || egui::DragAndDrop::has_payload_of_type::<BinDrag>(ctx)
+        {
             return;
         }
         let text = ctx.text_edit_focused() || self.info;
@@ -771,6 +784,10 @@ impl Editor {
                     ui.close();
                 }
             });
+            ui.menu_button("View", |ui| {
+                ui.checkbox(&mut self.timeline.animations, "Timeline animations");
+                ui.checkbox(&mut self.timeline.thumbnails, "Timeline thumbnails");
+            });
             ui.menu_button("Help", |ui| {
                 if ui.button("System Information").clicked() {
                     self.info = true;
@@ -853,8 +870,11 @@ impl Editor {
                         selected = Some(id.clone());
                         append = response.double_clicked();
                     }
-                    if !missing {
-                        response.dnd_set_drag_payload(id.clone());
+                    if response.drag_started_by(egui::PointerButton::Primary) {
+                        response.dnd_set_drag_payload(BinDrag {
+                            source: id.clone(),
+                            widget: response.id,
+                        });
                     }
                     response.on_hover_text(source.path.display().to_string());
                 }
@@ -1074,6 +1094,13 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if !self.diagnostics {
+            storage.set_string("timeline_animations", self.timeline.animations.to_string());
+            storage.set_string("timeline_thumbnails", self.timeline.thumbnails.to_string());
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
         #[cfg(target_os = "linux")]
@@ -1128,8 +1155,12 @@ impl eframe::App for Editor {
             .max_size(370.0)
             .show(ui, |ui| {
                 self.timeline_controls(ui);
+                let busy = self.busy();
+                let editing = self.rate_change.is_none()
+                    && !self.info
+                    && !self.task.as_ref().is_some_and(|task| task.dialog);
                 self.timeline
-                    .show(ui, &mut self.session, &self.preview.player);
+                    .show(ui, &mut self.session, &self.preview.player, editing, busy);
             });
         egui::Panel::left("media-bin")
             .resizable(true)

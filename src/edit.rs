@@ -102,6 +102,10 @@ impl Sequence {
 
     pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
         let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
+        Self::speed_at_rate(rate, media)
+    }
+
+    fn speed_at_rate(rate: Time, media: &Media) -> Result<Time> {
         let speed = rate
             .checked_div(media.nominal.ok_or("Source nominal FPS is ambiguous")?)
             .ok_or(RANGE_ERROR)?;
@@ -231,6 +235,11 @@ impl Edit {
     }
 
     pub fn insert(&mut self, source: &str, index: usize) -> Result<()> {
+        let (clip, _) = self.preview_insert(source, Time::ZERO)?;
+        self.insert_clip(clip, index)
+    }
+
+    fn full_clip(&self, source: &str) -> Result<(Clip, &Media)> {
         let media = self
             .sources
             .get(source)
@@ -239,15 +248,54 @@ impl Edit {
         let start = *media.boundaries.first().ok_or("Source has no safe cut")?;
         let end = media.end;
         let clip = Clip {
-            id: self.id(),
+            id: 0,
             source: source.into(),
             start,
             end,
         };
-        self.insert_clip(clip, index)
+        Ok((clip, media))
     }
 
-    fn insert_clip(&mut self, clip: Clip, index: usize) -> Result<()> {
+    /// Check a full-source insertion without allocating a clip ID or changing
+    /// the sequence. The committed insertion still validates the whole edit.
+    pub fn preview_insert(&self, source: &str, duration: Time) -> Result<(Clip, Span)> {
+        let (clip, media) = self.full_clip(source)?;
+        media.check_indexed_source(&self.sources[source].path)?;
+        if self.sequence.legacy_speeds.is_some() {
+            return Err(
+                "Relink the original sources before adding clips to a legacy project".into(),
+            );
+        }
+        if let Some(first) = self.sequence.clips.first() {
+            let reference = self.sources[&first.source].available()?;
+            crate::media::compatible(reference, media)?;
+        }
+        validate_cut(&clip, media)?;
+        let rate = self
+            .sequence
+            .manual_rate
+            .or_else(|| {
+                if self.sequence.clips.is_empty() {
+                    media.nominal
+                } else {
+                    self.sequence.rate(&self.sources)
+                }
+            })
+            .ok_or("Timeline rate unavailable")?;
+        let speed = Sequence::speed_at_rate(rate, media)?;
+        let end = validated_duration(&clip, media, speed)?;
+        duration.checked_add(end).ok_or(RANGE_ERROR)?;
+        Ok((
+            clip,
+            Span {
+                start: Time::ZERO,
+                end,
+                speed,
+            },
+        ))
+    }
+
+    fn insert_clip(&mut self, mut clip: Clip, index: usize) -> Result<()> {
         self.sources
             .get(&clip.source)
             .ok_or("Unknown clip source")?
@@ -258,12 +306,19 @@ impl Edit {
                 "Relink the original sources before adding clips to a legacy project".into(),
             );
         }
-        next.selected = Some(clip.id);
+        let id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("No more clip IDs available")?;
+        clip.id = id;
+        next.selected = Some(id);
         if next.clips.is_empty() {
             next.automatic_rate = self.sources[&clip.source].available()?.nominal;
         }
         next.clips.insert(index.min(next.clips.len()), clip);
-        self.commit(next)
+        self.commit(next)?;
+        self.next_id = id;
+        Ok(())
     }
 
     pub fn copy(&mut self) -> Result<()> {
@@ -301,8 +356,7 @@ impl Edit {
     }
 
     pub fn paste(&mut self, index: usize) -> Result<()> {
-        let mut clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
-        clip.id = self.id();
+        let clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
         self.insert_clip(clip, index)
     }
 
@@ -324,27 +378,24 @@ impl Edit {
     }
 
     pub fn trim(&mut self, index: usize, left: bool, target: i64) -> Result<()> {
-        let mut next = self.sequence.clone();
-        let clip = next.clips.get_mut(index).ok_or("Clip no longer exists")?;
+        let mut clip = self
+            .sequence
+            .clips
+            .get(index)
+            .ok_or("Clip no longer exists")?
+            .clone();
         let media = self.sources[&clip.source].available()?;
-        let point = nearest(
-            media.boundaries.iter().copied().filter(|pts| {
-                if left {
-                    *pts < clip.end
-                } else {
-                    *pts > clip.start
-                }
-            }),
-            target,
-        )
-        .ok_or("No safe trim boundary")?;
+        let point = trim_point(&clip, media, left, Time::integer(target))?;
         if (if left { clip.start } else { clip.end }) != point {
             if left {
                 clip.start = point;
             } else {
                 clip.end = point;
             }
+            validated_duration(&clip, media, self.sequence.speed(&self.sources, media)?)?;
+            let mut next = self.sequence.clone();
             next.selected = Some(clip.id);
+            next.clips[index] = clip;
             self.commit(next)?;
         }
         Ok(())
@@ -477,6 +528,59 @@ pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
         );
     }
     Ok(())
+}
+
+pub fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Time> {
+    let duration = media
+        .delta(clip.start, clip.end)
+        .and_then(|time| time.checked_div(speed))
+        .ok_or(RANGE_ERROR)?;
+    if duration.scaled(1_000_000).ok_or(RANGE_ERROR)? < 1 {
+        return Err("Clip is shorter than one microsecond".into());
+    }
+    if let Some(cuts) = media
+        .details
+        .as_ref()
+        .and_then(|details| details.edit_cuts.as_ref())
+    {
+        cuts.validate(clip, media, speed)?;
+    }
+    Ok(duration)
+}
+
+/// Snap in source ticks, using only validated cuts that leave a nonempty clip.
+/// The target may fall between ticks. Ties choose the earlier cut.
+pub fn trim_point(clip: &Clip, media: &Media, left: bool, target: Time) -> Result<i64> {
+    let points = if left {
+        &media.boundaries[..media.boundaries.partition_point(|&pts| pts < clip.end)]
+    } else {
+        &media.boundaries[media.boundaries.partition_point(|&pts| pts <= clip.start)..]
+    };
+    let next = points.partition_point(|&pts| Time::integer(pts) < target);
+    match (
+        next.checked_sub(1).map(|index| points[index]),
+        points.get(next),
+    ) {
+        (Some(before), Some(&after)) => {
+            let (num, den) = target.parts();
+            let midpoint = (i128::from(before) + i128::from(after)) * i128::from(den);
+            Ok(if 2 * i128::from(num) <= midpoint {
+                before
+            } else {
+                after
+            })
+        }
+        (Some(point), None) | (None, Some(&point)) => Ok(point),
+        (None, None) => Err("No safe trim boundary".into()),
+    }
+}
+
+pub fn source_ticks_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<Time> {
+    position
+        .checked_sub(span.start)?
+        .checked_mul(span.speed)?
+        .checked_div(media.base)?
+        .checked_add(Time::integer(clip.start))
 }
 
 pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {

@@ -24,11 +24,14 @@ Import or drop local MP4, MOV or MKV files into the editor. Preview-only
 clips are labeled in the Media Bin. Double-click media or drag it to the
 timeline to add an instance. The preview uses Space for play/pause and
 arrow keys for safe keyframes. Drag the ruler to scrub by frame.
-Ctrl+wheel zooms around the pointer. Drag a clip edge to trim or its body
-to reorder. Select a clip to see its source In and Out. Split is available
-in the timeline toolbar and with S. The timeline follows playback while
-zoomed in. Changing the effective timeline FPS prompts for confirmation
-and shows each clip's speed and duration changes.
+Ctrl+wheel zooms around the pointer. Drag a clip edge to trim at safe
+cuts or drag its body to reorder. The timeline previews the new layout
+and scrolls near either edge while you drag. Press Esc to cancel the
+gesture. Select a clip to see its source In and Out. **View** offers
+separate toggles for timeline thumbnails and animations. Split is
+available in the timeline toolbar and with S. The timeline follows
+playback while zoomed in. Changing the effective timeline FPS prompts
+for confirmation and shows each clip's speed and duration changes.
 
 Projects use the 0.6.0 JSON format with exact source PTS and rational
 timeline FPS. Open an existing project, relink missing media from the
@@ -75,6 +78,14 @@ The test compares complete inspection and plan JSON, project relocation
 and relinking, and H.264/AAC packet hashes and timing across all three
 export containers. The Linux workflow also runs the shared stream-copy
 suite against the Rust CLI.
+
+Run the magnetic timeline regression with native mouse and keyboard input
+on an isolated Linux X11 display. This requires Xvfb and xdotool.
+
+```sh
+xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py \
+  target/release/spoolcut-desktop fixtures
+```
 
 ## Rendering and diagnostics
 

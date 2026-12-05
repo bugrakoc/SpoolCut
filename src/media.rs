@@ -34,6 +34,24 @@ pub struct Media {
 }
 
 impl Media {
+    pub fn indexed_video(&self) -> Option<(&SourceIdentity, usize)> {
+        let details = self.details.as_ref()?;
+        Some((&details.identity, details.video.index))
+    }
+
+    pub fn check_indexed_source(&self, path: &Path) -> Result<()> {
+        if self
+            .indexed_video()
+            .is_some_and(|(identity, _)| !identity.matches(path))
+        {
+            return Err(format!(
+                "Source changed or was replaced. Relink {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
     pub fn duration(&self) -> Option<Time> {
         self.delta(self.start, self.end)
     }
@@ -228,7 +246,8 @@ pub(crate) struct Index {
     pub audio_samples: Vec<i64>,
     pub video_header: Option<Arc<crate::video::Video>>,
     pub retime_problem: Option<String>,
-    identity: Identity,
+    identity: SourceIdentity,
+    matroska: bool,
 }
 
 #[derive(Debug)]
@@ -237,10 +256,12 @@ pub(crate) struct Details {
     pub audio: Option<Stream>,
     pub header: Option<Arc<crate::video::Video>>,
     pub retime_problem: Option<String>,
+    identity: SourceIdentity,
+    pub edit_cuts: Option<crate::plan::EditCuts>,
 }
 
-#[derive(PartialEq, Eq)]
-struct Identity {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SourceIdentity {
     len: u64,
     modified: std::time::SystemTime,
     #[cfg(unix)]
@@ -251,7 +272,14 @@ struct Identity {
     file_id: ([u64; 3], bool),
 }
 
-impl Identity {
+impl SourceIdentity {
+    pub fn matches(&self, path: &Path) -> bool {
+        File::open(path)
+            .map_err(|error| error.to_string())
+            .and_then(|file| Self::read(&file))
+            .is_ok_and(|actual| actual == *self)
+    }
+
     fn read(file: &File) -> Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -311,7 +339,7 @@ fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
 impl Index {
     pub fn check_source(&self, path: &Path) -> Result<()> {
         let file = File::open(path).map_err(|error| error.to_string())?;
-        if Identity::read(&file)? != self.identity {
+        if SourceIdentity::read(&file)? != self.identity {
             return Err(format!(
                 "Source changed or was replaced: {}",
                 path.display()
@@ -346,12 +374,17 @@ pub(crate) fn rational(time: Time) -> Value {
 
 pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
     let mut index = read(path, false, cancel)?;
-    index.inspect_details(path, cancel)?;
+    index.inspect_details(path, cancel, true)?;
     Ok(index.info)
 }
 
 impl Index {
-    pub fn inspect_details(&mut self, path: &Path, cancel: &AtomicBool) -> Result<()> {
+    pub fn inspect_details(
+        &mut self,
+        path: &Path,
+        cancel: &AtomicBool,
+        cache_edit_cuts: bool,
+    ) -> Result<()> {
         if self.info.preview_only.is_some() {
             return Ok(());
         }
@@ -365,11 +398,18 @@ impl Index {
             }
             self.check_source(path)?;
         }
+        let edit_cuts = cache_edit_cuts.then(|| crate::plan::EditCuts::new(self, self.matroska));
+        if cache_edit_cuts {
+            check_cancel(cancel)?;
+            self.check_source(path)?;
+        }
         self.info.details = Some(Arc::new(Details {
             video: self.video.clone(),
             audio: self.audio.clone(),
             header: self.video_header.clone(),
             retime_problem: self.retime_problem.clone(),
+            identity: self.identity.clone(),
+            edit_cuts,
         }));
         Ok(())
     }
@@ -377,7 +417,7 @@ impl Index {
 
 pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index> {
     let mut file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let identity = Identity::read(&file)?;
+    let identity = SourceIdentity::read(&file)?;
     let matroska = process::media_format(path)? == "matroska";
     let mut streams = metadata(path, cancel)?.streams;
     let mut video = streams
@@ -461,6 +501,7 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         video_packets,
         audio_packets,
         identity,
+        matroska,
         video_header: None,
         retime_problem: None,
         cuts: Default::default(),
