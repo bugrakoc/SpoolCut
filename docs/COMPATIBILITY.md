@@ -5,21 +5,23 @@ the [five-minute guide](TESTING.md) to report a new configuration.
 
 ## 0.6.1 release candidate
 
-Candidate source revision [`ecf24aa`](https://github.com/bugrakoc/SpoolCut/tree/ecf24aa8d580fb856eda4822ca42ead0bec7f0bf).
+Candidate source revision [`69da3da`](https://github.com/bugrakoc/SpoolCut/tree/69da3da8b9bb04c68aeef08808d12f0c10ee33c0).
 
-The [candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47516234982)
-provides immutable, revision-specific test logs and artifacts during its
-retention period.
+The [candidate workflow](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288)
+provides revision-specific test logs and artifacts during its retention
+period. The Linux launcher, application binaries and bundled libraries
+matched the earlier `ecf24aa` AppImage byte for byte. That AppImage ran the
+original-camera export checks below.
 
 | Package | Artifacts |
 | --- | --- |
-| Linux x86-64 | [AppImage and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47516234982/artifacts/15931561766) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47516234982/artifacts/15931910089) |
-| Windows x86-64 | [Portable ZIP and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47516234982/artifacts/15932010464) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47516234982/artifacts/15931134707) |
+| Linux x86-64 | [AppImage and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15932670770) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15931389772) |
+| Windows x86-64 | [Portable ZIP and checksum](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15931619620) · [Corresponding source](https://github.com/bugrakoc/SpoolCut/actions/runs/47518085288/artifacts/15932750307) |
 
 | Environment | Verified scope |
 | --- | --- |
 | Debian 13, hosted Linux | Formatting and Clippy, 20 Rust tests per feature configuration, all 15 shared synthetic export scenarios against the relocated AppImage, and the released Qt 0.6.0 AppImage comparison. Xvfb verified native keyboard playback, composed previews and software-video recovery. The package's glibc symbol baseline is 2.39. |
-| Windows Server 2025, hosted Windows | Rust tests, all 15 shared synthetic export scenarios, and differential CLI comparison with the released Qt 0.6.0 Windows portable build. The relocated ZIP ran with a system-only PATH. The default launcher recovered to bundled Mesa, and forcing system OpenGL reported its unsupported capability. The native clipboard probe did not verify saving a pasted clip. |
+| Windows Server 2025, hosted Windows | Rust tests, all 15 shared synthetic export scenarios, and differential CLI comparison with the released Qt 0.6.0 Windows portable build. The relocated ZIP ran with a system-only PATH. The default launcher recovered to bundled Mesa, and forcing system OpenGL reported its unsupported capability. Native copy, paste, cut, undo and redo preserved the saved source cuts. |
 | Fedora 45, AppImage FUSE | The checksum-verified candidate opened and painted its window from a relocated Unicode directory under isolated Wayland with normal AppImage launch. |
 | Fedora 45, isolated KWin Wayland | Native Dolphin drops with single and multiple Unicode filenames. A batch containing an invalid file left the bin unchanged. A separate Wayland client read the status message copied by the editor. |
 | Fedora 45, isolated X11 and KDE file picker | Native keyboard and pointer input, media-bin insertion, trim, split, reorder, playhead following, clipboard and undo/redo. Open, save, save copy, and relink preserved exact source PTS and rational FPS. FPS confirmation, cancel, apply and undo/redo preserved both cuts. GUI export packet hashes and timestamps matched the verified CLI, and GUI cancellation removed staging without publishing. |
@@ -35,12 +37,12 @@ GeForce GT 540M with Nouveau recorded 153 in OpenGL preview. Software
 preview recorded zero presentation drops in its trial. All three reported
 zero decoder drops.
 
-Windows Explorer file drops and native clipboard, physical Windows
-OpenGL and audio, the Windows 11 QEMU guest's processor count, mixed-DPI
-displays and extended
-full-resolution playback remain maintainer checks. The long 507.120-second
-DJI original was unavailable locally. The original-camera suites still
-need a Windows rerun.
+Windows Explorer file drops and system text clipboard, physical Windows
+OpenGL, audible playback and A/V synchronization, the QEMU guest's
+processor count, mixed-DPI displays and extended full-resolution playback
+remain maintainer checks. The long 507.120-second DJI original was
+unavailable locally. The original-camera suites still need a Windows
+rerun.
 
 ## 0.6.0
 

@@ -253,9 +253,9 @@ retiming rules unchanged.
   QEMU/KVM detection passed on Debian CI. The Windows 11 QEMU guest and
   its active vCPU count remain to be verified.
 - [ ] Complete Windows and Linux clipboard validation.
-  Linux passed native clip cut/copy/paste and Wayland status copying.
-  Hosted Windows did not verify a pasted clip. An interactive Windows
-  desktop retest remains open.
+  Fedora and hosted Windows passed native clip cut, copy and paste with
+  exact source cuts. Wayland status copying passed. Windows system text
+  clipboard remains open.
 - [x] Review differing Sony ZV-E1 rejection diagnostics without relaxing
   safe cut or audio acceptance requirements.
   Both supplied clips now report unsupported `pcm_s16be`, matching Qt's
@@ -287,12 +287,12 @@ retiming rules unchanged.
   Linux when the reference AppImage is available.
   All 15 synthetic scenarios and the released Qt comparison passed on
   both packages. The available DJI trim, join and re-import passed on
-  the AppImage. The long DJI original and the Windows camera rerun are
-  still needed.
+  the AppImage, as did the supplied camera-derived retiming suite. The
+  long DJI original and the Windows camera rerun are still needed.
 - [ ] Produce a 0.6.1 release candidate, complete cross-platform
   qualification and obtain maintainer approval before publishing the first
   Rust release. Begin 0.7.0 after the stabilized 0.6.1 release.
-  [The AppImage and Windows ZIP from `ecf24aa`](docs/COMPATIBILITY.md#061-release-candidate)
+  [The AppImage and Windows ZIP from `69da3da`](docs/COMPATIBILITY.md#061-release-candidate)
   are available for maintainer qualification.
 
 ## 0.7.0 — Interactive timeline and broader timing compatibility
