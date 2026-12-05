@@ -435,6 +435,11 @@ summary matched the AAC, PCM and retimed video-only fixtures. The GUI
 MP4/AAC and Matroska/PCM exports matched CLI stream declarations, packet
 hashes and timestamps. Rust checks, all 16 stream-copy regression
 scenarios and Qt 0.6.0 parity passed locally with the bundled media tools.
+The hosted Windows tests and relocated ZIP export smoke passed. The full
+Windows suite exposed a longer final sample in the sparse VFR fixture with
+FFmpeg 9.1. The adjusted fixture keeps its final pictures on consecutive
+ticks and passed the packet, frame and decode-clock checks locally with
+FFmpeg 7 and with FFmpeg 9 remuxing and probing.
 
 ### Integrated release qualification
 

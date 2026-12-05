@@ -427,7 +427,9 @@ def video_fixture(path, codec, rate, *, vfr=False, sparse=False, constrained=Fal
                     options + f":pools=none:frame-threads=1:log-level=error:level-idc={level or '4.1'}"]
     timing = []
     if vfr:
-        expression = "N+floor((N+1)/2)" if sparse else "N+floor((N+8)/16)"
+        # Keep the final GOP's reordered tail on consecutive ticks. Demuxers
+        # can infer the last presented picture's duration from the decode gaps.
+        expression = r"N+floor((min(N\,40)+1)/2)" if sparse else "N+floor((N+8)/16)"
         timing = ["-vf", f"setpts={expression}", "-fps_mode", "vfr"]
     run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=96x64:rate={rate}",
         "-frames:v", "48", "-threads", "1", *encoding, *timing, "-tag:v", tag, "-an", "-video_track_timescale", "120000", path)
