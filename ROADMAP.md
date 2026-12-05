@@ -18,7 +18,8 @@ See the [Rust build guide][rust-build] and [V2 evaluation][rust-evaluation].
 Use the SpoolCut 0.6.0 release as the reference for project files, editing,
 the CLI and lossless export. Retain libmpv and FFmpeg/FFprobe. The first
 public Rust + egui release is planned for 0.6.1, following desktop parity
-and stabilization; broader timing compatibility remains separate in 0.7.0.
+and stabilization; the interactive timeline and broader timing compatibility
+remain separate from migration work in 0.7.0.
 
 This root ROADMAP.md is the sole active development roadmap. Prototype
 plans and reports are historical evidence, not current instructions.
@@ -294,11 +295,114 @@ retiming rules unchanged.
   [The AppImage and Windows ZIP from `ecf24aa`](docs/COMPATIBILITY.md#061-release-candidate)
   are available for maintainer qualification.
 
-## 0.7.0 — Broader timing compatibility
+## 0.7.0 — Interactive timeline and broader timing compatibility
+
+Start implementation only after the stabilized 0.6.1 release has been
+published. Keep the interactive timeline and broader timing compatibility
+as independently testable workstreams, integrated and qualified together
+before release. Retain Rust + egui, libmpv and FFmpeg/FFprobe, the existing
+single-track contiguous editing model, exact source cut semantics and
+lossless export guarantees. Do not add multitrack editing, gaps, transitions,
+effects or audio retiming in this milestone.
+
+### Phase A — Direct-manipulation magnetic timeline
+
+- [ ] Introduce temporary interaction state separate from committed project
+  state. Derive proposed geometry, insertion positions, valid cut points
+  and ripple displacement from a consistent baseline; render the proposed
+  arrangement during the gesture. Validate and commit exactly one undoable
+  operation on a successful drop or trim. Escape, invalid drops and lost
+  pointer capture must restore the original arrangement without modifying
+  project state or undo/redo history.
+- [ ] Implement live clip reordering: the dragged clip follows the pointer
+  immediately, neighboring clips visibly move aside, and an insertion
+  indicator or placeholder shows the prospective destination before release.
+  Preserve exact clip identities, source cuts, durations and timeline order
+  semantics, including repeated instances of the same media.
+- [ ] Implement live left- and right-edge ripple trimming: clip rectangles
+  grow and shrink as the pointer moves, and subsequent clips shift to
+  maintain a contiguous timeline. Snap the actual proposed boundary to
+  the existing validated lossless cut points, not arbitrary frames or
+  merely nominal keyframes. Respect source bounds, minimum legal duration
+  and existing audio/timing constraints. Show snap indicators and live
+  source In/Out and duration feedback; make invalid operations clear.
+- [ ] Implement magnetic media-bin-to-timeline insertion with a visible
+  insertion gap and live displacement of neighboring clips. Preserve
+  existing compatibility checks and actionable rejection diagnostics;
+  incompatible or missing media must not result in a committed invalid edit.
+- [ ] Add edge-triggered horizontal autoscroll during drag/resize while
+  preserving zoom, pointer-to-time mapping and manual gesture control.
+  Coordinate with playback-follow scrolling and scrubbing so they do not
+  fight the active gesture.
+- [ ] Add lightweight smooth displacement animations (target approximately
+  100–150 ms), clip hover and selection transitions, clear trim handles,
+  and consistent visual feedback for accepted/rejected gestures. Keep the
+  active dragged clip responsive and provide an option to disable decorative
+  animations without disabling functional live feedback.
+- [ ] Add video thumbnails inside timeline clips as required 0.7.0 scope.
+  Sample the visible selected source interval using the existing media
+  backend, accounting for trim, retiming and VFR timestamp mapping.
+  Generate thumbnails asynchronously, prioritize visible clips, use bounded
+  caches and bounded worker concurrency, and reuse results across repeated
+  clip instances where safe. Use placeholders while loading; invalidate
+  stale results on source replacement/relink or changed sampling requirements.
+  Thumbnail work must not block interaction, interfere with playback,
+  alter project/export state or trigger an export encoder. Keep memory and
+  GPU texture usage bounded; support a thumbnail visibility toggle for
+  low-resource systems. Defer audio waveforms.
+- [ ] Cache validated cut-boundary information and reusable timeline
+  geometry. Avoid synchronous media probing, repeated preview reloads,
+  repeated project mutations and cumulative timestamp rounding during
+  pointer movement. Request animation repaint only while necessary;
+  maintain responsive editing on legacy hardware and software renderers.
+
+### Phase B — Broader timing compatibility
 
 - [ ] Expand validated VFR retiming to more camera, codec and container
   combinations, including footage with incomplete decode timestamps where
   the original timing can be recovered and proved safe.
+- [ ] Map validated source cut timestamps to timeline coordinates using
+  exact/rational timing for native-speed and retimed CFR/VFR clips.
+  Use the same authoritative cut validation for interaction previews and
+  committed edits; never infer safe boundaries from nominal FPS, thumbnail
+  sampling or visual geometry. Preserve existing rejection behavior when
+  timing or decoder safety cannot be established.
+
+### Integrated release qualification
+
+- [ ] Add deterministic tests for interaction-state transitions, insertion
+  and reorder positions, both trim edges, ripple geometry, exact snapping,
+  zoom/scroll mapping, cancellation, rejected operations, repeated clip
+  instances, and one-step undo/redo. Verify save/reopen preserves exact
+  committed source cuts and timing; cancelled gestures must leave the
+  original state unchanged.
+- [ ] Exercise native mouse and keyboard workflows on Linux and Windows,
+  including media-bin insertion, drag/reorder, trim, autoscroll, Escape,
+  invalid edits and missing-media/relink behavior. Test HiDPI and different
+  zoom levels, long timelines and clips with very different durations.
+  Verify thumbnails update correctly after trimming, retiming, relinking
+  and zoom changes; test cancellation, stale-result rejection and bounded
+  cache/resource use.
+- [ ] Measure interaction responsiveness, idle repaint activity, CPU/GPU
+  and memory use on the maintainer's modern workstation, legacy hardware
+  and VM/software-renderer paths. Compare against 0.6.1 and investigate
+  material regressions; do not claim universal performance from VM tests.
+- [ ] Rerun the complete packaged lossless regression suites, including
+  original DJI Action 4 fixtures and synthetic positive/negative CFR/VFR
+  and retiming cases. Add representative real-camera VFR fixtures when
+  available and distinguish real-camera from synthetic coverage. Verify
+  selected encoded packet identity, decoded frame/sample preservation
+  where applicable, A/V timing, safe boundaries, compatible joins,
+  cancellation and destination preservation. No re-encoding fallback.
+- [ ] Produce cross-platform release candidates and record acceptance
+  results and remaining limitations. Obtain maintainer approval before
+  publishing 0.7.0. All Phase A features, including video thumbnails, and
+  Phase B timing work are required for 0.7.0 acceptance.
+
+## 0.7.1 — Timeline refinement (if needed)
+
+- [ ] Address post-0.7.0 interaction bugs, usability refinements and
+  measured performance regressions without expanding media scope.
 
 ## 0.8.0 — Audio retiming
 
