@@ -206,10 +206,12 @@ passed. It retains a separate maintainer checklist and packages.
 
 ## 0.6.1 — Rust migration, desktop parity and stabilization
 
-Planned first public Rust + egui release. Complete desktop parity with
-Qt 0.6.0 and the existing editing/platform follow-up before starting
-0.7.0 feature development. Keep the current lossless media acceptance and
-retiming rules unchanged.
+First public Rust + egui release. On 2026-12-05, the maintainer reported
+completing testing and explicitly approved publication of 0.6.1. The
+candidate packages are from `69da3da` (workflow 47518085288).
+Publication is pending; retain the specific qualification gaps below
+unless separately verified. Do not start 0.7.0 until 0.6.1 is published.
+Keep the current lossless media acceptance and retiming rules unchanged.
 
 ### Desktop integration and editing
 
