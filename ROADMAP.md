@@ -307,9 +307,9 @@ Keep the current lossless media acceptance and retiming rules unchanged.
 ## 0.7.0 — Interactive timeline and broader timing compatibility
 
 Start implementation only after the stabilized 0.6.1 release has been
-published. Keep the interactive timeline and broader timing compatibility
-as independently testable workstreams, integrated and qualified together
-before release. Retain Rust + egui, libmpv and FFmpeg/FFprobe, the existing
+published. Keep the interactive timeline, broader timing compatibility and
+initial export settings dialog as independently testable workstreams,
+integrated and qualified together before release. Retain Rust + egui, libmpv and FFmpeg/FFprobe, the existing
 single-track contiguous editing model, exact source cut semantics and
 lossless export guarantees. Do not add multitrack editing, gaps, transitions,
 effects or audio retiming in this milestone.
@@ -379,6 +379,26 @@ effects or audio retiming in this milestone.
   sampling or visual geometry. Preserve existing rejection behavior when
   timing or decoder safety cannot be established.
 
+### Phase C — Initial export settings dialog
+
+- [ ] Open an Export Settings dialog when the desktop Export button is
+  clicked, before opening the native Save As picker. Offer MKV, MP4 and
+  MOV using authoritative container capability checks; disable incompatible
+  formats with actionable reasons. Remember the last selected compatible
+  container, falling back to a valid default when necessary.
+- [ ] Display a read-only summary of the actual output resolution, rational
+  timeline FPS, video/audio codecs and duration. Clearly indicate stream
+  copy for retained video/audio under the current lossless policy; handle
+  video-only timelines accurately. Do not introduce encoding options here.
+- [ ] Provide Cancel and Continue to Save As. Keep the selected container
+  and filename extension consistent; revalidate at execution and preserve
+  existing destination protection and cancellation behavior. Closing either
+  dialog must not modify the project or publish output.
+- [ ] Keep the dialog extensible for 0.8.0 audio/stream options and the
+  0.12.0 integrated export workflow. Test compatible/incompatible formats,
+  remembered selection, summary accuracy, both cancellation paths and
+  verified export on Linux and Windows.
+
 ### Integrated release qualification
 
 - [ ] Add deterministic tests for interaction-state transitions, insertion
@@ -407,8 +427,9 @@ effects or audio retiming in this milestone.
   cancellation and destination preservation. No re-encoding fallback.
 - [ ] Produce cross-platform release candidates and record acceptance
   results and remaining limitations. Obtain maintainer approval before
-  publishing 0.7.0. All Phase A features, including video thumbnails, and
-  Phase B timing work are required for 0.7.0 acceptance.
+  publishing 0.7.0. All Phase A features, including video thumbnails,
+  Phase B timing work, and the Phase C export settings dialog are required
+  for 0.7.0 acceptance.
 
 ## 0.7.1 — Timeline refinement (if needed)
 
@@ -514,6 +535,14 @@ effects or audio retiming in this milestone.
 
 ## 0.12.0 — Export productivity
 
+- [ ] Overhaul the Export Settings dialog with an editable full output
+  path (directory and filename) and a Browse button for optional native
+  Save As selection. Replace Continue to Save As with a direct Export
+  action; users can enter or edit the destination without a mandatory
+  file picker. Validate path, extension/container consistency, destination
+  collisions and writable destination using the existing safe-publication
+  policy; never silently overwrite or change formats. Integrate destination
+  selection with preflight, space checks and queued-job settings.
 - [ ] Add export preflight using the authoritative export planner and
   capability checks. Show actionable problems before starting, and
   revalidate at execution.
