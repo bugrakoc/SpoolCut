@@ -23,6 +23,7 @@ fn allocated(size: usize) {
 // The wrapper delegates allocation, layout and pointer ownership to System.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: Forward the allocation layout and contract to System unchanged.
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
             allocated(layout.size());
@@ -32,10 +33,13 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size() as u64, Relaxed);
+        // SAFETY: Forward the caller's pointer and matching layout unchanged.
         unsafe { System.dealloc(ptr, layout) };
     }
 }
 
+/// Starts a measurement interval without resetting currently live bytes.
+/// Existing allocations still contribute to the baseline and subsequent peak.
 pub fn begin() {
     CALLS.store(0, Relaxed);
     BYTES.store(0, Relaxed);
@@ -44,6 +48,7 @@ pub fn begin() {
     tracing::info!(live_bytes = live, "rust_allocator_begin");
 }
 
+/// Emits an approximate snapshot of interval totals and live allocation bytes.
 pub fn report() {
     tracing::info!(
         allocations = CALLS.load(Relaxed),
