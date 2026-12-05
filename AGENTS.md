@@ -32,7 +32,21 @@
   maintainer approval. A finished release candidate is not a published
   release.
 
-### Long-running operations and token efficiency
+## Source code documentation
+
+- Document substantive Rust modules using module-level documentation comments (`//!`).
+- Document public APIs and significant internal functions, types and invariants using Rust documentation comments (`///`).
+- Explain non-obvious algorithms, timestamp calculations, codec constraints, ownership rules, platform workarounds and architectural decisions.
+- Document the safety assumptions of unsafe Rust operations using appropriate safety documentation and `// SAFETY:` comments.
+- Explain the purpose of non-obvious regression tests and unusual test fixtures.
+- Prefer explaining rationale, constraints and guarantees over restating executable code.
+- Avoid redundant comments for trivial or self-explanatory operations.
+- Update affected comments and documentation whenever implementation behavior changes.
+- Write all source code documentation in English.
+- Do not invent implementation rationale or claim guarantees that have not been established by the code and its validation.
+- Preserve the strict lossless editing and export invariants when documenting or modifying the implementation.
+
+## Long-running operations and token efficiency
 
 This development machine uses older hardware. Compilation, dependency installation, automated testing and packaging may take considerably longer than on modern systems.
 
