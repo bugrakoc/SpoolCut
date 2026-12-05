@@ -14,11 +14,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Selects a functional GUI smoke test or a timed playback/seek benchmark.
 enum Workload {
     Smoke(PathBuf),
     Benchmark(PathBuf, Duration, Duration),
 }
 
+/// Drives validation through the regular editor event loop so asynchronous
+/// imports, player notifications and screenshot callbacks are exercised.
 pub struct Validation {
     workload: Workload,
     phase: u8,
@@ -37,10 +40,12 @@ pub struct Validation {
 }
 
 impl Validation {
+    /// Creates the native GUI regression workload for a fixture directory.
     pub fn smoke(dir: PathBuf) -> Self {
         Self::new(Workload::Smoke(dir))
     }
 
+    /// Measures idle, playback and seek phases and counts repaint requests.
     pub fn benchmark(
         path: PathBuf,
         playing: Duration,
@@ -55,6 +60,7 @@ impl Validation {
         benchmark
     }
 
+    /// Enables playback counters only during the measured playback phase.
     pub fn counters(&self) -> bool {
         matches!(self.workload, Workload::Benchmark(..)) && self.phase == 3
     }
@@ -78,6 +84,7 @@ impl Validation {
         }
     }
 
+    /// Resets phase-local timing and UI counters at each transition.
     fn enter(&mut self, phase: u8) {
         self.phase = phase;
         self.phase_start = Instant::now();
@@ -86,6 +93,8 @@ impl Validation {
         self.repaint_requests.store(0, Ordering::Relaxed);
     }
 
+    /// Advances the workload without blocking the UI. Returns true when the
+    /// workload completes or an error on timeout or failed validation.
     pub fn tick(
         &mut self,
         app: &mut Editor,
@@ -103,9 +112,13 @@ impl Validation {
             ));
         }
         self.passes += 1;
+        // The first pass after a phase transition still reports CPU time
+        // from the preceding phase, so exclude it from this phase's total.
         if self.passes > 1 {
             self.previous_frame_cpu_s += f64::from(previous_frame_cpu_s.unwrap_or_default());
         }
+        // Do not impose frequent validation repaints on timed idle/playback
+        // measurements; real video and UI events still request their own.
         let interval = match self.workload {
             Workload::Benchmark(_, play, _) if self.phase == 3 => play
                 .saturating_sub(self.phase_start.elapsed())
@@ -124,6 +137,9 @@ impl Validation {
         }
     }
 
+    /// Exercises source preview, independent repeated clip cuts, timeline
+    /// joins, audio clocks, seek/resize behavior and retained EOF pictures.
+    /// Phase numbers follow the state machine, not numerical visit order.
     fn smoke_tick(&mut self, app: &mut Editor, ctx: &egui::Context, dir: PathBuf) -> Result<bool> {
         match self.phase {
             0 => {
@@ -141,6 +157,8 @@ impl Validation {
                     .ok_or("AVC missing from media bin")?;
                 app.session.edit.insert(&source, 0)?;
                 app.session.edit.insert(&source, 1)?;
+                // Both instances reference the same source; trimming the
+                // first must not mutate the second instance's cut points.
                 let second = app.session.edit.sequence.clips[1].clone();
                 let media = app.session.edit.sources[&source].available()?;
                 let p = *media
@@ -211,6 +229,8 @@ impl Validation {
                 self.enter(5);
             }
             5 if self.phase_start.elapsed() >= Duration::from_millis(33) => {
+                // Stress simultaneous seeks and viewport resizing, then
+                // require both a new frame and a playback restart.
                 if self.shots < 12 {
                     self.shots += 1;
                     let offset = i64::from(self.shots % 5 + 1);
@@ -242,6 +262,8 @@ impl Validation {
                     .as_ref()
                     .ok_or("Missing source")?;
                 let expected = app.session.edit.sources[id].available()?.duration();
+                // Source preview must expose its own duration even though
+                // the timeline is empty.
                 if position != Time::ZERO
                     || duration <= Time::ZERO
                     || Some(duration) != expected
@@ -295,6 +317,8 @@ impl Validation {
                 if !self.capture(app, ctx, self.source_sample()[2])? {
                     return Ok(false);
                 }
+                // A resize after source EOF must reuse the retained picture,
+                // not require the ended decoder to produce another frame.
                 if app.preview.frames != self.frames {
                     return Err("Restoring an ended preview rerendered the retained image".into());
                 }
@@ -349,6 +373,8 @@ impl Validation {
         }
     }
 
+    /// Requests the composed viewport asynchronously and retries a failing
+    /// sample until the phase's screenshot allowance expires.
     fn capture(&mut self, app: &Editor, ctx: &egui::Context, name: &'static str) -> Result<bool> {
         if let Some(receive) = self.screenshot.take() {
             match receive.try_recv() {
@@ -370,6 +396,8 @@ impl Validation {
         let scale = ctx.pixels_per_point();
         let rect = app.preview_rect;
         let request = ctx.clone();
+        // Check the actual composed image, not merely the decoder buffer.
+        // Send the result back to the state machine and wake the UI.
         ctx.request_screenshot(move |image| {
             let result = check_pixels(&image, rect, scale, name);
             let _ = send.send(result);
@@ -378,6 +406,8 @@ impl Validation {
         Ok(false)
     }
 
+    /// Loads one clip, samples idle and playback, then measures five seeks
+    /// using renderer and player restart notifications as completion evidence.
     fn benchmark_tick(
         &mut self,
         app: &mut Editor,
@@ -435,6 +465,7 @@ impl Validation {
                 app.session.seek(&app.preview.player, time, false);
                 self.enter(5);
             }
+            // A seek counts only once both a frame and a restart arrive.
             5 if app.preview.frames > self.frames && app.session.restarts > self.restarts => {
                 self.seeks.push(self.phase_start.elapsed().as_millis());
                 self.enter(4);
@@ -445,6 +476,8 @@ impl Validation {
     }
 }
 
+/// Checks color diversity and fixture orientation in the actual preview
+/// rectangle; this is a rendering smoke check, not pixel-exact comparison.
 fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &str) -> bool {
     let pixel = |x: f32, y: f32| {
         let x = ((rect.left() + x) * scale) as usize;
@@ -456,6 +489,8 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
             .unwrap_or(egui::Color32::BLACK)
     };
     let (width, height) = (rect.width(), rect.height());
+    // Fixtures are 16:9. Locate the picture within the letterboxed preview
+    // before sampling the upper and lower regions for orientation.
     let video_h = height.min(width * 9.0 / 16.0);
     let video_w = video_h * 16.0 / 9.0;
     let palette = (2..18)
@@ -499,6 +534,7 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
             "preview_sample"
         );
     }
+    // Optional PPM evidence records the composed viewport for inspection.
     if let Some(dir) = std::env::var_os("SPOOLCUT_EGUI_SCREENSHOTS") {
         use std::io::Write;
         let path = PathBuf::from(dir).join(format!("{name}.ppm"));

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Verify codec declarations before changing a video-only timing grid.
+//!
+//! Inspect the supported AVC/HEVC header and access-unit envelope, then test
+//! candidate level/tier limits against planned or muxed packet timing. Only
+//! decoder configuration declarations may change; coded pictures are copied.
+//! This is not a full codec conformance decoder: unchanged picture syntax,
+//! entropy data and reference-picture validity rely on the source encoder.
 use crate::{
     iso::{self, Atom},
     media::{self, Index, Packet},
@@ -16,6 +22,8 @@ use std::{
     time::Duration,
 };
 
+/// Encoded level identifier and HEVC tier, not a decimal display value.
+/// AVC has no tier; its high_tier flag must remain false.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Declaration {
     level: u8,
@@ -37,6 +45,8 @@ impl Declaration {
     }
 }
 
+/// Verified header properties and per-packet slice counts used by the
+/// retiming budget checks. Dimensions describe the coded picture before crop.
 #[derive(Debug)]
 pub(crate) struct Video {
     pub avc: bool,
@@ -55,8 +65,11 @@ pub(crate) struct Video {
     slices: Vec<i64>,
 }
 
+// Named integer syntax elements extracted from trace_headers diagnostics.
 type Fields = BTreeMap<String, i64>;
 
+/// Requires a bounded, nonnegative syntax value, with an explicit default
+/// only where the caller permits omission.
 fn field(fields: &Fields, name: &str, default: Option<i64>) -> Result<i64> {
     fields
         .get(name)
@@ -74,10 +87,14 @@ fn require(condition: bool, message: &str) -> Result<()> {
     }
 }
 
+/// Extracts one set of relevant parameter-set fields through FFmpeg's
+/// bitstream filters without decoding pictures. Rejects unsupported timing
+/// and SEI signaling rather than assuming it survives a rate change.
 fn trace(source: &Index, path: &Path, avc: bool, cancel: &AtomicBool) -> Result<[Fields; 3]> {
     let mut command = media::ffmpeg();
     command.args(["-v", "info", "-nostats"]);
     media::input(&mut command, path)?;
+    // Inspect parameter sets and SEI; omit picture payloads from the trace.
     let types = if avc { "6|7|8|13|15" } else { "32-34|39|40" };
     command.args([
         "-map",
@@ -91,6 +108,8 @@ fn trace(source: &Index, path: &Path, avc: bool, cancel: &AtomicBool) -> Result<
         "-",
     ]);
     let output = process::diagnostics(command, cancel, Duration::from_secs(300), 16_000_000)?;
+    // Fixed slots: VPS (HEVC only), SPS, PPS. Multiple instances cannot
+    // establish the single-configuration envelope used by the rewriter.
     let mut sets: [Fields; 3] = Default::default();
     let mut current = None;
     let mut sections = [false; 3];
@@ -136,6 +155,8 @@ fn trace(source: &Index, path: &Path, avc: bool, cancel: &AtomicBool) -> Result<
         let value = value
             .parse::<i64>()
             .map_err(|_| "Invalid codec parameter in header trace")?;
+        // Only user_data_unregistered (SEI payload type 5) is accepted here;
+        // an extended payload type cannot be treated as that single byte.
         if name == "last_payload_type_byte" {
             unsupported_sei |= extended_sei || value != 5;
         }
@@ -150,6 +171,8 @@ fn trace(source: &Index, path: &Path, avc: bool, cancel: &AtomicBool) -> Result<
         !sets[1].is_empty() && !sets[2].is_empty() && (avc || !sets[0].is_empty()),
         "Unable to verify the video parameter sets with trace_headers",
     )?;
+    // A new container clock cannot override fixed codec cadence or HRD
+    // promises without changing more of the bitstream than is supported.
     for set in &sets {
         for (key, value) in set {
             let fixed = matches!(
@@ -186,6 +209,8 @@ fn trace(source: &Index, path: &Path, avc: bool, cancel: &AtomicBool) -> Result<
     Ok(sets)
 }
 
+/// Validates the supported progressive AVC profiles and extracts coded
+/// macroblock dimensions, reference/reorder limits and the active PPS ID.
 fn avc_headers(sps: &Fields, pps: &Fields) -> Result<Video> {
     let s = |name| field(sps, name, None);
     let p = |name| field(pps, name, None);
@@ -212,12 +237,15 @@ fn avc_headers(sps: &Fields, pps: &Fields) -> Result<Video> {
             && s("seq_parameter_set_id")? == p("seq_parameter_set_id")?,
         "Retiming requires progressive AVC 4:2:0 without redundant pictures or slice groups",
     )?;
+    // When explicit VUI restrictions are absent, use a conservative
+    // upper bound rather than guessing the encoder's actual DPB usage.
     let buffer = sn("max_dec_frame_buffering", 16)?;
     let reorder = sn("max_num_reorder_frames", buffer)?;
     require(
         buffer >= s("max_num_ref_frames")? && reorder <= buffer && buffer <= 16,
         "Invalid AVC decoded picture buffer",
     )?;
+    // Level limits use uncropped macroblock dimensions, not display size.
     let width = 16 * (s("pic_width_in_mbs_minus1")? + 1);
     let height = 16 * (s("pic_height_in_map_units_minus1")? + 1);
     let crop_x = 2 * (sn("frame_crop_left_offset", 0)? + sn("frame_crop_right_offset", 0)?);
@@ -249,6 +277,8 @@ fn avc_headers(sps: &Fields, pps: &Fields) -> Result<Video> {
     })
 }
 
+/// Validates the supported progressive, single-layer HEVC Main/Main 10
+/// configuration and extracts its DPB, coding-tree and tile constraints.
 fn hevc_headers(vps: &Fields, sps: &Fields, pps: &Fields) -> Result<Video> {
     let v = |name| field(vps, name, None);
     let s = |name| field(sps, name, None);
@@ -297,6 +327,8 @@ fn hevc_headers(vps: &Fields, sps: &Fields, pps: &Fields) -> Result<Video> {
                 || sn("field_seq_flag", 1)? == 0),
         "Retiming requires progressive HEVC Main or Main 10 4:2:0",
     )?;
+    // Both VPS and SPS declare decoder limits; SPS requirements must fit
+    // inside the corresponding VPS limits for the only supported sublayer.
     let buffer = v("vps_max_dec_pic_buffering_minus1[0]")? + 1;
     let sps_buffer = s("sps_max_dec_pic_buffering_minus1[0]")? + 1;
     let reorder = s("sps_max_num_reorder_pics[0]")?;
@@ -349,6 +381,8 @@ fn hevc_headers(vps: &Fields, sps: &Fields, pps: &Fields) -> Result<Video> {
     })
 }
 
+/// Builds the verified metadata needed for retiming, including a dry-run
+/// configuration rewrite and an access-unit framing walk of every packet.
 pub(crate) fn inspect(source: &Index, path: &Path, cancel: &AtomicBool) -> Result<Video> {
     let avc = source.info.codec == "h264";
     let [vps, sps, pps] = trace(source, path, avc, cancel)?;
@@ -358,6 +392,8 @@ pub(crate) fn inspect(source: &Index, path: &Path, cancel: &AtomicBool) -> Resul
         hevc_headers(&vps, &sps, &pps)?
     };
     let config = source.video.configuration()?;
+    // An identity rewrite still validates the supported configuration
+    // layout and matching declarations before accepting retiming metadata.
     rewrite(&config, &header, header.declaration)?;
     require(
         source
@@ -371,6 +407,8 @@ pub(crate) fn inspect(source: &Index, path: &Path, cancel: &AtomicBool) -> Resul
     Ok(header)
 }
 
+/// Removes valid emulation-prevention bytes from a NAL payload, rejecting
+/// invalid escape sequences before interpreting header bits.
 fn rbsp(escaped: &[u8]) -> Result<Vec<u8>> {
     let mut result = Vec::with_capacity(escaped.len());
     let mut zeros = 0;
@@ -389,6 +427,7 @@ fn rbsp(escaped: &[u8]) -> Result<Vec<u8>> {
     Ok(result)
 }
 
+/// Reinstates emulation prevention when rebuilding a modified NAL payload.
 fn escape(raw: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(raw.len());
     let mut zeros = 0;
@@ -417,6 +456,9 @@ fn word(bytes: &[u8], offset: usize) -> Result<usize> {
     ])))
 }
 
+/// Produces a configuration record with a nondecreasing level/tier.
+/// Changes only the permitted level/tier bits in the record and parameter
+/// sets; the escaped NAL lengths must stay unchanged for in-place staging.
 fn rewrite(config: &[u8], header: &Video, output: Declaration) -> Result<Vec<u8>> {
     let input = header.declaration;
     require(
@@ -425,6 +467,8 @@ fn rewrite(config: &[u8], header: &Video, output: Declaration) -> Result<Vec<u8>
             && (!header.avc || !output.high_tier),
         "Invalid codec declaration change",
     )?;
+    // avcC and hvcC carry their level identifiers at different offsets.
+    // The container declarations must agree with the traced parameter sets.
     let level_offset = if header.avc { 3 } else { 12 };
     let tier = u8::from(output.high_tier) << 5;
     require(
@@ -441,6 +485,8 @@ fn rewrite(config: &[u8], header: &Video, output: Declaration) -> Result<Vec<u8>
         let bytes = config
             .get(start..end)
             .ok_or("Truncated codec parameter set")?;
+        // Edit RBSP bytes rather than escaped offsets: prevention bytes
+        // can shift the position of subsequent syntax fields.
         let mut raw = rbsp(bytes)?;
         if header.avc {
             require(
@@ -457,6 +503,8 @@ fn rewrite(config: &[u8], header: &Video, output: Declaration) -> Result<Vec<u8>
             raw[ptl] = (raw[ptl] & !32) | tier;
             raw[ptl + 11] = output.level;
         }
+        // Re-escaping can change NAL length even when only a few bits change.
+        // Reject that case instead of shifting sample-entry box boundaries.
         let escaped = escape(&raw);
         require(
             escaped.len() == bytes.len(),
@@ -539,6 +587,8 @@ fn rewrite(config: &[u8], header: &Video, output: Declaration) -> Result<Vec<u8>
     Ok(data)
 }
 
+/// Counts and validates picture slices per indexed video packet in decode
+/// order. Matroska is demuxed to a temporary byte stream for payload access.
 fn picture_slices(
     source: &Index,
     header: &Video,
@@ -547,6 +597,8 @@ fn picture_slices(
     cancel: &AtomicBool,
 ) -> Result<Vec<i64>> {
     let matroska = process::media_format(path)? == "matroska";
+    // Matroska packet file offsets do not directly address an isolated
+    // length-prefixed payload. Use stream-copy demuxing, not decoding.
     let temp = if matroska {
         let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
         let all = dir.path().join("video-packets.bin");
@@ -570,6 +622,7 @@ fn picture_slices(
     let mut file = File::open(temp.as_ref().map_or(path, |(_, path)| path.as_path()))
         .map_err(|error| error.to_string())?;
     let file_size = file.metadata().map_err(|error| error.to_string())?.len();
+    // The decoder configuration specifies the width of each NAL size prefix.
     let length = usize::from(byte(config, if header.avc { 4 } else { 21 })? & 3) + 1;
     let mut slices = Vec::with_capacity(source.video_packets.len());
     let mut offset = 0;
@@ -596,6 +649,9 @@ fn picture_slices(
     Ok(slices)
 }
 
+/// Walks one length-prefixed packet and verifies a single ordered access
+/// unit referencing the available PPS. Rejects unsupported NAL types and
+/// HEVC layer/temporal IDs, including in-band parameter sets.
 fn slices_in_packet(
     file: &mut File,
     mut offset: u64,
@@ -645,10 +701,14 @@ fn slices_in_packet(
         };
         if picture {
             let payload_size = size - header_size as u64;
+            // Only the initial slice-header fields are needed. Avoid
+            // copying the full compressed picture into memory.
             let count = payload_size.min(32) as usize;
             let mut data = [0u8; 32];
             iso::read(file, nal + header_size as u64, &mut data[..count])?;
             let mut escaped = &data[..count];
+            // A bounded prefix may end at an escape byte whose following
+            // byte is outside the prefix; do not treat that as a full NAL.
             if payload_size > count as u64 && escaped.ends_with(&[0, 0, 3]) {
                 escaped = &escaped[..count - 1];
             }
@@ -657,6 +717,9 @@ fn slices_in_packet(
                 (byte(&raw, 0)? & 128 != 0) == (slices == 0),
                 "Video packet must contain one ordered access unit",
             )?;
+            // AVC starts with first_mb_in_slice and slice_type; HEVC starts
+            // with a first-slice flag plus an extra bit for IRAP pictures.
+            // Advance to the PPS ID according to that syntax.
             let mut bit = if header.avc {
                 let mut bit = 0;
                 let mb = golomb(&raw, &mut bit)?;
@@ -686,6 +749,7 @@ fn slices_in_packet(
     Ok(slices)
 }
 
+/// Reads an unsigned Exp-Golomb field from a bounded slice-header prefix.
 fn golomb(data: &[u8], bit: &mut usize) -> Result<u32> {
     let mut next = || {
         let value = byte(data, *bit / 8).map(|byte| (byte >> (7 - *bit % 8)) & 1);
@@ -704,6 +768,9 @@ fn golomb(data: &[u8], bit: &mut usize) -> Result<u32> {
     Ok(value - 1)
 }
 
+/// Tests whether decoder configurations match after raising both verified
+/// declarations to their common minimum. Without both verified headers,
+/// compare the original configurations instead.
 pub(crate) fn common_configuration(
     a: &media::Details,
     b: &media::Details,
@@ -723,6 +790,7 @@ pub(crate) fn common_configuration(
     media::configuration_matches(codec, &a_config, &b_config)
 }
 
+/// Computes the expected decoder record without modifying a media file.
 pub(crate) fn target_config(source: &Index, target: Option<Declaration>) -> Result<Vec<u8>> {
     let config = source.video.configuration()?;
     if let Some(declaration) = target {
@@ -738,6 +806,8 @@ pub(crate) fn target_config(source: &Index, target: Option<Declaration>) -> Resu
     Ok(config)
 }
 
+/// Patches only the staged ISO file's avcC/hvcC record after verifying its
+/// size and source configuration. Callers must never pass original media.
 pub(crate) fn patch(path: &Path, source: &Index, target: Declaration) -> Result<()> {
     let header = source
         .video_header
@@ -755,6 +825,8 @@ pub(crate) fn patch(path: &Path, source: &Index, target: Declaration) -> Result<
     for name in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"] {
         atom = atom.child(&mut file, name)?;
     }
+    // Skip the sample-description full-box fields and the fixed visual
+    // sample-entry prefix before locating the decoder configuration box.
     atom = atom
         .skip(8)?
         .child(&mut file, if header.avc { b"avc1" } else { b"hvc1" })?
@@ -786,6 +858,9 @@ pub(crate) fn patch(path: &Path, source: &Index, target: Declaration) -> Result<
         .map_err(|error| error.to_string())
 }
 
+// Table columns match the destructuring in check_avc and check_hevc.
+// Use the Annex A coded-size, rate, buffer and processing limits, not the
+// display resolution or nominal frame rate alone.
 type AvcLevel = (u8, i64, i64, i64, i64, i64, i64, i64);
 type HevcLevel = (u8, i64, i64, i64, i64, i64, i64, i64, i64, i64);
 
@@ -841,6 +916,7 @@ const HEVC_LEVELS: &[HevcLevel] = &[
     ),
 ];
 
+/// One retained compressed picture with microsecond clocks and payload cost.
 struct AccessUnit {
     decode_us: i128,
     presentation_us: i128,
@@ -848,6 +924,8 @@ struct AccessUnit {
     slices: i128,
 }
 
+/// Timeline-wide demand, including joins; minimum gaps capture peak timing
+/// pressure independently of the average bitrate and nominal frame rate.
 struct Load {
     packets: Vec<AccessUnit>,
     decode_gap: i128,
@@ -856,12 +934,15 @@ struct Load {
     bytes: i128,
 }
 
+/// Actual muxed packet clock used in post-export verification.
 struct OutputClock<'a> {
     packets: &'a [&'a Packet],
     base: Time,
     matroska: bool,
 }
 
+/// Builds the complete retained access-unit schedule from planned cuts and
+/// optional muxed timestamps. Uses source packet bytes and slice counts.
 fn load(
     plan: &Plan,
     duration: i64,
@@ -896,6 +977,8 @@ fn load(
                     .packets
                     .get(load.packets.len())
                     .ok_or("Missing verified output video packet")?;
+                // Matroska does not provide the same explicit decode clock
+                // as ISO media. Retain planned DTS while checking actual PTS.
                 let decode = if clock.matroska {
                     decode_us
                 } else {
@@ -922,6 +1005,8 @@ fn load(
             });
             load.bytes += bytes;
         }
+        // Compare presentation rank with decode rank within each clip to
+        // bound reordering against the declared decoder configuration.
         presentation.sort_unstable();
         require(
             presentation
@@ -931,6 +1016,7 @@ fn load(
             "Picture reordering exceeds the declared decoder configuration",
         )?;
     }
+    // Include inter-clip gaps, not just the cadence within each source.
     for pair in load.packets.windows(2) {
         load.decode_gap = load.decode_gap.min(pair[1].decode_us - pair[0].decode_us);
     }
@@ -950,6 +1036,8 @@ fn load(
     Ok(load)
 }
 
+/// Codec-specific limits normalized into integer work, bit and time units
+/// for the shared access-unit budget checks.
 struct Budget {
     work_per_picture: i128,
     work_per_second: i128,
@@ -967,8 +1055,12 @@ struct Budget {
     max_picture_rate: i128,
 }
 
+/// Checks sustained bitrate, peak picture throughput, coded-picture buffer,
+/// compression and slice/tile processing limits for a candidate declaration.
 fn check_budget(load: &Load, budget: &Budget, clock: i128, cancel: &AtomicBool) -> Result<()> {
     const SECOND: i128 = 1_000_000;
+    // Allow for output-clock quantization conservatively by reducing the
+    // available decode interval. Presentation allowance is applied by caller.
     let shortest = (load.decode_gap - clock).min(load.presentation_gap);
     require(
         shortest > 0
@@ -980,6 +1072,9 @@ fn check_budget(load: &Load, budget: &Budget, clock: i128, cancel: &AtomicBool) 
         load.bytes * 8 * SECOND <= budget.bits_per_second * load.duration,
         "Sustained bitrate exceeds the declared level or tier",
     )?;
+    // Model a buffer drained at the candidate bit rate between decode times,
+    // then filled by the next complete packet. Count full packet bytes as
+    // a conservative upper bound on coded picture payload demand.
     let mut queued = 0;
     let mut previous = 0;
     for (i, unit) in load.packets.iter().enumerate() {
@@ -991,6 +1086,8 @@ fn check_budget(load: &Load, budget: &Budget, clock: i128, cancel: &AtomicBool) 
             queued + clock * budget.bits_per_second <= budget.buffer_bits * SECOND,
             "Access unit exceeds the coded picture buffer",
         )?;
+        // The first picture has no preceding decode interval; derive its
+        // available budget from picture size and the level's picture rate.
         let work = if i == 0 {
             (budget.work_per_picture * SECOND)
                 .max(budget.work_per_second * SECOND / budget.max_picture_rate)
@@ -1032,6 +1129,8 @@ fn check_budget(load: &Load, budget: &Budget, clock: i128, cancel: &AtomicBool) 
     Ok(())
 }
 
+/// Applies AVC Annex A macroblock, DPB and profile-dependent limits before
+/// evaluating the shared packet budget.
 fn check_avc(
     header: &Video,
     limit: AvcLevel,
@@ -1051,6 +1150,8 @@ fn check_avc(
         picture * header.buffer <= dpb,
         "Declared AVC decoded picture buffer exceeds the level",
     )?;
+    // Some upward level transitions tighten constraints that cannot be
+    // established without deeper coded macroblock analysis.
     require(
         !((minimum < 30 && level >= 30) || (minimum == 30 && level >= 31)),
         "Promotion would tighten AVC motion-vector or bi-prediction constraints",
@@ -1059,6 +1160,7 @@ fn check_avc(
         !(header.profile == 110 && level < 60 && picture > 1620 && picture > frame_mbs / 4),
         "AVC High 10 macroblocks per slice cannot be established from headers",
     )?;
+    // Convert the table's bitrate and CPB entries using profile factors.
     let factor = if header.base_profile {
         1000
     } else {
@@ -1091,6 +1193,8 @@ fn check_avc(
     check_budget(load, &budget, clock, cancel)
 }
 
+/// Applies HEVC Annex A luma-sample, CTB, DPB and tile limits before
+/// evaluating the tier-specific packet budget.
 fn check_hevc(
     header: &Video,
     limit: HevcLevel,
@@ -1121,6 +1225,7 @@ fn check_hevc(
         level < 150 || header.ctb >= 5,
         "HEVC levels 5 and above require 32- or 64-sample coding tree blocks",
     )?;
+    // Smaller pictures relative to MaxLumaPs permit more DPB pictures.
     let buffer = if picture * 4 <= luma {
         16
     } else if picture * 2 <= luma {
@@ -1157,6 +1262,8 @@ fn check_hevc(
     check_budget(load, &budget, clock, cancel)
 }
 
+/// Selects the first sufficient nondecreasing level/tier for the full plan.
+/// Returns None when neither retiming nor declaration harmonization is needed.
 pub(crate) fn select_declaration(
     plan: &Plan,
     clock: i64,
@@ -1174,6 +1281,8 @@ pub(crate) fn select_declaration(
     {
         return Ok(None);
     }
+    // Lowest input level bounds AVC transitions; highest input level and
+    // tier are the floor for every output candidate.
     let mut lowest = u8::MAX;
     let mut highest = 0;
     let mut high = false;
@@ -1203,10 +1312,13 @@ pub(crate) fn select_declaration(
         .ok_or("Missing verified video metadata")?;
     let mut load = load(plan, plan.duration, None, cancel)?;
     let clock = i128::from(clock);
+    // Reserve clock-quantization margin before testing candidate limits.
     load.presentation_gap -= clock;
     load.duration -= clock;
     let mut first_error = None;
     let mut last_error = None;
+    // A passing budget is not enough: every source's configuration must
+    // also admit the same supported declaration rewrite.
     let mut candidate =
         |declaration: Declaration, check: Result<()>| -> Result<Option<Declaration>> {
             media::check_cancel(cancel)?;
@@ -1225,6 +1337,8 @@ pub(crate) fn select_declaration(
                 Ok(Some(declaration))
             }
         };
+    // Try levels in ascending order, preferring Main Tier at each HEVC
+    // level unless a source already requires High Tier.
     if header.avc {
         for &level in AVC_LEVELS.iter().filter(|level| level.0 >= highest) {
             let declaration = Declaration {
@@ -1267,6 +1381,9 @@ pub(crate) fn select_declaration(
     ))
 }
 
+/// Rechecks the chosen declaration against actual muxed presentation timing
+/// and explicit decode timing where available. Does not certify unchanged
+/// picture syntax or replace the export module's packet identity checks.
 pub(crate) fn verify_output(
     plan: &Plan,
     packets: &[&Packet],
