@@ -409,23 +409,32 @@ qualification.
 
 ### Phase C — Initial export settings dialog
 
-- [ ] Open an Export Settings dialog when the desktop Export button is
+- [x] Open an Export Settings dialog when the desktop Export button is
   clicked, before opening the native Save As picker. Offer MKV, MP4 and
   MOV using authoritative container capability checks; disable incompatible
   formats with actionable reasons. Remember the last selected compatible
   container, falling back to a valid default when necessary.
-- [ ] Display a read-only summary of the actual output resolution, rational
+- [x] Display a read-only summary of the actual output resolution, rational
   timeline FPS, video/audio codecs and duration. Clearly indicate stream
   copy for retained video/audio under the current lossless policy; handle
   video-only timelines accurately. Do not introduce encoding options here.
-- [ ] Provide Cancel and Continue to Save As. Keep the selected container
+- [x] Provide Cancel and Continue to Save As. Keep the selected container
   and filename extension consistent; revalidate at execution and preserve
   existing destination protection and cancellation behavior. Closing either
   dialog must not modify the project or publish output.
-- [ ] Keep the dialog extensible for 0.8.0 audio/stream options and the
-  0.12.0 integrated export workflow. Test compatible/incompatible formats,
-  remembered selection, summary accuracy, both cancellation paths and
-  verified export on Linux and Windows.
+- [x] Keep the dialog extensible for 0.8.0 audio/stream options and the
+  0.12.0 integrated export workflow. Keep format checks and the output
+  summary shared with the export planner.
+- [ ] Complete native Windows qualification of both dialogs, including
+  format selection, cancellation, and verified export.
+
+On Linux with isolated X11 and the native KDE Save As picker, both
+cancellation paths left the project and destinations untouched. The app
+remembered MP4 across restarts and selected MKV for a PCM timeline. The
+summary matched the AAC, PCM and retimed video-only fixtures. The GUI
+MP4/AAC and Matroska/PCM exports matched CLI stream declarations, packet
+hashes and timestamps. Rust checks, all 16 stream-copy regression
+scenarios and Qt 0.6.0 parity passed locally with the bundled media tools.
 
 ### Integrated release qualification
 

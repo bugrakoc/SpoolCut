@@ -1,0 +1,318 @@
+//! Stream-copy capabilities and the planned output summary.
+use crate::{
+    edit::Edit,
+    media,
+    plan::{self, Plan},
+    process::{self, Result},
+    timing::Time,
+    video,
+};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::AtomicBool,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    Matroska,
+    Mp4,
+    QuickTime,
+}
+
+impl Container {
+    pub const ALL: [Self; 3] = [Self::Matroska, Self::Mp4, Self::QuickTime];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Matroska => "mkv",
+            Self::Mp4 => "mp4",
+            Self::QuickTime => "mov",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Matroska => "Matroska (.mkv)",
+            Self::Mp4 => "MP4 (.mp4)",
+            Self::QuickTime => "QuickTime (.mov)",
+        }
+    }
+
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|format| extension.eq_ignore_ascii_case(format.extension()))
+    }
+
+    pub(super) fn for_path(path: &Path) -> Option<Self> {
+        Self::from_extension(path.extension()?.to_str()?)
+    }
+
+    pub fn save_path(self, path: &Path) -> Result<PathBuf> {
+        if path
+            .extension()
+            .is_none_or(|extension| extension.is_empty())
+        {
+            Ok(path.with_extension(self.extension()))
+        } else {
+            self.check_extension(path)?;
+            Ok(path.to_owned())
+        }
+    }
+
+    pub(super) fn check_extension(self, path: &Path) -> Result<()> {
+        if Self::for_path(path) == Some(self) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Use a .{} filename for this export. Choose Export to try again.",
+                self.extension()
+            ))
+        }
+    }
+
+    pub(super) fn muxer(self) -> &'static str {
+        match self {
+            Self::Matroska => "matroska",
+            _ => self.extension(),
+        }
+    }
+}
+
+pub struct Summary {
+    pub width: u32,
+    pub height: u32,
+    pub rate: Time,
+    pub duration_us: i64,
+    pub video: String,
+    pub audio: Option<String>,
+}
+
+pub struct Settings {
+    pub summary: Summary,
+    formats: [Result<()>; Container::ALL.len()],
+}
+
+impl Settings {
+    pub fn unavailable(&self, format: Container) -> Option<&str> {
+        self.formats[format as usize]
+            .as_ref()
+            .err()
+            .map(String::as_str)
+    }
+
+    pub fn preferred_container(&self, remembered: Option<Container>) -> Option<Container> {
+        remembered
+            .into_iter()
+            .chain(Container::ALL)
+            .find(|&format| self.unavailable(format).is_none())
+    }
+}
+
+/// Plan the selected packets once for the settings summary and format choices.
+pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
+    let plan = plan::prepare(edit, false, cancel)?;
+    let muxers = available_muxers(cancel)?;
+    let formats =
+        Container::ALL.map(|format| check_format(&plan, format, &muxers, cancel).map(|_| ()));
+    media::check_cancel(cancel)?;
+    let info = &plan.sources[&plan.clips[0].clip.source].info;
+    Ok(Settings {
+        summary: Summary {
+            width: info.width,
+            height: info.height,
+            rate: plan.rate,
+            duration_us: plan.duration,
+            video: info.codec.clone(),
+            audio: info.audio.clone(),
+        },
+        formats,
+    })
+}
+
+pub(super) fn available_muxers(cancel: &AtomicBool) -> Result<HashSet<String>> {
+    let mut command = Command::new(process::tool("ffmpeg"));
+    command.args(["-hide_banner", "-muxers"]);
+    let output = media::execute(command, cancel, 128_000)?;
+    Ok(String::from_utf8_lossy(&output)
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let (flags, names) = (columns.next()?, columns.next()?);
+            flags.contains('E').then_some(names)
+        })
+        .flat_map(|muxers| muxers.split(',').map(str::to_owned))
+        .collect())
+}
+
+pub(super) fn check_format(
+    plan: &Plan,
+    format: Container,
+    muxers: &HashSet<String>,
+    cancel: &AtomicBool,
+) -> Result<Option<video::Declaration>> {
+    let pcm = plan.sources[&plan.clips[0].clip.source].pcm_block != 0;
+    if format == Container::Mp4 && pcm {
+        return Err("24-bit PCM is supported in Matroska and QuickTime".into());
+    }
+    let staging = if pcm {
+        Container::QuickTime
+    } else {
+        Container::Mp4
+    };
+    for required in [format, staging] {
+        if !muxers.contains(required.muxer()) {
+            return Err(format!(
+                "FFmpeg is missing the {} muxer required for this export. Use a build that includes it.",
+                required.label()
+            ));
+        }
+    }
+    let clock = if format == Container::Matroska {
+        1000
+    } else {
+        40
+    };
+    video::select_declaration(plan, clock, cancel)
+        .map_err(|reason| format!("{reason}. Choose another container or adjust the timeline."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::export_as, *};
+    use crate::edit::{Clip, Source};
+    use std::fs;
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4")
+    }
+
+    fn edit(path: PathBuf, rate: Option<Time>) -> Edit {
+        let mut edit = Edit::default();
+        let source = edit.import(Source {
+            path,
+            media: None,
+            problem: None,
+        });
+        edit.sequence.clips.push(Clip {
+            id: 1,
+            source,
+            start: 24_000,
+            end: 48_000,
+        });
+        edit.sequence.manual_rate = rate;
+        edit
+    }
+
+    #[test]
+    fn export_summary_uses_selected_retimed_pictures() {
+        let rate = Time::new(30_000, 1001).unwrap();
+        let edit = edit(fixture(), Some(rate));
+        let cancel = AtomicBool::new(false);
+        let settings = settings(&edit, &cancel).unwrap();
+        let summary = &settings.summary;
+        assert_eq!((summary.width, summary.height), (128, 72));
+        assert_eq!(summary.rate, rate);
+        assert_eq!(summary.duration_us, 800_800);
+        assert_eq!(summary.video, "h264");
+        assert_eq!(summary.audio, None);
+        for format in Container::ALL {
+            assert_eq!(settings.unavailable(format), None);
+        }
+        assert_eq!(
+            settings.preferred_container(None),
+            Some(Container::Matroska)
+        );
+        assert_eq!(
+            settings.preferred_container(Some(Container::Mp4)),
+            Some(Container::Mp4)
+        );
+
+        let plan = plan::prepare(&edit, false, &cancel).unwrap();
+        let muxers = HashSet::from(["matroska".to_owned(), "mp4".to_owned()]);
+        assert!(check_format(&plan, Container::Matroska, &muxers, &cancel).is_ok());
+        assert!(
+            check_format(&plan, Container::QuickTime, &muxers, &cancel)
+                .unwrap_err()
+                .contains("missing the QuickTime (.mov) muxer")
+        );
+    }
+
+    #[test]
+    fn pcm_capabilities_are_shared_by_settings_and_verified_export() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("pcm.mov");
+        let cancel = AtomicBool::new(false);
+        let mut command = media::ffmpeg();
+        command
+            .arg("-i")
+            .arg(fixture())
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "3",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "pcm_s24le",
+                "-video_track_timescale",
+                "24000",
+            ])
+            .arg(&source);
+        media::execute(command, &cancel, 10_000).unwrap();
+        let edit = edit(source, None);
+        let settings = settings(&edit, &cancel).unwrap();
+        assert_eq!(settings.summary.audio.as_deref(), Some("pcm_s24le"));
+        assert_eq!(settings.summary.duration_us, 1_000_000);
+        assert_eq!(
+            settings.preferred_container(Some(Container::Mp4)),
+            Some(Container::Matroska)
+        );
+        assert_eq!(
+            settings.preferred_container(Some(Container::QuickTime)),
+            Some(Container::QuickTime)
+        );
+        let denied = scratch.path().join("output.mp4");
+        let error = export_as(&edit, Container::Mp4, &denied, &cancel)
+            .err()
+            .unwrap();
+        assert_eq!(settings.unavailable(Container::Mp4), Some(error.as_str()));
+        assert!(!denied.exists());
+
+        let target = scratch.path().join("output.MOV");
+        export_as(&edit, Container::QuickTime, &target, &cancel).unwrap();
+        let original = fs::read(&target).unwrap();
+        assert!(!original.is_empty());
+        assert_eq!(
+            export_as(&edit, Container::QuickTime, &target, &cancel)
+                .err()
+                .as_deref(),
+            Some("output already exists")
+        );
+        assert_eq!(fs::read(target).unwrap(), original);
+    }
+
+    #[test]
+    fn save_path_uses_the_selected_container() {
+        let format = Container::Mp4;
+        assert_eq!(
+            format.save_path(Path::new("Cut ü")).unwrap(),
+            Path::new("Cut ü.mp4")
+        );
+        assert_eq!(
+            format.save_path(Path::new("Cut ü.MP4")).unwrap(),
+            Path::new("Cut ü.MP4")
+        );
+        assert!(format.save_path(Path::new("Cut ü.mkv")).is_err());
+        assert!(format.save_path(Path::new("Cut ü.txt")).is_err());
+    }
+}

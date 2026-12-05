@@ -1,5 +1,7 @@
 //! Native editor entry point and renderer startup probe.
 
+mod export_settings;
+
 use crate::{
     APP_ID, Gui, TITLE,
     preview::{Mode, Preview},
@@ -13,10 +15,12 @@ use eframe::{
     Frame,
     egui::{self, Key, Modifiers},
 };
+use export_settings::{ExportAction, ExportSettings};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use spoolcut::{
     edit::{Edit, Source},
-    export, media,
+    export::{self, Container},
+    media,
     mpv::PlayerLibrary,
     process::{self, Result},
     project,
@@ -136,6 +140,10 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                     storage.get_string("timeline_animations").as_deref() != Some("false");
                 editor.timeline.thumbnails =
                     storage.get_string("timeline_thumbnails").as_deref() != Some("false");
+                editor.export_container = storage
+                    .get_string("export_container")
+                    .as_deref()
+                    .and_then(Container::from_extension);
             }
             Ok(Box::new(editor))
         }),
@@ -153,7 +161,6 @@ enum Dialog {
     Open,
     Save,
     Relink(String),
-    Export,
 }
 
 enum Response {
@@ -163,6 +170,8 @@ enum Response {
     Relinked(String, Source),
     Message(String),
     Dialog(Dialog, Vec<PathBuf>),
+    ExportSettings(Result<export::Settings>),
+    ExportPath(Container, Arc<Edit>, Option<PathBuf>),
 }
 
 struct Task {
@@ -189,6 +198,8 @@ pub struct Editor {
     info: bool,
     rate_text: String,
     rate_change: Option<RateChange>,
+    export_settings: Option<ExportSettings>,
+    export_container: Option<Container>,
     validation: Option<Validation>,
     outcome: Outcome,
     startup: bool,
@@ -233,6 +244,8 @@ impl Editor {
             info: false,
             rate_text: String::new(),
             rate_change: None,
+            export_settings: None,
+            export_container: None,
             validation,
             outcome,
             startup,
@@ -307,8 +320,23 @@ impl Editor {
         let task = self.task.take().unwrap();
         let _ = task.worker.join();
         match response {
-            Err(message) | Ok(Response::Message(message)) => self.session.status = message,
+            Err(message) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.ready(Err(message), self.export_container);
+                    self.session.status.clear();
+                } else {
+                    self.session.status = message;
+                }
+            }
+            Ok(Response::Message(message)) => self.session.status = message,
             Ok(Response::Dialog(dialog, paths)) => self.handle_dialog(dialog, paths),
+            Ok(Response::ExportSettings(result)) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.ready(result, self.export_container);
+                    self.session.status.clear();
+                }
+            }
+            Ok(Response::ExportPath(format, edit, path)) => self.export_to_path(format, edit, path),
             Ok(Response::Opened(edit, path)) => {
                 self.project_path = Some(path);
                 self.timeline.cancel();
@@ -429,17 +457,6 @@ impl Editor {
                     inspect_source(&path, cancel).map(|source| Response::Relinked(id, source))
                 });
             }
-            Dialog::Export => {
-                self.session.refresh_missing_media(&self.preview.player);
-                if !self.can_export() {
-                    return;
-                }
-                let edit = self.snapshot();
-                self.start_task("Verifying stream-copy export…", false, move |cancel| {
-                    export::export(&edit, &path, cancel)
-                        .map(|value| Response::Message(value.message))
-                });
-            }
         }
     }
 
@@ -455,17 +472,6 @@ impl Editor {
     }
 
     fn dialog(&mut self, dialog: Dialog) {
-        if matches!(dialog, Dialog::Export) && !self.can_export() {
-            return;
-        }
-        let pcm = self
-            .session
-            .edit
-            .sequence
-            .clips
-            .first()
-            .and_then(|clip| self.session.edit.sources[&clip.source].media.as_ref())
-            .is_some_and(|media| media.audio.as_deref() == Some("pcm_s24le"));
         self.start_task("Waiting for file dialog…", true, move |_| {
             let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
             let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
@@ -490,20 +496,6 @@ impl Editor {
                     .pick_file()
                     .into_iter()
                     .collect(),
-                Dialog::Export => {
-                    let mut dialog = rfd::FileDialog::new()
-                        .set_title("Export Video")
-                        .add_filter("Matroska video", &["mkv"])
-                        .add_filter("QuickTime video", &["mov"]);
-                    if !pcm {
-                        dialog = dialog.add_filter("MP4 video", &["mp4"]);
-                    }
-                    dialog
-                        .set_file_name("SpoolCut-export.mkv")
-                        .save_file()
-                        .into_iter()
-                        .collect()
-                }
             };
             Ok(Response::Dialog(dialog, paths))
         });
@@ -511,6 +503,75 @@ impl Editor {
 
     fn can_export(&self) -> bool {
         !self.session.missing_media && !self.session.spans.is_empty()
+    }
+
+    fn open_export_settings(&mut self) {
+        if !self.can_export() || self.busy() || self.dialog_active() {
+            return;
+        }
+        let edit = Arc::new(self.snapshot());
+        let snapshot = edit.clone();
+        self.start_task("Checking export formats…", false, move |cancel| {
+            Ok(Response::ExportSettings(export::settings(
+                &snapshot, cancel,
+            )))
+        });
+        if self.busy() {
+            self.export_settings = Some(ExportSettings::new(edit));
+        }
+    }
+
+    fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
+        let Some(action) = self
+            .export_settings
+            .as_mut()
+            .and_then(|settings| settings.show(ctx))
+        else {
+            return;
+        };
+        let settings = self.export_settings.take().unwrap();
+        match action {
+            ExportAction::Cancel => {
+                if let Some(task) = &self.task {
+                    task.cancel.store(true, Ordering::Relaxed);
+                }
+                self.session.status = "Export cancelled".into();
+            }
+            ExportAction::Continue(format) => {
+                self.export_container = Some(format);
+                let extension = format.extension();
+                let picker = rfd::FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Save Export As")
+                    .add_filter(format.label(), &[extension])
+                    .set_file_name(format!("SpoolCut-export.{extension}"));
+                self.start_task("Waiting for file dialog…", true, move |_| {
+                    Ok(Response::ExportPath(
+                        format,
+                        settings.edit,
+                        picker.save_file(),
+                    ))
+                });
+            }
+        }
+    }
+
+    fn export_to_path(&mut self, format: Container, edit: Arc<Edit>, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            self.session.status = "Export cancelled".into();
+            return;
+        };
+        self.start_task("Verifying stream-copy export…", false, move |cancel| {
+            let target = format.save_path(&path)?;
+            export::export_as(&edit, format, &target, cancel)
+                .map(|value| Response::Message(value.message))
+        });
+    }
+
+    fn dialog_active(&self) -> bool {
+        self.rate_change.is_some()
+            || self.export_settings.is_some()
+            || self.task.as_ref().is_some_and(|task| task.dialog)
     }
 
     pub fn edit_result(&mut self, result: Result<()>) {
@@ -655,8 +716,7 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.rate_change.is_some()
-            || self.task.as_ref().is_some_and(|task| task.dialog)
+        if self.dialog_active()
             || self.timeline.interacting()
             || egui::DragAndDrop::has_payload_of_type::<BinDrag>(ctx)
         {
@@ -748,13 +808,21 @@ impl Editor {
                     ("Import Media…", Dialog::Import),
                     ("Open Project…", Dialog::Open),
                     ("Save Copy…", Dialog::Save),
-                    ("Export Video…", Dialog::Export),
                 ] {
-                    let enabled = !matches!(action, Dialog::Export) || self.can_export();
-                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    if ui.button(label).clicked() {
                         ui.close();
                         self.dialog(action);
                     }
+                }
+                if ui
+                    .add_enabled(
+                        self.can_export() && !self.busy(),
+                        egui::Button::new("Export Video…"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_export_settings();
                 }
             });
             ui.menu_button("Edit", |ui| {
@@ -815,10 +883,13 @@ impl Editor {
             }
             ui.separator();
             if ui
-                .add_enabled(self.can_export(), egui::Button::new("Export…"))
+                .add_enabled(
+                    self.can_export() && !self.busy(),
+                    egui::Button::new("Export…"),
+                )
                 .clicked()
             {
-                self.dialog(Dialog::Export);
+                self.open_export_settings();
             }
         });
     }
@@ -1098,18 +1169,25 @@ impl eframe::App for Editor {
         if !self.diagnostics {
             storage.set_string("timeline_animations", self.timeline.animations.to_string());
             storage.set_string("timeline_thumbnails", self.timeline.thumbnails.to_string());
+            if let Some(format) = self.export_container {
+                storage.set_string("export_container", format.extension().to_owned());
+            }
         }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
         #[cfg(target_os = "linux")]
-        if let Some(receiver) = &mut self.wayland_drop {
+        if let Some(result) = self
+            .wayland_drop
+            .as_mut()
+            .map(|receiver| receiver.receive())
+        {
             // winit reads the display socket. The auxiliary event queue
             // needs dispatch even when a drag generates no winit events.
             ctx.request_repaint_after(Duration::from_millis(125));
-            match receiver.receive() {
-                Ok(paths) if self.rate_change.is_none() => self.import_media(paths, true),
+            match result {
+                Ok(paths) if !self.dialog_active() => self.import_media(paths, true),
                 Ok(_) => {}
                 Err(error) => self.session.status = error,
             }
@@ -1143,7 +1221,7 @@ impl eframe::App for Editor {
                 .map(|f| f.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        if self.rate_change.is_none() {
+        if !self.dialog_active() {
             self.import_media(dropped, true);
         }
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
@@ -1156,9 +1234,7 @@ impl eframe::App for Editor {
             .show(ui, |ui| {
                 self.timeline_controls(ui);
                 let busy = self.busy();
-                let editing = self.rate_change.is_none()
-                    && !self.info
-                    && !self.task.as_ref().is_some_and(|task| task.dialog);
+                let editing = !self.dialog_active() && !self.info;
                 self.timeline
                     .show(ui, &mut self.session, &self.preview.player, editing, busy);
             });
@@ -1170,6 +1246,7 @@ impl eframe::App for Editor {
             .show(ui, |ui| self.bin(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
         self.confirm_rate(&ctx);
+        self.show_export_settings(&ctx, frame);
 
         if self.info {
             let revision = crate::system::build_revision().map_or_else(String::new, |revision| {

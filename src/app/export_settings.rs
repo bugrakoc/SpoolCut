@@ -1,0 +1,247 @@
+use eframe::egui;
+use spoolcut::{
+    edit::Edit,
+    export::{Container, Settings, Summary},
+    process::Result,
+};
+use std::sync::Arc;
+
+pub(super) enum ExportAction {
+    Cancel,
+    Continue(Container),
+}
+
+pub(super) struct ExportSettings {
+    pub edit: Arc<Edit>,
+    options: Option<Result<Settings>>,
+    selected: Option<Container>,
+}
+
+impl ExportSettings {
+    pub fn new(edit: Arc<Edit>) -> Self {
+        Self {
+            edit,
+            options: None,
+            selected: None,
+        }
+    }
+
+    pub fn ready(&mut self, result: Result<Settings>, remembered: Option<Container>) {
+        self.selected = result
+            .as_ref()
+            .ok()
+            .and_then(|settings| settings.preferred_container(remembered));
+        self.options = Some(result);
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<ExportAction> {
+        let modal = egui::Modal::new(egui::Id::unique("export-settings")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading("Export Settings");
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(ctx.content_rect().height() * 0.70)
+                .auto_shrink([false, true])
+                .show(ui, |ui| match &self.options {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Checking export formats…");
+                        });
+                    }
+                    Some(Err(reason)) => {
+                        ui.strong("The timeline cannot be exported");
+                        ui.label(reason);
+                    }
+                    Some(Ok(settings)) => {
+                        ui.strong("Container");
+                        for format in Container::ALL {
+                            let reason = settings.unavailable(format);
+                            let radio = egui::RadioButton::new(
+                                self.selected == Some(format),
+                                format.label(),
+                            );
+                            if ui.add_enabled(reason.is_none(), radio).clicked() {
+                                self.selected = Some(format);
+                            }
+                            if let Some(reason) = reason {
+                                ui.indent(format.extension(), |ui| ui.label(reason));
+                            }
+                        }
+                        ui.separator();
+                        output_summary(ui, &settings.summary);
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    Some(ExportAction::Cancel)
+                } else if ui
+                    .add_enabled(
+                        self.selected.is_some(),
+                        egui::Button::new("Continue to Save As…"),
+                    )
+                    .clicked()
+                {
+                    self.selected.map(ExportAction::Continue)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+        if modal.should_close() {
+            Some(ExportAction::Cancel)
+        } else {
+            modal.inner
+        }
+    }
+}
+
+fn output_summary(ui: &mut egui::Ui, summary: &Summary) {
+    egui::Grid::new("export-summary").show(ui, |ui| {
+        let mut row = |name, value: &str| {
+            ui.label(name);
+            ui.label(value);
+            ui.end_row();
+        };
+        row(
+            "Resolution",
+            &format!("{} × {}", summary.width, summary.height),
+        );
+        row("Timeline FPS", &summary.rate.to_string());
+        row("Video", &format!("{} · Stream copy", codec(&summary.video)));
+        let audio = summary.audio.as_deref().map_or_else(
+            || "None (video only)".to_owned(),
+            |audio| format!("{} · Stream copy", codec(audio)),
+        );
+        row("Audio", &audio);
+        let seconds = summary.duration_us / 1_000_000;
+        let micros = summary.duration_us % 1_000_000;
+        row("Duration", &format!("{seconds}.{micros:06} s"));
+    });
+}
+
+fn codec(codec: &str) -> &str {
+    match codec {
+        "h264" => "H.264 (AVC)",
+        "hevc" => "HEVC",
+        "aac" => "AAC-LC",
+        "pcm_s24le" => "24-bit PCM",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, RawInput, accesskit};
+    use spoolcut::{edit::Clip, edit::Source, export, timing::Time};
+    use std::{path::Path, sync::atomic::AtomicBool};
+
+    #[test]
+    fn modal_gates_continue_and_supports_cancel_and_format_selection() {
+        let mut edit = Edit::default();
+        let source = edit.import(Source {
+            path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4"),
+            media: None,
+            problem: None,
+        });
+        edit.sequence.clips.push(Clip {
+            id: 1,
+            source,
+            start: 0,
+            end: 24_000,
+        });
+        edit.sequence.manual_rate = Time::new(30_000, 1001);
+        let mut modal = ExportSettings::new(Arc::new(edit));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+
+        frame(&ctx, &mut modal, vec![]);
+        let (_, loading) = frame(&ctx, &mut modal, vec![]);
+        let (_, continue_button) = control(&loading, "Continue to Save As…");
+        assert!(continue_button.is_disabled());
+
+        let options = export::settings(&modal.edit, &AtomicBool::new(false));
+        modal.ready(options, Some(Container::QuickTime));
+        let (_, ready) = frame(&ctx, &mut modal, vec![]);
+        for label in [
+            "Export Settings",
+            "128 × 72",
+            "30000/1001",
+            "H.264 (AVC) · Stream copy",
+            "None (video only)",
+            "0.800800 s",
+        ] {
+            control(&ready, label);
+        }
+        assert_eq!(modal.selected, Some(Container::QuickTime));
+
+        let (mp4, _) = control(&ready, "MP4 (.mp4)");
+        frame(&ctx, &mut modal, vec![click(mp4)]);
+        assert_eq!(modal.selected, Some(Container::Mp4));
+        let (proceed, proceed_button) = control(&ready, "Continue to Save As…");
+        assert!(!proceed_button.is_disabled());
+        let (action, _) = frame(&ctx, &mut modal, vec![click(proceed)]);
+        assert!(matches!(
+            action,
+            Some(ExportAction::Continue(Container::Mp4))
+        ));
+
+        let (cancel, _) = control(&ready, "Cancel");
+        let (action, _) = frame(&ctx, &mut modal, vec![click(cancel)]);
+        assert!(matches!(action, Some(ExportAction::Cancel)));
+        let (action, _) = frame(
+            &ctx,
+            &mut modal,
+            vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(matches!(action, Some(ExportAction::Cancel)));
+        assert_eq!(modal.edit.sequence.clips[0].end, 24_000);
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        settings: &mut ExportSettings,
+        events: Vec<Event>,
+    ) -> (Option<ExportAction>, accesskit::TreeUpdate) {
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut action = None;
+        let mut output = ctx.run_pass(input, |ctx| action = settings.show(ctx));
+        output.textures_delta.clear();
+        (action, output.platform_output.accesskit_update.unwrap())
+    }
+
+    fn control<'a>(
+        tree: &'a accesskit::TreeUpdate,
+        label: &str,
+    ) -> (accesskit::NodeId, &'a accesskit::Node) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, node)| {
+                [node.label(), node.value()]
+                    .contains(&Some(label))
+                    .then_some((*id, node))
+            })
+            .unwrap_or_else(|| panic!("Missing {label:?} in export settings"))
+    }
+
+    fn click(target: accesskit::NodeId) -> Event {
+        Event::AccessKitActionRequest(accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: target,
+            data: None,
+        })
+    }
+}

@@ -40,7 +40,12 @@ projects migrate when all clips agree on one timeline FPS. Relative
 source paths resolve from the project file. If a referenced source is
 missing, relink it or remove its clips to resume playback and export.
 
-Choose **Export Video** for verified stream copy to MKV, MP4 or MOV.
+Choose **Export…** to open Export Settings. The dialog shows the planned
+resolution, exact timeline FPS, duration and retained streams. Choose an
+available MKV, MP4 or MOV container and select **Continue to Save As…**.
+SpoolCut remembers the confirmed container and defaults to an available
+format when that choice is incompatible with the timeline. The save picker
+uses the chosen extension, and export protects existing files.
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
 support mono or stereo 24-bit PCM. Compatible video-only footage can
 conform to the timeline rate between 0.4× and 2×, with codec level or
@@ -95,6 +100,12 @@ on an isolated Linux X11 display. This requires Xvfb and xdotool.
 xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py \
   target/release/spoolcut-desktop fixtures
 ```
+
+The export settings checks run with `cargo test --locked` on Linux and
+Windows. The native desktop check opens `fixtures/avc-aac-ntsc.mp4` and
+`fixtures/hevc-pcm.mov` in separate timelines. It checks that MP4 is available
+for AAC and disabled for PCM, that the picker uses the selected extension,
+and that cancelling either dialog leaves the project and destination unchanged.
 
 ## Rendering and diagnostics
 

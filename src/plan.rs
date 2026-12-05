@@ -53,7 +53,8 @@ pub fn inspect(path: &std::path::Path, cancel: &AtomicBool) -> Result<Value> {
 }
 
 pub fn plan(edit: &Edit, cancel: &AtomicBool) -> Result<Value> {
-    let plan = prepare(edit, false, 0, cancel)?;
+    let mut plan = prepare(edit, false, cancel)?;
+    plan.declaration = video::select_declaration(&plan, 0, cancel)?;
     let clips = plan
         .clips
         .iter()
@@ -104,7 +105,7 @@ impl Plan {
     }
 }
 
-pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool) -> Result<Plan> {
+pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<Plan> {
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
     }
@@ -122,6 +123,9 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
             .ok_or_else(|| format!("unknown source {}", clip.source))?;
         let mut index = media::read(&source.path, hashes, cancel)
             .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
+        if let Some(media) = &source.media {
+            media.check_indexed_source(&source.path)?;
+        }
         if let Some(reason) = &index.info.preview_only {
             return Err(format!("inspecting {}: {reason}", source.path.display()));
         }
@@ -188,7 +192,6 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
             .ok_or(CLOCK_ERROR)?;
         plan.clips.push(planned);
     }
-    plan.declaration = video::select_declaration(&plan, clock, cancel)?;
     Ok(plan)
 }
 
