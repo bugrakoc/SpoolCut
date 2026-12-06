@@ -3,9 +3,11 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. SpoolCut 0.6.1 has been released. The next planned feature
-  milestone is 0.7.0; begin implementation only on maintainer instruction.
-  Retain outstanding 0.6.1 qualification checks and address regressions as needed.
+  roadmap. SpoolCut 0.6.1 remains the published stable release. The 0.7.0-rc.1
+  candidate is prepared for qualification; the approved integrated-audit
+  fixes belong to 0.7.0-rc.2. Begin corrective implementation only on
+  maintainer instruction. Retain outstanding qualification checks and
+  address regressions as needed.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active

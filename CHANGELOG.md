@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0-rc.1
+
+- Added a magnetic timeline with live insertion, reordering, ripple trimming,
+  edge autoscroll, snap feedback and cancellable gestures with single-step undo.
+- Added asynchronous video thumbnails with bounded caches and worker concurrency,
+  including visibility and decorative animation controls.
+- Expanded verified video-only timing compatibility across CFR/VFR and
+  supported containers, including recovery of missing ISO sample decode
+  timestamps when independently validated.
+- Added Export Settings before Save As, with a read-only output summary,
+  compatible container selection and actionable disabled-format reasons.
+- Kept video and audio stream-copy-only, exact source cuts and rational
+  timeline rates, with independent staged-output verification.
+
+This is a release candidate, not the stable 0.7.0 release. See the
+[rc.1 notes](docs/RELEASE_NOTES_0.7.0-rc.1.md) for qualification evidence
+and known limitations; follow-up hardening is scheduled for rc.2.
+
 ## 0.6.1
 
 - Migrated the desktop editor and CLI to Rust and egui while keeping libmpv,

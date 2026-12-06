@@ -473,6 +473,30 @@ FFmpeg 7 and with FFmpeg 9 remuxing and probing.
   Phase B timing work, and the Phase C export settings dialog are required
   for 0.7.0 acceptance.
 
+#### 0.7.0-rc.1 preparation and evidence
+
+- [x] Integrated Phases A, B and C; completed the read-only source audit
+  and scheduled its follow-up findings with maintainer approval.
+- [x] Record the pre-candidate qualification of revision
+  `69f9f4d4f48e6c14fbbe9ca95a83ad8487d02d59`: Fedora workstation
+  maintainer acceptance, Fedora isolated X11 thumbnail and POSIX timing
+  qualification, and Windows 11 QEMU validation (17 CLI regression
+  cases, original DJI Action 4 footage and native editing/export
+  workflows). Native Windows bin insertion passed maintainer testing.
+  The tested package still reported 0.6.1; this is not qualification of
+  the newly versioned candidate.
+- [x] Set candidate package version and lockfile to 0.7.0-rc.1 and
+  prepare [candidate notes](docs/RELEASE_NOTES_0.7.0-rc.1.md).
+- [ ] Run the existing Linux and Windows CI/package workflow on the
+  exact versioned candidate revision. Record artifact identity and
+  checksums, verify the packages, and obtain maintainer acceptance.
+- [ ] Keep release tagging and publication separate from preparation;
+  obtain explicit maintainer approval before either.
+
+The remaining native, hardware and performance qualification checks
+above still apply. Known audit findings are not resolved by the rc.1
+version bump.
+
 ### Release-candidate hardening — 0.7.0-rc.2
 
 The currently qualified implementation may proceed to 0.7.0-rc.1.

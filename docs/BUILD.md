@@ -1,11 +1,11 @@
 # SpoolCut Rust + egui
 
-This is the SpoolCut 0.6.1 Rust + egui editor. It targets native X11,
+This is the SpoolCut 0.7.0-rc.1 Rust + egui editor. It targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.6.1 roadmap](../ROADMAP.md#061--rust-migration-desktop-parity-and-stabilization)
+See the [0.7.0 roadmap](../ROADMAP.md#070--interactive-timeline-and-broader-timing-compatibility)
 for qualification progress.
 
 ```sh

@@ -14,6 +14,12 @@ preserved on the [`cpp-qt` branch](https://github.com/bugrakoc/SpoolCut/tree/cpp
 and under the `v0.6.0` tag. The `main` branch is the active Rust implementation.
 See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 
+The development branch prepares **0.7.0-rc.1**, with a magnetic timeline,
+video thumbnails, broader verified timing compatibility and an initial
+Export Settings dialog. See the [candidate notes](docs/RELEASE_NOTES_0.7.0-rc.1.md)
+for scope, qualification and known limitations. The stable download
+below remains 0.6.1 until a later release is approved and published.
+
 > **Help test SpoolCut 0.6.1.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
@@ -59,7 +65,9 @@ cropped into two compatible test clips.
 
 1. Import MKV, MP4 or MOV files. Drag a bin item to the timeline or double-click
    it to append it. Drag clip bodies to reorder them and drag their edges to
-   trim. SpoolCut keeps the timeline gapless.
+   trim. In the 0.7.0 candidate, magnetic insertion and ripple trimming show
+   the proposed arrangement before committing the edit; Escape cancels
+   the gesture. SpoolCut keeps the timeline gapless.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
    frame. Scroll to pan, use **−**, **+**, or Ctrl+scroll to zoom, and click
    **Fit** to show the whole sequence.
@@ -71,7 +79,8 @@ cropped into two compatible test clips.
    it in the bin and choose **Relink source**. SpoolCut checks the existing
    cuts against the replacement before restoring playback.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   The format picker explains disabled options. The status bar shows
+   In the 0.7.0 candidate, Export Settings shows the output summary and
+   explains disabled formats before **Continue to Save As**. The status bar shows
    planning, copying, joining and verification. **Cancel operation** stops
    the active export or media inspection. In 0.4.x, use **Export Matroska**.
 
