@@ -487,9 +487,13 @@ FFmpeg 7 and with FFmpeg 9 remuxing and probing.
   the newly versioned candidate.
 - [x] Set candidate package version and lockfile to 0.7.0-rc.1 and
   prepare [candidate notes](docs/RELEASE_NOTES_0.7.0-rc.1.md).
-- [ ] Run the existing Linux and Windows CI/package workflow on the
-  exact versioned candidate revision. Record artifact identity and
-  checksums, verify the packages, and obtain maintainer acceptance.
+- [x] Linux and Windows candidate CI/package jobs passed in
+  [run 47635107117](https://github.com/bugrakoc/SpoolCut/actions/runs/47635107117)
+  for rc.1 head `ffdda7006e83466a050d53608e6ceee26d3c196d`.
+  Record artifact identities in the rc.1 notes. On 2026-12-06 the maintainer
+  reported testing and accepting the rc.1 packages. No publication approval
+  is implied; independent local checksum/revision inspection is not
+  claimed by this documentation update.
 - [ ] Keep release tagging and publication separate from preparation;
   obtain explicit maintainer approval before either.
 
@@ -499,9 +503,13 @@ version bump.
 
 ### Release-candidate hardening — 0.7.0-rc.2
 
-The currently qualified implementation may proceed to 0.7.0-rc.1.
-The following approved integrated-audit findings must be resolved and
-qualified in 0.7.0-rc.2 before the stable 0.7.0 release:
+The maintainer has accepted rc.1. The five approved corrective
+implementations and their regression tests are present at
+[`fdb3743`](https://github.com/bugrakoc/SpoolCut/commit/fdb3743b9e85954a726263847e19ad2cd9438941),
+with the maintainer-authorized 0.7.0-rc.2 version bump. All five targeted
+regression tests passed on Linux and Windows. Keep the following closure
+checklist open until independent review and targeted native qualification
+establish that the findings are resolved:
 
 - [ ] M-01: Sample thumbnails using the authoritative conformed timeline
   clock, including quantized CFR source timestamps. Add a regression
@@ -519,13 +527,39 @@ qualified in 0.7.0-rc.2 before the stable 0.7.0 release:
   pending state and allow controlled worker recreation. Retain bounded
   concurrency, cache limits and cancellation.
 
-Add deterministic regression coverage for each correction, rerun the
-existing Rust and packaged lossless suites on Linux and Windows, and
-qualify the affected native workflows. Review the corrective diff and
-obtain maintainer approval before the stable release. Do not expand
-media scope or relax lossless safety checks during this hardening pass.
+#### 0.7.0-rc.2 preparation and evidence
 
-- [ ] M-04 (documentation only before stable 0.7.0): Explain that a
+- [x] Implement the five approved corrections, add deterministic regression
+  coverage and set the manifest and lockfile version to 0.7.0-rc.2.
+- [x] Linux and Windows CI/package jobs passed in
+  [run 47636945864](https://github.com/bugrakoc/SpoolCut/actions/runs/47636945864).
+  The tested PR merge commit `af5d1df8716b3f707d611439edf7f7f2b164c8ad`
+  has the same Git tree as corrective head `fdb3743`. Linux passed 42 Rust
+  tests in each feature configuration; Windows passed 41. Both passed
+  the five targeted regressions, packaged stream-copy suites, Qt 0.6.0
+  parity and package checksum checks. Linux also passed the extended
+  X11 timeline regression. Candidate packages and matching source
+  archives were generated.
+- [x] Record candidate scope, artifact provenance, evidence and remaining
+  gates in the [rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md).
+- [ ] Obtain the development-laptop qualification report if available.
+  Its local checks are not assumed to have passed; independently verified
+  CI evidence is recorded separately.
+- [ ] Conduct a focused independent source review of the corrective diff
+  from rc.1 to rc.2, including regressions, preview/source identity,
+  cached validation, unresolved-project repair, worker lifetime and
+  lossless export invariants.
+- [ ] Verify the downloaded rc.2 packages and embedded source revision;
+  qualify affected native workflows on Linux and Windows and obtain
+  maintainer acceptance of rc.2.
+- [ ] Resolve any remaining release-blocking findings and complete the
+  applicable integrated qualification gates before stable release.
+
+Do not expand media scope or relax lossless safety checks during this
+hardening pass. Keep PR #12 unmerged and do not tag or publish without
+explicit maintainer approval.
+
+- [x] M-04 (documentation only before stable 0.7.0; see rc.1 and rc.2 notes): Explain that a
   source whose full insertable interval fails timing or packet-coverage
   validation may contain individually safe subintervals that cannot yet
   be selected through the media-bin insertion workflow. Keep rejection

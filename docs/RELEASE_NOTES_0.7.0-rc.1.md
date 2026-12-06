@@ -48,9 +48,26 @@ The maintainer accepted the implementation on Fedora KDE with an RTX
   The maintainer manually confirmed media-bin drag insertion.
   Software rendering and muted playback were used for automation.
 
-These results are not a CI or native acceptance result for a newly
-versioned rc.1 package. Rebuild and rerun the existing package workflow
-on the exact candidate commit; verify artifact checksums and revision.
+These pre-version results are distinct from the subsequent rc.1 build.
+
+## Versioned candidate qualification
+
+The Linux and Windows jobs passed for rc.1 head
+`ffdda7006e83466a050d53608e6ceee26d3c196d` in
+[run 47635107117](https://github.com/bugrakoc/SpoolCut/actions/runs/47635107117).
+On 2026-12-06 the maintainer reported testing and accepting the rc.1
+packages. This is acceptance of that candidate, not approval to publish
+a release or acceptance of rc.2.
+
+| CI artifact | GitHub artifact archive SHA-256 |
+| --- | --- |
+| [Linux](https://github.com/bugrakoc/SpoolCut/actions/runs/47635107117/artifacts/15981509474) | `671d41068dc593f14a0f7525b49d64caca0c17b0615eb3fa15189d4bc028e635` |
+| [Windows](https://github.com/bugrakoc/SpoolCut/actions/runs/47635107117/artifacts/15982246388) | `c54ed24794c85c081ffa66af1027aac3cc3bf79e380f0b51ac1b2cb42a8b3a9f` |
+
+These are GitHub-reported outer artifact digests, not independently
+computed checksums of the inner packages. Matching source archives
+were also generated. The rc.2 corrective implementation is described
+in the [rc.2 notes](RELEASE_NOTES_0.7.0-rc.2.md).
 
 ## Known limitations and release gates
 

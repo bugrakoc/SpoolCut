@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0-rc.2
+
+- Sample timeline thumbnails at exact conformed timeline positions,
+  including CFR sources with quantized presentation timestamps (M-01).
+- Cancel pending thumbnail work and join its worker during normal exit;
+  handle unexpected worker disconnection with bounded restart backoff
+  (M-02, L-01).
+- Reuse cached selected-interval validation across committed edit and
+  project-resolution paths, including paste, rate changes and relink,
+  while retaining unresolved-project repair and export-time checks (M-03).
+- Detect same-path source replacements at operation boundaries and on
+  periodic refresh; mark changed media unresolved, stop stale preview use
+  and require explicit relinking (M-05).
+- Add targeted timing, child-process, worker-recovery, edit-validation
+  and source-replacement regressions.
+
+The corrective implementation and version bump are complete, and Linux
+and Windows CI passed. Independent corrective review, native qualification
+and rc.2 maintainer acceptance are pending. See the
+[rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md).
+
 ## 0.7.0-rc.1
 
 - Added a magnetic timeline with live insertion, reordering, ripple trimming,

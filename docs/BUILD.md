@@ -1,6 +1,6 @@
 # SpoolCut Rust + egui
 
-This is the SpoolCut 0.7.0-rc.1 Rust + egui editor. It targets native X11,
+This is the SpoolCut 0.7.0-rc.2 Rust + egui editor. It targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
