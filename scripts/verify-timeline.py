@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -28,6 +29,8 @@ def verify(executable, fixtures, xdotool):
     with tempfile.TemporaryDirectory(prefix="spoolcut-timeline-") as directory:
         scratch = Path(directory)
         project = scratch / "Timeline.spoolcut.json"
+        source_a = scratch / "source-a.mp4"
+        shutil.copyfile(root / "tests/media/export-a.mp4", source_a)
         initial = [
             {"source": "a", "in_pts": 0, "out_pts": 72000},
             {"source": "b", "in_pts": 24000, "out_pts": 72000},
@@ -36,7 +39,7 @@ def verify(executable, fixtures, xdotool):
         project.write_text(json.dumps({
             "timeline_fps": {"mode": "automatic", "rate": "24/1"},
             "sources": {
-                "a": str(root / "tests/media/export-a.mp4"),
+                "a": str(source_a),
                 "b": str(root / "tests/media/export-b.mp4"),
                 "missing": str(scratch / "missing.mp4"),
                 "pcm": str(fixtures / "hevc-pcm.mov"),
@@ -177,6 +180,27 @@ def verify(executable, fixtures, xdotool):
             time.sleep(0.8)
             release()
             check(reordered, "edge autoscroll tracks the pointer at fixed zoom")
+
+            # Replace a timeline source without making the path disappear.
+            # A native play request must no longer display cached media.
+            def blank_preview():
+                return all(pixel & 0xFFFFFF == 0 for pixel in pixels(330, 105, 240, 140))
+
+            eventually(lambda: not blank_preview(), "preview visible before replacement")
+            original = scratch / "original.mp4"
+            replacement = scratch / "replacement.mp4"
+            os.link(source_a, original)
+            shutil.copyfile(root / "tests/media/export-b.mp4", replacement)
+            os.replace(replacement, source_a)
+            command("key", "space")
+            eventually(blank_preview, "preview rejected the replaced source")
+            check(reordered, "same-path replacement preserves committed cuts")
+
+            os.replace(original, source_a)
+            command("key", "space")
+            time.sleep(2.2)  # Allow a source refresh after restoring the original inode.
+            assert blank_preview(), "changed source resumed without relinking"
+            check(reordered, "restored source still requires relinking")
         except Exception:
             print(log.read_text(errors="replace"), flush=True)
             raise

@@ -121,10 +121,13 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
             .sources
             .get(&clip.source)
             .ok_or_else(|| format!("unknown source {}", clip.source))?;
+        if source.media.is_some() {
+            source.available()?;
+        }
         let mut index = media::read(&source.path, hashes, cancel)
             .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
         if let Some(media) = &source.media {
-            media.check_indexed_source(&source.path)?;
+            media.check_source(&source.path)?;
         }
         if let Some(reason) = &index.info.preview_only {
             return Err(format!("inspecting {}: {reason}", source.path.display()));
@@ -138,11 +141,11 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
         }
         inspected.insert(
             clip.source.clone(),
-            Source {
-                path: source.path.clone(),
-                media: Some(Arc::new(index.info.clone())),
-                problem: None,
-            },
+            Source::new(
+                source.path.clone(),
+                Some(Arc::new(index.info.clone())),
+                None,
+            ),
         );
         sources.insert(clip.source.clone(), index);
     }

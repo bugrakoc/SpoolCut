@@ -161,24 +161,6 @@ impl Layout<'_> {
 
 impl Proposal {
     pub fn commit(self, edit: &mut Edit, source: Option<&str>) -> Result<bool, String> {
-        use crate::session::MISSING_MEDIA;
-
-        if edit.has_missing_timeline_media() {
-            return Err(MISSING_MEDIA.into());
-        }
-        let mut checked = std::collections::HashSet::new();
-        for id in edit
-            .sequence
-            .clips
-            .iter()
-            .map(|clip| clip.source.as_str())
-            .chain(source)
-        {
-            if checked.insert(id) {
-                let source = edit.sources.get(id).ok_or("Unknown clip source")?;
-                source.available()?.check_indexed_source(&source.path)?;
-            }
-        }
         match self {
             Self::Move { from, to } if from != to => {
                 edit.reorder(from, to + usize::from(to > from))?
@@ -216,11 +198,7 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
         let info = media::inspect(&path, &AtomicBool::new(false)).unwrap();
-        let source = edit.import(Source {
-            path,
-            media: Some(Arc::new(info)),
-            problem: None,
-        });
+        let source = edit.import(Source::new(path, Some(Arc::new(info)), None));
         edit.insert(&source, 0).unwrap();
         edit.insert(&source, 1).unwrap();
         edit.trim(1, true, 24_000).unwrap();

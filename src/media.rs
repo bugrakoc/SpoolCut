@@ -1,3 +1,5 @@
+//! Local media inspection, source identity and source-to-timeline clocks.
+
 use crate::{
     process::{self, Result},
     timing::Time,
@@ -30,19 +32,22 @@ pub struct Media {
     pub boundaries: Vec<i64>,
     pub cfr: bool,
     pub preview_only: Option<String>,
+    pub(crate) identity: Option<SourceIdentity>,
     pub(crate) details: Option<Arc<Details>>,
 }
 
 impl Media {
     pub fn indexed_video(&self) -> Option<(&SourceIdentity, usize)> {
         let details = self.details.as_ref()?;
-        Some((&details.identity, details.video.index))
+        Some((self.identity.as_ref()?, details.video.index))
     }
 
-    pub fn check_indexed_source(&self, path: &Path) -> Result<()> {
+    /// Check the file inspected for this media, including preview-only files.
+    pub fn check_source(&self, path: &Path) -> Result<()> {
         if self
-            .indexed_video()
-            .is_some_and(|(identity, _)| !identity.matches(path))
+            .identity
+            .as_ref()
+            .is_some_and(|identity| !identity.matches(path))
         {
             return Err(format!(
                 "Source changed or was replaced. Relink {}",
@@ -320,7 +325,6 @@ pub(crate) struct Details {
     pub audio: Option<Stream>,
     pub header: Option<Arc<crate::video::Video>>,
     pub retime_problem: Option<String>,
-    identity: SourceIdentity,
     pub edit_cuts: Option<crate::plan::EditCuts>,
 }
 
@@ -472,7 +476,6 @@ impl Index {
             audio: self.audio.clone(),
             header: self.video_header.clone(),
             retime_problem: self.retime_problem.clone(),
-            identity: self.identity.clone(),
             edit_cuts,
         }));
         Ok(())
@@ -557,6 +560,7 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
             boundaries: Vec::new(),
             cfr: timing == Timing::Constant,
             preview_only: None,
+            identity: Some(identity.clone()),
             details: None,
         },
         timing,

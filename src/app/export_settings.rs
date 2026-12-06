@@ -142,11 +142,11 @@ mod tests {
     #[test]
     fn modal_gates_continue_and_supports_cancel_and_format_selection() {
         let mut edit = Edit::default();
-        let source = edit.import(Source {
-            path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4"),
-            media: None,
-            problem: None,
-        });
+        let source = edit.import(Source::new(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4"),
+            None,
+            None,
+        ));
         edit.sequence.clips.push(Clip {
             id: 1,
             source,

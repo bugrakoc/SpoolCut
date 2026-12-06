@@ -209,19 +209,19 @@ fn h264_aac_project_and_cli() {
     fs::rename(&old_source, &moved_source).unwrap();
     let mut missing = project::open(&copy, &cancel).expect("open a project with missing media");
     assert!(missing.sources["camera"].media.is_none());
-    let bad = spoolcut::edit::Source {
-        path: moved_source.clone(),
-        media: None,
-        problem: Some("Replacement is missing".into()),
-    };
+    let bad = spoolcut::edit::Source::new(
+        moved_source.clone(),
+        None,
+        Some("Replacement is missing".into()),
+    );
     assert!(missing.relink("camera", bad).is_err());
-    let replacement = spoolcut::edit::Source {
-        path: moved_source.clone(),
-        media: Some(std::sync::Arc::new(
+    let replacement = spoolcut::edit::Source::new(
+        moved_source.clone(),
+        Some(std::sync::Arc::new(
             spoolcut::media::inspect(&moved_source, &cancel).unwrap(),
         )),
-        problem: None,
-    };
+        None,
+    );
     missing
         .relink("camera", replacement)
         .expect("relink the original media");

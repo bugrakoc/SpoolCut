@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use spoolcut::{
-    edit::Clip,
+    edit::{self, Clip, Span},
     media::{Media, SourceIdentity},
     process::{self, Result},
     timing::Time,
@@ -15,8 +15,9 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,7 @@ const SIZE: [usize; 2] = [128, 72];
 const RGB_BYTES: usize = SIZE[0] * SIZE[1] * 3;
 const CACHE_LIMIT: usize = 96;
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+const RESTART_DELAY: Duration = Duration::from_secs(2);
 pub const VISIBLE_LIMIT: usize = 48;
 pub const TILE_WIDTH: f64 = 84.0;
 
@@ -53,25 +55,35 @@ pub struct Key {
     pub pts: i64,
 }
 
-// Each tile samples the picture presented at its center. Scaling the selected
-// source interval and its timeline span by the same fraction also covers retiming.
-pub fn sample(media: &Media, clip: &Clip, tile: usize, count: usize) -> Option<i64> {
+/// Find the picture presented at the tile's exact timeline center. Video-only
+/// CFR gives each picture a full timeline period even on a quantized source
+/// clock. The inverse mapping yields original PTS for the decoder.
+pub fn sample(media: &Media, clip: &Clip, span: Span, tile: usize, count: usize) -> Option<i64> {
     if tile >= count {
         return None;
     }
-    let start = i128::from(clip.start);
-    let length = i128::from(clip.end) - start;
-    let target = clip
-        .start
-        .checked_add(i64::try_from(length * (2 * tile as i128 + 1) / (2 * count as i128)).ok()?)?;
+    let fraction = Time::new(
+        i64::try_from(2 * tile as i128 + 1).ok()?,
+        i64::try_from(2 * count as i128).ok()?,
+    )?;
+    // Use a clip-local clock so a long preceding timeline does not inflate
+    // the rational denominator of the sample position.
+    let end = span.end.checked_sub(span.start)?;
+    let local = Span {
+        start: Time::ZERO,
+        end,
+        speed: span.speed,
+    };
+    let target = edit::source_ticks_at(clip, local, media, end.checked_mul(fraction)?)?;
     let index = media
         .frames
-        .partition_point(|&pts| pts <= target)
+        .partition_point(|&pts| Time::integer(pts) <= target)
         .checked_sub(1)?;
     let pts = media.frames[index];
     (clip.start <= pts && pts < clip.end).then_some(pts)
 }
 
+#[derive(Clone)]
 struct Job {
     key: Key,
     cancel: Arc<AtomicBool>,
@@ -82,21 +94,40 @@ enum Event {
     Replaced(Vec<Arc<Source>>),
 }
 
+struct WakeOnExit(egui::Context);
+
+impl Drop for WakeOnExit {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
 struct Worker {
     jobs: SyncSender<Job>,
     events: Receiver<Event>,
     watched: Arc<Mutex<HashSet<Arc<Source>>>>,
+    thread: JoinHandle<()>,
 }
 
 impl Worker {
     fn start(ctx: egui::Context) -> Option<Self> {
+        Self::spawn(ctx, decode)
+    }
+
+    fn spawn(
+        ctx: egui::Context,
+        decode: impl Fn(&Key, &AtomicBool) -> Result<Vec<u8>> + Send + 'static,
+    ) -> Option<Self> {
         let (jobs, receive) = mpsc::sync_channel::<Job>(1);
         let (send, events) = mpsc::channel();
         let watched = Arc::new(Mutex::new(HashSet::<Arc<Source>>::new()));
         let watch = watched.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("timeline-thumbnails".into())
             .spawn(move || {
+                // Wake egui even on unwind, after the event sender disconnects.
+                let _wake = WakeOnExit(ctx.clone());
+                let send = send;
                 let mut check_at = Instant::now() + WATCH_INTERVAL;
                 loop {
                     match receive.recv_timeout(check_at.saturating_duration_since(Instant::now())) {
@@ -131,6 +162,7 @@ impl Worker {
                         if !replaced.is_empty() {
                             let mut watched = watch.lock().unwrap();
                             watched.retain(|source| !replaced.contains(source));
+                            drop(watched);
                             if send.send(Event::Replaced(replaced)).is_err() {
                                 break;
                             }
@@ -145,7 +177,14 @@ impl Worker {
             jobs,
             events,
             watched,
+            thread,
         })
+    }
+
+    /// The caller cancels the outstanding job before closing its input.
+    fn join(self) {
+        drop(self.jobs);
+        let _ = self.thread.join();
     }
 }
 
@@ -161,17 +200,32 @@ pub struct Store {
     cache: HashMap<Key, Cached>,
     invalid: HashSet<Arc<Source>>,
     clock: u64,
+    restart_at: Option<Instant>,
 }
 
 impl Drop for Store {
     fn drop(&mut self) {
-        if let Some(job) = &self.pending {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+        self.shutdown();
     }
 }
 
 impl Store {
+    /// Cancel and reap the decoder before releasing the worker and textures.
+    pub fn shutdown(&mut self) {
+        if let Some(job) = self.pending.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(worker) = self.worker.take() {
+            worker.join();
+        }
+    }
+
+    fn worker_lost(&mut self, ctx: &egui::Context) {
+        self.shutdown();
+        self.restart_at = Some(Instant::now() + RESTART_DELAY);
+        ctx.request_repaint_after(RESTART_DELAY);
+    }
+
     pub fn texture(&self, key: &Key) -> Option<&TextureHandle> {
         self.cache.get(key)?.texture.as_ref()
     }
@@ -183,13 +237,26 @@ impl Store {
         enabled: bool,
         allow_decode: bool,
     ) {
+        let allow_decode = enabled && allow_decode;
         self.clock += 1;
         if !enabled {
             self.cache.clear();
             self.invalid.clear();
         }
         if self.worker.is_none() && allow_decode && !visible.is_empty() {
+            if let Some(delay) = self
+                .restart_at
+                .and_then(|at| at.checked_duration_since(Instant::now()))
+            {
+                ctx.request_repaint_after(delay);
+                return;
+            }
             self.worker = Worker::start(ctx.clone());
+            if self.worker.is_none() {
+                self.worker_lost(ctx);
+                return;
+            }
+            self.restart_at = None;
         }
         let Some(worker) = &self.worker else { return };
 
@@ -198,7 +265,15 @@ impl Store {
         {
             job.cancel.store(true, Ordering::Relaxed);
         }
-        for event in worker.events.try_iter() {
+        loop {
+            let event = match worker.events.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.worker_lost(ctx);
+                    return;
+                }
+            };
             match event {
                 Event::Replaced(sources) => {
                     self.cache.retain(|key, _| !sources.contains(&key.source));
@@ -249,7 +324,10 @@ impl Store {
         {
             self.cache.remove(&oldest);
         }
-        let mut watched = worker.watched.lock().unwrap();
+        let mut watched = worker
+            .watched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let active_sources: HashSet<_> = visible
             .iter()
             .chain(self.cache.keys())
@@ -270,18 +348,14 @@ impl Store {
                 .find(|key| !self.cache.contains_key(*key) && !self.invalid.contains(&key.source))
         {
             let cancel = Arc::new(AtomicBool::new(false));
-            if worker
-                .jobs
-                .try_send(Job {
-                    key: key.clone(),
-                    cancel: cancel.clone(),
-                })
-                .is_ok()
-            {
-                self.pending = Some(Job {
-                    key: key.clone(),
-                    cancel,
-                });
+            let job = Job {
+                key: key.clone(),
+                cancel,
+            };
+            match worker.jobs.try_send(job.clone()) {
+                Ok(()) => self.pending = Some(job),
+                Err(TrySendError::Disconnected(_)) => self.worker_lost(ctx),
+                Err(TrySendError::Full(_)) => {}
             }
         }
     }
@@ -354,11 +428,50 @@ mod tests {
             start: 105,
             end: 325,
         };
-        assert_eq!(sample(&media, &clip, 0, 3), Some(110));
-        assert_eq!(sample(&media, &clip, 1, 3), Some(209));
-        assert_eq!(sample(&media, &clip, 2, 3), Some(209));
-        assert_eq!(sample(&media, &clip, 9, 10), Some(310));
-        assert_eq!(sample(&media, &clip, 0, 0), None);
+        let span = Span {
+            start: Time::ZERO,
+            end: media.delta(clip.start, clip.end).unwrap(),
+            speed: Time::ONE,
+        };
+        assert_eq!(sample(&media, &clip, span, 0, 3), Some(110));
+        assert_eq!(sample(&media, &clip, span, 1, 3), Some(209));
+        assert_eq!(sample(&media, &clip, span, 2, 3), Some(209));
+        assert_eq!(sample(&media, &clip, span, 9, 10), Some(310));
+        assert_eq!(sample(&media, &clip, span, 0, 0), None);
+    }
+
+    /// Six conformed periods put the three tile centers on pictures 1, 3
+    /// and 5 of the trim. The first source PTS is 34 ticks after the cut,
+    /// so proportional source time would still select picture 0.
+    #[test]
+    fn samples_conformed_cfr_on_a_quantized_clock() {
+        let (_, mut media) = fixture();
+        media.base = Time::new(1, 1000).unwrap();
+        media.nominal = Time::new(30_000, 1001);
+        media.audio = None;
+        media.cfr = true;
+        media.frames = vec![67, 100, 134, 167, 200, 234, 267, 300];
+        media.end = 334;
+        let clip = Clip {
+            id: 1,
+            source: "fixture".into(),
+            start: 100,
+            end: 300,
+        };
+        for rate in [Time::new(30_000, 1001).unwrap(), Time::integer(25)] {
+            let start = Time::new(5, 7).unwrap();
+            let span = Span {
+                start,
+                end: start
+                    .checked_add(Time::integer(6).checked_div(rate).unwrap())
+                    .unwrap(),
+                speed: rate.checked_div(media.nominal.unwrap()).unwrap(),
+            };
+            assert_eq!(
+                [0, 1, 2].map(|tile| sample(&media, &clip, span, tile, 3)),
+                [Some(134), Some(200), Some(267)]
+            );
+        }
     }
 
     #[test]
@@ -396,6 +509,7 @@ mod tests {
             jobs,
             events,
             watched,
+            thread: std::thread::spawn(|| {}),
         });
         let ctx = egui::Context::default();
         let key = |pts| Key {
@@ -436,5 +550,106 @@ mod tests {
         store.update(&ctx, &[key(5)], true, true);
         assert!(store.cache.is_empty());
         assert!(store.invalid.contains(&source));
+    }
+
+    #[test]
+    fn disconnected_worker_clears_pending_and_restarts_after_backoff() {
+        let (path, media) = fixture();
+        let key = Key {
+            source: Source::new(&path, &media).unwrap(),
+            pts: 0,
+        };
+        let (jobs, requests) = mpsc::sync_channel(1);
+        let (completed, events) = mpsc::channel();
+        let mut store = Store::default();
+        store.worker = Some(Worker {
+            jobs,
+            events,
+            watched: Arc::default(),
+            thread: std::thread::spawn(|| {}),
+        });
+        let ctx = egui::Context::default();
+        let visible = std::slice::from_ref(&key);
+        store.update(&ctx, visible, true, true);
+        let interrupted = requests.try_recv().unwrap();
+        drop(completed);
+        drop(requests);
+        store.update(&ctx, visible, true, true);
+        assert!(store.worker.is_none());
+        assert!(store.pending.is_none());
+        assert!(interrupted.cancel.load(Ordering::Relaxed));
+        store.update(&ctx, visible, true, true);
+        assert!(store.worker.is_none());
+
+        // Advance past the retry deadline without sleeping.
+        store.restart_at = Some(Instant::now() - RESTART_DELAY);
+        store.update(&ctx, visible, true, true);
+        let event = store
+            .worker
+            .as_ref()
+            .unwrap()
+            .events
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap();
+        assert!(matches!(event, Event::Decoded(decoded, _, Some(_)) if decoded == key));
+    }
+
+    /// Test subprocess for the shutdown handshake. The file lock belongs to
+    /// the child alone and is released by the OS when the child exits.
+    #[test]
+    fn stalled_decoder_child() {
+        let Some(dir) = std::env::var_os("SPOOLCUT_TEST_STALLED_DECODER_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let lock = std::fs::File::create(dir.join("running")).unwrap();
+        lock.lock().unwrap();
+        std::fs::write(dir.join("ready"), []).unwrap();
+        std::thread::sleep(Duration::from_secs(30));
+        drop(lock);
+    }
+
+    #[test]
+    fn shutdown_cancels_and_joins_an_active_decoder() {
+        let (path, media) = fixture();
+        let key = Key {
+            source: Source::new(&path, &media).unwrap(),
+            pts: 0,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let child_dir = dir.path().to_owned();
+        let ctx = egui::Context::default();
+        let (finished, result) = mpsc::channel();
+        let worker = Worker::spawn(ctx.clone(), move |_, cancel| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", "thumbnails::tests::stalled_decoder_child"]);
+            command.env("SPOOLCUT_TEST_STALLED_DECODER_DIR", &child_dir);
+            let output = process::run(command, cancel, Duration::from_secs(20), RGB_BYTES as u64);
+            finished.send(output.clone()).unwrap();
+            output
+        })
+        .unwrap();
+        let mut store = Store::default();
+        store.worker = Some(worker);
+        store.update(&ctx, &[key], true, true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !dir.path().join("ready").exists() {
+            assert!(Instant::now() < deadline, "decoder never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.path().join("running"))
+            .unwrap();
+        assert!(lock.try_lock().is_err());
+        store.shutdown();
+        assert_eq!(
+            result.try_recv().unwrap().unwrap_err(),
+            "Operation cancelled"
+        );
+        lock.try_lock().unwrap();
+        assert!(store.worker.is_none());
+        assert!(store.pending.is_none());
     }
 }

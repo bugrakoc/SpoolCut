@@ -7,7 +7,7 @@ use crate::{
     preview::{Mode, Preview},
 };
 use crate::{
-    session::{MISSING_MEDIA, Session},
+    session::Session,
     timeline::{BinDrag, Timeline, paint_missing},
     validation::Validation,
 };
@@ -39,6 +39,8 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+const SOURCE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 pub enum Run {
     Editor(Vec<PathBuf>),
@@ -206,6 +208,7 @@ pub struct Editor {
     diagnostics: bool,
     project_import: Option<Vec<PathBuf>>,
     project_path: Option<PathBuf>,
+    next_source_check: Instant,
     backend: &'static str,
     #[cfg(target_os = "linux")]
     wayland_drop: Option<crate::wayland_drop::FileDrop>,
@@ -252,6 +255,7 @@ impl Editor {
             diagnostics,
             project_import,
             project_path: None,
+            next_source_check: initial,
             backend,
             #[cfg(target_os = "linux")]
             wayland_drop,
@@ -908,31 +912,30 @@ impl Editor {
             .max_height((ui.available_height() - 78.0).max(60.0))
             .show(ui, |ui| {
                 for (id, source) in &self.session.edit.sources {
-                    let missing = !source.path.is_file();
+                    let unavailable = source.missing() || source.changed();
                     let name = filename(&source.path);
-                    let mut label = egui::RichText::new(if missing {
+                    let label = if source.changed() {
+                        format!("{name}  [Changed]")
+                    } else if unavailable {
                         format!("{name}  [Missing]")
                     } else {
                         name
-                    });
+                    };
                     let selected_item = self.session.selected_source.as_ref() == Some(id);
-                    if missing {
-                        label = label.color(ui.visuals().text_color());
-                    }
                     let response = ui.add(
-                        egui::Button::new(label)
-                            .selected(selected_item && !missing)
-                            .frame(!missing)
+                        egui::Button::new(&label)
+                            .selected(selected_item && !unavailable)
+                            .frame(!unavailable)
                             .min_size(egui::vec2(ui.available_width(), 26.0))
                             .sense(egui::Sense::click_and_drag()),
                     );
-                    if missing && ui.is_rect_visible(response.rect) {
+                    if unavailable && ui.is_rect_visible(response.rect) {
                         let painter = ui.painter_at(response.rect);
                         paint_missing(&painter, response.rect, selected_item);
                         painter.text(
                             response.rect.left_center() + egui::vec2(8.0, 0.0),
                             egui::Align2::LEFT_CENTER,
-                            format!("{}  [Missing]", filename(&source.path)),
+                            label,
                             egui::TextStyle::Button.resolve(ui.style()),
                             ui.visuals().text_color(),
                         );
@@ -970,8 +973,8 @@ impl Editor {
             .and_then(|id| self.session.edit.sources.get(id))
         {
             ui.separator();
-            if source.path.is_file() {
-                if let Some(media) = &source.media {
+            if !source.missing() && !source.changed() {
+                if let Ok(media) = source.cached_media() {
                     ui.label(media.label());
                     if let Some(reason) = &media.preview_only {
                         ui.small(reason);
@@ -1026,11 +1029,13 @@ impl Editor {
             }
             _ => {}
         };
-        if self.session.missing_media {
+        if self.session.missing_media
+            && let Some(message) = self.session.unavailable_timeline_message()
+        {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                MISSING_MEDIA,
+                message,
                 egui::FontId::proportional(15.0),
                 egui::Color32::from_rgb(239, 183, 185),
             );
@@ -1192,10 +1197,17 @@ impl eframe::App for Editor {
                 Err(error) => self.session.status = error,
             }
         }
-        let was_missing = self.session.missing_media;
-        self.session.refresh_missing_media(&self.preview.player);
-        if was_missing && !self.session.spans.is_empty() {
-            self.timeline.fit();
+        if !self.session.edit.sources.is_empty() {
+            let now = Instant::now();
+            if now >= self.next_source_check {
+                let was_missing = self.session.missing_media;
+                self.session.refresh_sources(&self.preview.player);
+                self.next_source_check = now + SOURCE_CHECK_INTERVAL;
+                if was_missing && !self.session.spans.is_empty() {
+                    self.timeline.fit();
+                }
+            }
+            ctx.request_repaint_after(self.next_source_check.saturating_duration_since(now));
         }
         if let Some(paths) = self.project_import.take() {
             self.import(paths);
@@ -1298,6 +1310,7 @@ impl eframe::App for Editor {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.timeline.shutdown();
         #[cfg(target_os = "linux")]
         drop(self.wayland_drop.take());
         if let Some(task) = self.task.take() {
@@ -1313,11 +1326,7 @@ impl eframe::App for Editor {
 fn inspect_source(path: &Path, cancel: &AtomicBool) -> Result<Source> {
     let path = std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let media = Arc::new(media::inspect(&path, cancel)?);
-    Ok(Source {
-        path,
-        media: Some(media),
-        problem: None,
-    })
+    Ok(Source::new(path, Some(media), None))
 }
 
 pub fn filename(path: &Path) -> String {

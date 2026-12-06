@@ -326,7 +326,9 @@ impl Timeline {
             return;
         };
         let source = &s.edit.sources[&clip.source];
-        let Some(media) = &source.media else { return };
+        let Ok(media) = source.cached_media() else {
+            return;
+        };
         if bounds.width() < 36.0 || !bounds.intersects(track) {
             return;
         }
@@ -343,7 +345,7 @@ impl Timeline {
         let first = (-left / width).floor().max(0.0) as usize;
         let last = ((self.view.width - left) / width).ceil() as usize;
         for tile in (first..last.min(count)).take(thumbnails::VISIBLE_LIMIT - out.len()) {
-            if let Some(pts) = thumbnails::sample(media, clip, tile, count) {
+            if let Some(pts) = thumbnails::sample(media, clip, span, tile, count) {
                 let rect = Rect::from_min_max(
                     egui::pos2(
                         track.left() + (left + tile as f64 * width) as f32,
@@ -387,11 +389,11 @@ impl Timeline {
             return;
         }
         let source = &s.edit.sources[&clip.source];
-        let missing = span.is_none() && !source.path.is_file();
+        let unavailable = source.missing() || source.changed();
         let selected = s.edit.sequence.selected == Some(clip.id) || floating;
         let hovered = hover.is_some_and(|pos| bounds.contains(pos));
         let color = ui.visuals().selection.bg_fill;
-        if missing {
+        if unavailable {
             paint_missing(paint, bounds, selected);
         } else {
             let emphasis = |state, part| {
@@ -416,7 +418,7 @@ impl Timeline {
             );
         }
         let clipped = paint.with_clip_rect(visible);
-        if !missing && self.thumbnails {
+        if !unavailable && self.thumbnails {
             let strip = Rect::from_min_max(
                 bounds.left_top() + egui::vec2(1.0, 21.0),
                 bounds.right_bottom() - egui::vec2(1.0, 2.0),
@@ -443,7 +445,9 @@ impl Timeline {
         }
         if visible.width() > 30.0 {
             let name = filename(&source.path);
-            let label = if missing {
+            let label = if source.changed() {
+                format!("{name}  [Changed]")
+            } else if unavailable {
                 format!("{name}  [Missing]")
             } else if let Some(span) = span {
                 format!("{name}   {:.2}×", span.speed.seconds())
@@ -460,7 +464,7 @@ impl Timeline {
                     ui.visuals().text_color(),
                 );
         }
-        if let (Some(span), Some(media)) = (span, source.media.as_deref()) {
+        if let (Some(span), Ok(media)) = (span, source.cached_media()) {
             let mut view = self.view;
             view.scroll -= offset;
             for x in boundary_marks(clip, span, media, view) {

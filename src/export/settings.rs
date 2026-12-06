@@ -191,11 +191,7 @@ mod tests {
 
     fn edit(path: PathBuf, rate: Option<Time>) -> Edit {
         let mut edit = Edit::default();
-        let source = edit.import(Source {
-            path,
-            media: None,
-            problem: None,
-        });
+        let source = edit.import(Source::new(path, None, None));
         edit.sequence.clips.push(Clip {
             id: 1,
             source,

@@ -7,7 +7,7 @@ use paint::{Motion, TrackFrame};
 
 use crate::{
     magnetic::{self, Proposal},
-    session::{MISSING_MEDIA, Session},
+    session::Session,
     thumbnails,
 };
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke};
@@ -110,6 +110,10 @@ impl Default for Timeline {
 }
 
 impl Timeline {
+    pub fn shutdown(&mut self) {
+        self.thumbnail_store.shutdown();
+    }
+
     pub fn cancel(&mut self) {
         self.drag = None;
         self.bin = None;
@@ -260,11 +264,10 @@ impl Timeline {
             && let Some(payload) = payload
         {
             let candidate = if placeholder {
-                Err(if s.missing_media {
-                    MISSING_MEDIA.into()
-                } else {
-                    "Resolve the timeline timing before adding clips".into()
-                })
+                Err(s
+                    .unavailable_timeline_message()
+                    .unwrap_or("Resolve the timeline timing before adding clips")
+                    .into())
             } else {
                 s.edit.preview_insert(&payload.source, duration)
             };
@@ -559,7 +562,7 @@ impl Timeline {
                 s.changed(player, Ok(()));
             }
             Ok(false) => {}
-            Err(error) => s.status = error,
+            Err(error) => s.changed(player, Err(error)),
         }
     }
 }
