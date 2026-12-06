@@ -501,6 +501,14 @@ qualify the affected native workflows. Review the corrective diff and
 obtain maintainer approval before the stable release. Do not expand
 media scope or relax lossless safety checks during this hardening pass.
 
+- [ ] M-04 (documentation only before stable 0.7.0): Explain that a
+  source whose full insertable interval fails timing or packet-coverage
+  validation may contain individually safe subintervals that cannot yet
+  be selected through the media-bin insertion workflow. Keep rejection
+  fail-closed and diagnostics actionable. Defer the workflow resolution
+  to 1.1.0 source In/Out selection; do not silently discard frames or
+  introduce a separate insertion workaround.
+
 ## 0.7.1 — Timeline refinement (if needed)
 
 - [ ] Address post-0.7.0 interaction bugs, usability refinements and
@@ -534,6 +542,20 @@ media scope or relax lossless safety checks during this hardening pass.
   fixtures, timing/alignment checks, sample and packet identity for
   stream-copy paths, explicit audio encoding checks where authorized,
   playback and project persistence, and full video lossless regressions.
+
+- [ ] L-02: Strengthen independent regression and runtime verification of
+  per-sample presentation durations in stream-copy exports, respecting
+  valid container-specific timing representations and quantization.
+  Retain packet identity, PTS/DTS, aggregate duration and safe-publication
+  checks. Lightweight duration assertions may be added during 0.7.0-rc.2
+  qualification; any demonstrated lossless correctness defect must be
+  resolved before stable 0.7.0.
+- [ ] L-03: Improve deterministic export preflight for the supported
+  stream selections, codecs and containers using shared planner and
+  muxer capability checks. Report predictable incompatibilities early
+  without trial exports or promising successful execution. Retain
+  execution-time verification and safe publication. The comprehensive
+  export preflight and dialog overhaul remain scheduled for 0.12.0.
 
 ## 0.9.0 — Editing productivity
 
@@ -698,6 +720,11 @@ encoding policy and stream-copy-only video export.
   boundaries, with selected duration feedback and insertion of the chosen
   interval into the timeline. Preserve compatibility checks and exact
   source PTS semantics.
+  Resolve M-04 by allowing selection and insertion of independently
+  validated safe subintervals of otherwise non-insertable sources,
+  including VFR sources with unprovable decode timestamps outside the
+  selected interval. Reject unsafe selected intervals; preserve all
+  retained frames and existing timing and audio-coverage guarantees.
 - [ ] Add media-bin search, filtering (including compatibility and media
   properties) and sorting by name, date, duration and relevant properties.
 - [ ] Test source/timeline switching, keyboard and pointer interaction,
