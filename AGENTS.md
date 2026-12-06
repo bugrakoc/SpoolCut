@@ -7,10 +7,13 @@
   maintainer accepted the 0.7.0-rc.1 packages on 2026-12-06. The approved
   five audit fixes and version 0.7.0-rc.2 are implemented at
   `fdb3743b9e85954a726263847e19ad2cd9438941`; Linux and Windows CI passed.
-  The current task is independent corrective review and targeted native
-  qualification of rc.2, not additional feature development. Do not
-  regard the audit findings as closed until their corrections are reviewed
-  and qualified. Make further code changes only on maintainer instruction.
+  The local [rc.2 qualification report](docs/0.7.0-rc.2-QUALIFICATION.md)
+  records successful Linux tests, and the maintainer reports passing
+  manual Windows testing on 2026-12-06. The current task is independent
+  corrective review and assessment of remaining qualification gaps, not
+  additional feature development. Do not regard the audit findings as
+  closed until their corrections are reviewed and qualified. Make further
+  code changes only on maintainer instruction.
   Retain outstanding qualification checks and address regressions as needed.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use

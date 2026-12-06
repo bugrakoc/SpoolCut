@@ -542,16 +542,24 @@ establish that the findings are resolved:
   archives were generated.
 - [x] Record candidate scope, artifact provenance, evidence and remaining
   gates in the [rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md).
-- [ ] Obtain the development-laptop qualification report if available.
-  Its local checks are not assumed to have passed; independently verified
-  CI evidence is recorded separately.
+- [x] Obtain and preserve the [development-laptop qualification report](docs/0.7.0-rc.2-QUALIFICATION.md)
+  for corrective revision `fdb3743`. It records successful local Rust,
+  stream-copy, X11 and virtual Wayland checks, independently decoded
+  thumbnail comparisons, native shutdown and relink, and original DJI
+  and camera-derived export regressions. Local traces remain on the
+  workstation; these results are reported evidence, distinct from
+  independently inspected hosted CI.
+- [x] On 2026-12-06 the maintainer reported that manual Windows rc.2
+  testing passed. Individual test steps and environment were not supplied;
+  do not infer additional specific coverage or formal release approval.
 - [ ] Conduct a focused independent source review of the corrective diff
   from rc.1 to rc.2, including regressions, preview/source identity,
   cached validation, unresolved-project repair, worker lifetime and
   lossless export invariants.
-- [ ] Verify the downloaded rc.2 packages and embedded source revision;
-  qualify affected native workflows on Linux and Windows and obtain
-  maintainer acceptance of rc.2.
+- [ ] Confirm downloaded rc.2 package checksums and embedded source
+  revision if not already recorded. Review remaining native coverage in
+  light of the local qualification report and maintainer's Windows pass;
+  repeat only necessary checks and obtain formal rc.2 acceptance.
 - [ ] Resolve any remaining release-blocking findings and complete the
   applicable integrated qualification gates before stable release.
 

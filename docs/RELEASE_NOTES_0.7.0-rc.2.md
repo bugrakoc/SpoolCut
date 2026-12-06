@@ -1,10 +1,11 @@
 # SpoolCut 0.7.0-rc.2
 
 Status on 2026-12-06: corrective implementation committed, hosted Linux
-and Windows CI passed, independent source review and targeted native
-qualification pending. Not published. The published stable version
-remains 0.6.1. The maintainer tested and accepted rc.1 on 2026-12-06;
-rc.2 acceptance is separate.
+and Windows CI passed, local Linux qualification reported passed, and
+manual Windows testing reported passed by the maintainer. Independent
+source review and assessment of remaining qualification gaps are pending.
+Not published. The published stable version remains 0.6.1. The maintainer
+tested and accepted rc.1 on 2026-12-06; formal rc.2 acceptance is separate.
 
 ## Corrective scope
 
@@ -22,14 +23,12 @@ The maintainer authorized the version bump to 0.7.0-rc.2.
 | L-01 | Clear pending state after worker disconnection and retry with a bounded delay. | `disconnected_worker_clears_pending_and_restarts_after_backoff` |
 
 All five named Rust regression tests passed on both hosted platforms.
-These are implementation and test results, not independent closure of
-the audit findings. The shutdown test exercises the worker/supervisor
-using a deliberately stalled test subprocess and OS file-lock release;
-it is not a native application-close test with actual FFmpeg. The
-quantized-CFR regression is a unit fixture, not a new packaged MKV
-thumbnail qualification. The selected-interval regression exercises
-short audio coverage; broader decode-clock and history/recovery paths
-still warrant focused review.
+These hosted results are implementation and test evidence, not independent
+closure of the audit findings. Additional local desktop qualification is
+recorded below. The hosted shutdown test uses a stalled test subprocess
+and OS file-lock release; the hosted quantized-CFR test is a unit fixture.
+The selected-interval regression exercises short audio coverage; broader
+decode-clock and history/recovery paths still warrant focused review.
 
 The existing lossless-only policy, exact source cuts, rational timeline
 rates and staged export verification remain required. No additional
@@ -62,6 +61,28 @@ same-path replacement, unchanged committed cuts, and continued relink
 requirement after restoring the original source. Hosted Windows clipboard
 probe reported success. CI does not replace native hardware acceptance.
 
+## Additional qualification evidence
+
+The [development-laptop report](0.7.0-rc.2-QUALIFICATION.md) for
+`fdb3743` records a locked source build on Fedora 45 (legacy Intel
+hardware, llvmpipe, software preview, muted audio), 42 Rust tests in
+each feature configuration, all 16 synthetic stream-copy scenarios,
+POSIX decode-clock fault injection and Qt 0.6.0 parity. It also records
+28 independently verified rendered thumbnail colors, native X11
+window-manager close during a stalled decoder with child termination,
+same-path replacement and Unicode-path KDE relink, native export,
+X11 and virtual Wayland preview, original DJI Action 4 trim/join and
+round-trip exports, and camera-derived Main 10 retiming. The archived
+codec-enabled media runtime was used; the initial system libmpv HEVC
+preview attempts timed out. The original report is preserved as supplied;
+its local traces were not independently inspected.
+
+On 2026-12-06 the maintainer reported that manual Windows rc.2 testing
+passed. This is a maintainer-reported pass, not a detailed test log;
+individual cases, environment and artifact verification were not
+specified. Do not extrapolate this result to unspecified coverage.
+Formal rc.2 acceptance and release approval remain separate.
+
 ## Candidate artifacts
 
 | Artifact | GitHub-reported outer archive SHA-256 |
@@ -80,13 +101,13 @@ and inspection of the package bytes.
 
 - Independently review the rc.1-to-rc.2 corrective diff and establish
   closure of M-01, M-02, M-03, M-05 and L-01.
-- Qualify affected native workflows on Linux and Windows: fractional
-  CFR/VFR thumbnail accuracy, rapid edit/zoom changes, worker shutdown
-  during real decoding, source replacement and explicit relink, rejection
-  of unsafe intervals, project recovery and lossless export.
-- Obtain the development-laptop qualification report if available.
-  Its completion and local results have not yet been established; the
-  hosted CI evidence above is independently inspected.
+- Review the supplied local qualification report and maintainer-reported
+  Windows pass against the remaining native coverage. Identify only
+  necessary supplementary checks; do not repeat successful qualification
+  solely because the local agent stopped before formal completion.
+- Confirm downloaded candidate provenance and inner-package checksums if
+  not already recorded. The local source-build report and hosted CI
+  results are distinct evidence.
 - Obtain rc.2 maintainer acceptance and complete remaining applicable
   integrated qualification in [ROADMAP.md](../ROADMAP.md), including
   outstanding hardware, HiDPI, performance and original-media coverage.
