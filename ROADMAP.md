@@ -473,6 +473,34 @@ FFmpeg 7 and with FFmpeg 9 remuxing and probing.
   Phase B timing work, and the Phase C export settings dialog are required
   for 0.7.0 acceptance.
 
+### Release-candidate hardening — 0.7.0-rc.2
+
+The currently qualified implementation may proceed to 0.7.0-rc.1.
+The following approved integrated-audit findings must be resolved and
+qualified in 0.7.0-rc.2 before the stable 0.7.0 release:
+
+- [ ] M-01: Sample thumbnails using the authoritative conformed timeline
+  clock, including quantized CFR source timestamps. Add a regression
+  against independently expected presentation-frame selection.
+- [ ] M-02: Cancel and join the thumbnail worker on normal application
+  shutdown; verify termination and cleanup of an active stalled decoder.
+- [ ] M-03: Apply cached selected-interval timing and packet validation
+  consistently across committed edits, including paste, rate changes,
+  project loading and relinking. Preserve recovery of unresolved projects
+  and independent export-time validation.
+- [ ] M-05: Detect same-path source replacement consistently at preview
+  and editing boundaries; require relinking and invalidate stale
+  metadata and thumbnails without per-repaint filesystem scanning.
+- [ ] L-01: Handle unexpected thumbnail worker disconnection, clear
+  pending state and allow controlled worker recreation. Retain bounded
+  concurrency, cache limits and cancellation.
+
+Add deterministic regression coverage for each correction, rerun the
+existing Rust and packaged lossless suites on Linux and Windows, and
+qualify the affected native workflows. Review the corrective diff and
+obtain maintainer approval before the stable release. Do not expand
+media scope or relax lossless safety checks during this hardening pass.
+
 ## 0.7.1 — Timeline refinement (if needed)
 
 - [ ] Address post-0.7.0 interaction bugs, usability refinements and
