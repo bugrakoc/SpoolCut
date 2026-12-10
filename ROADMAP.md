@@ -628,23 +628,23 @@ is authorized:
 
 #### rc.3 qualification and release gates
 
-- [ ] Reproduce the source-derived defects with focused tests and record
+- [x] Reproduce the source-derived defects with focused tests and record
   actual results, including negative cases and unchanged state on failure.
-- [ ] Preserve the exact source cuts, rational timing, lossless stream
+- [x] Preserve the exact source cuts, rational timing, lossless stream
   copy, independent export-time checks and destination protection.
   Retain M-04 for 1.1.0 and L-02/L-03 for 0.8.0; no new feature scope,
   export redesign, dedicated optimization or backend changes.
-- [ ] Set manifest and lockfile version to 0.7.0-rc.3 during implementation;
+- [x] Set manifest and lockfile version to 0.7.0-rc.3 during implementation;
   update candidate notes and changelog, run normal full automated Linux
   and Windows CI/package suites, and record package provenance.
-- [ ] Produce an rc.3 qualification report covering targeted tests, CI,
+- [x] Produce an rc.3 qualification report covering targeted tests, CI,
   limitations and any conditional deferral. Repeat previously successful
   manual qualification only where materially affected by corrections.
 - [ ] Perform focused native responsiveness checks on the modern
   workstation (idle, scrolling, thumbnails, edits and one HiDPI setup
   if available); document remaining hardware and real-camera coverage
-  limitations. Verify final downloaded package checksums and embedded
-  source revision before acceptance if not already recorded.
+  limitations. The rc.3 qualification report records the verified
+  downloaded package checksums and embedded source revision.
 - [ ] Independently review corrective changes and establish closure of
   M-02, M-03 and M-05, distinguishing any accepted limitations. Resolve
   release blockers and applicable integrated qualification gates. Obtain
