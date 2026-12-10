@@ -1,9 +1,9 @@
 # SpoolCut 0.7.0-rc.2
 
-Status on 2026-12-06: corrective implementation committed, hosted Linux
-and Windows CI passed, local Linux qualification reported passed, and
-manual Windows testing reported passed by the maintainer. Independent
-source review and assessment of remaining qualification gaps are pending.
+Status updated on 2026-12-10: corrective implementation committed, hosted
+Linux and Windows CI passed, local Linux qualification reported passed,
+and manual Windows testing reported passed by the maintainer. Independent
+source review completed on 2026-12-06; a narrowly scoped rc.3 is planned.
 Not published. The published stable version remains 0.6.1. The maintainer
 tested and accepted rc.1 on 2026-12-06; formal rc.2 acceptance is separate.
 
@@ -97,20 +97,43 @@ inspect embedded source revision before native qualification. This note
 records CI checks and GitHub archive digests, not an independent download
 and inspection of the package bytes.
 
+## Independent corrective review
+
+The [independent rc.2 audit](0.7.0-rc.2-INDEPENDENT-AUDIT.md) completed
+on 2026-12-06, with the same corrective source as the hosted CI.
+It assessed M-01 (thumbnail timing) and L-01 (worker recovery) as
+resolved, and M-02 (shutdown), M-03 (edit validation) and M-05 (source
+replacement) as partially resolved. No regression in lossless export or
+systematic timestamp corruption was demonstrated. New reproduction
+conditions were derived from source inspection, not executed during
+the audit.
+
+| Finding | Planned disposition |
+| --- | --- |
+| RC2-M01 — Blocking identity I/O during shutdown | Correct before stable release |
+| RC2-M02 — Recovery removal bypasses validation | Correct before stable release |
+| RC2-M03 — Playback-boundary identity enforcement | Correct in rc.3 |
+| RC2-M04 — Cross-session source identity | Conditional lightweight backward-compatible correction; otherwise document and defer for maintainer review |
+| RC2-L01 — Failed legacy cut mutates clipboard | Include contained correction in rc.3; non-blocking |
+
+See the authoritative [roadmap](../ROADMAP.md) for the approved scope and
+qualification gates. These are planned changes, not implemented fixes.
+
 ## Remaining gates and known limitations
 
-- Independently review the rc.1-to-rc.2 corrective diff and establish
-  closure of M-01, M-02, M-03, M-05 and L-01.
-- Review the supplied local qualification report and maintainer-reported
-  Windows pass against the remaining native coverage. Identify only
-  necessary supplementary checks; do not repeat successful qualification
-  solely because the local agent stopped before formal completion.
-- Confirm downloaded candidate provenance and inner-package checksums if
-  not already recorded. The local source-build report and hosted CI
-  results are distinct evidence.
-- Obtain rc.2 maintainer acceptance and complete remaining applicable
-  integrated qualification in [ROADMAP.md](../ROADMAP.md), including
-  outstanding hardware, HiDPI, performance and original-media coverage.
+- Complete the targeted rc.3 corrections and independent follow-up;
+  establish closure of the partially resolved original findings.
+- Preserve successful rc.2 evidence and repeat manual qualification only
+  where materially affected. Run normal full automated Linux and Windows
+  qualification for the new candidate.
+- Confirm final candidate provenance and inner-package checksums if not
+  already recorded. The local source-build report and hosted CI results
+  are distinct evidence.
+- Complete applicable integrated qualification in [ROADMAP.md](../ROADMAP.md),
+  including focused native responsiveness, HiDPI where available and
+  documented remaining hardware and original-media coverage limitations.
+  Obtain explicit maintainer approval before stable release; rc.2 is
+  the engineering baseline, not a formally accepted release.
 - M-04: a source whose full insertable interval fails validation may
   contain safe subintervals that cannot yet be selected through the
   media-bin workflow. Keep rejection fail-closed. Resolution through

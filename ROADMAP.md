@@ -507,11 +507,13 @@ The maintainer has accepted rc.1. The five approved corrective
 implementations and their regression tests are present at
 [`fdb3743`](https://github.com/bugrakoc/SpoolCut/commit/fdb3743b9e85954a726263847e19ad2cd9438941),
 with the maintainer-authorized 0.7.0-rc.2 version bump. All five targeted
-regression tests passed on Linux and Windows. Keep the following closure
-checklist open until independent review and targeted native qualification
-establish that the findings are resolved:
+regression tests passed on Linux and Windows. The
+[independent corrective audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md)
+completed on 2026-12-06 assessed M-01 and L-01 as resolved and M-02,
+M-03 and M-05 as partially resolved. The unchecked items below require
+the residual corrections and qualification described in the rc.3 scope.
 
-- [ ] M-01: Sample thumbnails using the authoritative conformed timeline
+- [x] M-01: Sample thumbnails using the authoritative conformed timeline
   clock, including quantized CFR source timestamps. Add a regression
   against independently expected presentation-frame selection.
 - [ ] M-02: Cancel and join the thumbnail worker on normal application
@@ -523,7 +525,7 @@ establish that the findings are resolved:
 - [ ] M-05: Detect same-path source replacement consistently at preview
   and editing boundaries; require relinking and invalidate stale
   metadata and thumbnails without per-repaint filesystem scanning.
-- [ ] L-01: Handle unexpected thumbnail worker disconnection, clear
+- [x] L-01: Handle unexpected thumbnail worker disconnection, clear
   pending state and allow controlled worker recreation. Retain bounded
   concurrency, cache limits and cancellation.
 
@@ -552,14 +554,16 @@ establish that the findings are resolved:
 - [x] On 2026-12-06 the maintainer reported that manual Windows rc.2
   testing passed. Individual test steps and environment were not supplied;
   do not infer additional specific coverage or formal release approval.
-- [ ] Conduct a focused independent source review of the corrective diff
-  from rc.1 to rc.2, including regressions, preview/source identity,
-  cached validation, unresolved-project repair, worker lifetime and
-  lossless export invariants.
-- [ ] Confirm downloaded rc.2 package checksums and embedded source
-  revision if not already recorded. Review remaining native coverage in
-  light of the local qualification report and maintainer's Windows pass;
-  repeat only necessary checks and obtain formal rc.2 acceptance.
+- [x] Complete the [focused independent source review](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md)
+  of the corrective diff, related call paths, regression assertions and
+  hosted logs. Two original findings are resolved and three partially
+  resolved; no lossless export regression was demonstrated. The new
+  reproduction conditions are source-derived and await runtime tests.
+- [ ] Preserve rc.2 as the engineering baseline without implying formal
+  rc.2 acceptance. Confirm final candidate downloaded inner-package
+  checksums and embedded source revision on Linux and Windows before
+  acceptance if not already recorded; perform only necessary supplementary
+  native checks. Formal stable release approval remains separate.
 - [ ] Resolve any remaining release-blocking findings and complete the
   applicable integrated qualification gates before stable release.
 
@@ -574,6 +578,78 @@ explicit maintainer approval.
   fail-closed and diagnostics actionable. Defer the workflow resolution
   to 1.1.0 source In/Out selection; do not silently discard frames or
   introduce a separate insertion workaround.
+
+### Release-candidate hardening — 0.7.0-rc.3
+
+Prepared on 2026-12-10 from the rc.2 implementation at
+`fdb3743b9e85954a726263847e19ad2cd9438941` and the independent audit
+of documentation HEAD `a42288ecf8576132a9cd0deb70f91f713e782e49`.
+Continue on `feature/0.7.0-magnetic-timeline`, keeping PR #12 unmerged.
+This is a documentation-only preparation checkpoint; implementation
+starts only on explicit maintainer instruction. No source or version
+metadata change is made by this preparation.
+
+The [independent audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is the
+detailed technical evidence and reproduction guide. The following
+checklist is the approved narrow development scope once implementation
+is authorized:
+
+- [ ] RC2-M01 (release blocker): prevent POSIX non-regular source
+  identity checks from blocking thumbnail worker shutdown. Use a
+  nonblocking open strategy and verify the opened handle is a regular
+  file; a separate precheck alone is insufficient. Preserve cancellation,
+  child reaping and worker joining. Add a deterministically synchronized
+  FIFO replacement regression with bounded execution and cleanup.
+  Do not claim that arbitrary filesystem I/O is universally bounded.
+- [ ] RC2-M02 (release blocker): distinguish incomplete/invalid recovery
+  state from a fully resolved validated sequence. Removing the last
+  unavailable source must establish a valid sequence or retain an
+  explicit recovery state with actionable diagnostics. Preserve removal
+  of offending clips in any order and correct history semantics.
+  Test incompatible remaining clips, further repair, undo and redo.
+- [ ] RC2-M03: validate all referenced timeline sources at playback
+  initiation and resumption, and propagate observed mismatches into
+  authoritative sticky changed state. Retain periodic refresh without
+  per-repaint filesystem scanning. Test nonactive source replacement,
+  immediate rejection, latching and explicit relink on Linux and Windows.
+- [ ] RC2-M04 (conditional scope): prefer lightweight persistent source
+  identity or changed-source state via a small backward-compatible
+  project-format extension. Verify save/reopen, explicit relink,
+  relocation and legacy project compatibility; do not treat platform
+  file IDs as portable content fingerprints. Avoid comprehensive file
+  hashing, costly fingerprinting and major format migration. If a
+  reliable contained correction cannot be established, document the
+  session-local limitation explicitly, report the reason and defer the
+  broader solution for maintainer review. Do not claim cross-session
+  protection without evidence.
+- [ ] RC2-L01 (low, non-blocking): stage the clipboard value and publish
+  only after removal succeeds. Add a failed legacy cut regression;
+  address alongside recovery changes without broad clipboard redesign.
+
+#### rc.3 qualification and release gates
+
+- [ ] Reproduce the source-derived defects with focused tests and record
+  actual results, including negative cases and unchanged state on failure.
+- [ ] Preserve the exact source cuts, rational timing, lossless stream
+  copy, independent export-time checks and destination protection.
+  Retain M-04 for 1.1.0 and L-02/L-03 for 0.8.0; no new feature scope,
+  export redesign, dedicated optimization or backend changes.
+- [ ] Set manifest and lockfile version to 0.7.0-rc.3 during implementation;
+  update candidate notes and changelog, run normal full automated Linux
+  and Windows CI/package suites, and record package provenance.
+- [ ] Produce an rc.3 qualification report covering targeted tests, CI,
+  limitations and any conditional deferral. Repeat previously successful
+  manual qualification only where materially affected by corrections.
+- [ ] Perform focused native responsiveness checks on the modern
+  workstation (idle, scrolling, thumbnails, edits and one HiDPI setup
+  if available); document remaining hardware and real-camera coverage
+  limitations. Verify final downloaded package checksums and embedded
+  source revision before acceptance if not already recorded.
+- [ ] Independently review corrective changes and establish closure of
+  M-02, M-03 and M-05, distinguishing any accepted limitations. Resolve
+  release blockers and applicable integrated qualification gates. Obtain
+  explicit maintainer approval before merging PR #12, tagging or
+  publishing stable 0.7.0.
 
 ## 0.7.1 — Timeline refinement (if needed)
 

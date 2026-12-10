@@ -17,9 +17,12 @@
   and source-replacement regressions.
 
 The corrective implementation and version bump are complete, and Linux
-and Windows CI passed. Independent corrective review, native qualification
-and rc.2 maintainer acceptance are pending. See the
-[rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md).
+and Windows CI passed. Local Linux qualification and maintainer-reported
+Windows testing passed. The independent corrective audit completed:
+M-01 and L-01 are resolved; M-02, M-03 and M-05 are partially resolved.
+A focused rc.3 is planned; no formal rc.2 acceptance or publication is
+implied. See the [rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md) and
+[independent audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md).
 
 ## 0.7.0-rc.1
 
