@@ -3,21 +3,14 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. SpoolCut 0.6.1 remains the published stable release. The
-  maintainer accepted the 0.7.0-rc.1 packages on 2026-12-06. The approved
-  five audit fixes and version 0.7.0-rc.2 are implemented at
-  `fdb3743b9e85954a726263847e19ad2cd9438941`; Linux and Windows CI passed.
-  The local [rc.2 qualification report](docs/0.7.0-rc.2-QUALIFICATION.md)
-  records successful Linux tests, and the maintainer reports passing
-  manual Windows testing on 2026-12-06. The
-  [independent rc.2 audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is complete:
-  M-01 and L-01 are resolved; M-02, M-03 and M-05 are partially resolved.
-  The maintainer authorized the 0.7.0-rc.3 corrective pass defined in
-  ROADMAP.md on `feature/0.7.0-magnetic-timeline` (PR #12). See the
-  [rc.3 qualification report](docs/0.7.0-rc.3-QUALIFICATION.md) for its
-  evidence and remaining gates. Preserve existing qualification evidence
-  and approved deferrals. Repeat manual checks only where affected.
-  Require independent review and maintainer approval before stable release.
+  roadmap. The maintainer accepted the Linux and Windows 0.7.0-rc.3
+  builds and merged PR #12 on 2026-12-11 (local date). The 0.7.0 stable
+  preparation is restricted to version metadata and documentation.
+  See [stable release notes](docs/RELEASE_NOTES_0.7.0.md) and the
+  [rc.3 qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
+  Preserve accepted deferrals and historical qualification limits.
+  Require successful stable-version package checks before publication;
+  do not begin the next milestone until authorized.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active

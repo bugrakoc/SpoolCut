@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0
+
+- Magnetic timeline with live insertion, reorder, ripple trimming, safe-cut
+  snapping, edge autoscroll, cancellable gestures and single-step undo.
+- Asynchronous timeline video thumbnails with bounded resources and display
+  controls; exact sampling for native and retimed clips.
+- Broader verified video-only CFR/VFR timing compatibility and recovery of
+  missing ISO decode timestamps where the sample clock proves them safe.
+- Export Settings with compatible MKV/MP4/MOV selection, output summary and
+  actionable disabled-format reasons before Save As.
+- Hardened thumbnail shutdown, edit validation, recovery and clipboard
+  behavior; detected source replacements remain unresolved until relink,
+  including after saving and reopening a project with a change marker.
+- Preserve lossless stream copy, exact cuts and independent export verification.
+
+Stable-version preparation from the maintainer-approved rc.3; no functional
+changes from that candidate. See the [0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md).
+The candidate history below is retained for traceability.
+
 ## 0.7.0-rc.3
 
 - Open source files without waiting for FIFO peers on POSIX. Thumbnail

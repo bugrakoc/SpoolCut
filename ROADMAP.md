@@ -21,7 +21,7 @@ Use the SpoolCut 0.6.0 release as the reference for project files, editing,
 the CLI and lossless export. Retain libmpv and FFmpeg/FFprobe. The first
 public Rust + egui release, 0.6.1, was published on 2026-12-05. Outstanding
 qualification checks remain recorded below; the interactive timeline and
-broader timing compatibility are planned for 0.7.0.
+broader timing compatibility are implemented for 0.7.0.
 
 The active Rust Cargo project is at the repository root; the old Qt and
 prototype implementations are preserved in their historical branches and tags.
@@ -307,6 +307,11 @@ rules. [SpoolCut 0.6.1](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1
 
 ## 0.7.0 — Interactive timeline and broader timing compatibility
 
+**Status:** rc.3 accepted on Linux and Windows; PR #12 merged into `main`.
+Stable-version preparation authorized on 2026-12-11. Publication remains
+pending exact-revision package qualification. Historical candidate
+checklists below retain their original evidence and unverified coverage.
+
 Start implementation only after the stabilized 0.6.1 release has been
 published. Keep the interactive timeline, broader timing compatibility and
 initial export settings dialog as independently testable workstreams,
@@ -567,9 +572,8 @@ the residual corrections and qualification described in the rc.3 scope.
 - [ ] Resolve any remaining release-blocking findings and complete the
   applicable integrated qualification gates before stable release.
 
-Do not expand media scope or relax lossless safety checks during this
-hardening pass. Keep PR #12 unmerged and do not tag or publish without
-explicit maintainer approval.
+The historical rc.2 hardening pass did not expand media scope. PR #12
+has since been merged following rc.3 acceptance.
 
 - [x] M-04 (documentation only before stable 0.7.0; see rc.1 and rc.2 notes): Explain that a
   source whose full insertable interval fails timing or packet-coverage
@@ -584,7 +588,7 @@ explicit maintainer approval.
 Prepared on 2026-12-10 from the rc.2 implementation at
 `fdb3743b9e85954a726263847e19ad2cd9438941` and the independent audit
 of documentation HEAD `a42288ecf8576132a9cd0deb70f91f713e782e49`.
-Continue on `feature/0.7.0-magnetic-timeline`, keeping PR #12 unmerged.
+Implementation took place on `feature/0.7.0-magnetic-timeline` before PR #12 was merged.
 The maintainer authorized the rc.3 implementation. See the
 [rc.3 notes](docs/RELEASE_NOTES_0.7.0-rc.3.md) and
 [qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
@@ -650,6 +654,34 @@ is authorized:
   release blockers and applicable integrated qualification gates. Obtain
   explicit maintainer approval before merging PR #12, tagging or
   publishing stable 0.7.0.
+
+### Stable release preparation
+
+- [x] Record maintainer acceptance of the rc.3 Linux native RTX 4070 Ti
+  and Windows 11 VM builds on 2026-12-11 (local date).
+- [x] Verify [PR #12](https://github.com/bugrakoc/SpoolCut/pull/12) merged
+  at `409500fbeaf205840c17c0178b9cadbb5bec32d3`. Only documentation
+  changed relative to qualified rc.3 revision `b06a8915a8d82ea126a157c2f42516283826a843`.
+  [Post-merge CI](https://github.com/bugrakoc/SpoolCut/actions/runs/48656891718)
+  passed on both platforms.
+- [x] Review the corrective source diff against rc.2 and the documented
+  targeted regressions: nonblocking identity opens, recovery deletion,
+  playback source validation, saved change markers and clipboard staging.
+  No new functional changes introduced during stable preparation.
+  This is a focused diff review, not a fresh exhaustive audit or runtime
+  rerun. Preserve the qualification report's stated limitations.
+- [x] Set Cargo manifest and lockfile to 0.7.0 and prepare
+  [stable release notes](docs/RELEASE_NOTES_0.7.0.md).
+- [ ] Verify successful Linux and Windows builds, packaged smoke and
+  regression checks, exact source revision and checksums for stable assets.
+- [ ] Tag and publish the qualified stable revision and both binary
+  packages, matching corresponding source archives and SHA-256 checksums.
+  Maintainer has authorized publication subject to the final checks.
+
+Do not treat earlier unchecked hardware or coverage items as passed.
+The maintainer accepted rc.3; remaining coverage limitations are not
+evidence of a stable-version regression. Preserve approved deferrals
+(M-04 to 1.1.0; L-02/L-03 to 0.8.0).
 
 ## 0.7.1 — Timeline refinement (if needed)
 
