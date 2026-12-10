@@ -7,7 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom},
     path::Path,
     process::Command,
@@ -342,7 +342,7 @@ pub struct SourceIdentity {
 
 impl SourceIdentity {
     pub fn matches(&self, path: &Path) -> bool {
-        File::open(path)
+        open_source(path)
             .map_err(|error| error.to_string())
             .and_then(|file| Self::read(&file))
             .is_ok_and(|actual| actual == *self)
@@ -368,6 +368,19 @@ impl SourceIdentity {
             file_id,
         })
     }
+}
+
+/// Open without waiting for a FIFO peer on POSIX. Identity readers must
+/// still verify the opened handle, since a path can change during open.
+fn open_source(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
 }
 
 #[cfg(windows)]
@@ -406,7 +419,7 @@ fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
 
 impl Index {
     pub fn check_source(&self, path: &Path) -> Result<()> {
-        let file = File::open(path).map_err(|error| error.to_string())?;
+        let file = open_source(path).map_err(|error| error.to_string())?;
         if SourceIdentity::read(&file)? != self.identity {
             return Err(format!(
                 "Source changed or was replaced: {}",
@@ -483,7 +496,7 @@ impl Index {
 }
 
 pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index> {
-    let mut file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut file = open_source(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let identity = SourceIdentity::read(&file)?;
     let matroska = process::media_format(path)? == "matroska";
     let mut streams = metadata(path, cancel)?.streams;

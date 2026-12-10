@@ -585,34 +585,34 @@ Prepared on 2026-12-10 from the rc.2 implementation at
 `fdb3743b9e85954a726263847e19ad2cd9438941` and the independent audit
 of documentation HEAD `a42288ecf8576132a9cd0deb70f91f713e782e49`.
 Continue on `feature/0.7.0-magnetic-timeline`, keeping PR #12 unmerged.
-This is a documentation-only preparation checkpoint; implementation
-starts only on explicit maintainer instruction. No source or version
-metadata change is made by this preparation.
+The maintainer authorized the rc.3 implementation. See the
+[rc.3 notes](docs/RELEASE_NOTES_0.7.0-rc.3.md) and
+[qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
 
 The [independent audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is the
 detailed technical evidence and reproduction guide. The following
 checklist is the approved narrow development scope once implementation
 is authorized:
 
-- [ ] RC2-M01 (release blocker): prevent POSIX non-regular source
+- [x] RC2-M01 (release blocker): prevent POSIX non-regular source
   identity checks from blocking thumbnail worker shutdown. Use a
   nonblocking open strategy and verify the opened handle is a regular
   file; a separate precheck alone is insufficient. Preserve cancellation,
   child reaping and worker joining. Add a deterministically synchronized
   FIFO replacement regression with bounded execution and cleanup.
   Do not claim that arbitrary filesystem I/O is universally bounded.
-- [ ] RC2-M02 (release blocker): distinguish incomplete/invalid recovery
+- [x] RC2-M02 (release blocker): distinguish incomplete/invalid recovery
   state from a fully resolved validated sequence. Removing the last
   unavailable source must establish a valid sequence or retain an
   explicit recovery state with actionable diagnostics. Preserve removal
   of offending clips in any order and correct history semantics.
   Test incompatible remaining clips, further repair, undo and redo.
-- [ ] RC2-M03: validate all referenced timeline sources at playback
+- [x] RC2-M03: validate all referenced timeline sources at playback
   initiation and resumption, and propagate observed mismatches into
   authoritative sticky changed state. Retain periodic refresh without
   per-repaint filesystem scanning. Test nonactive source replacement,
   immediate rejection, latching and explicit relink on Linux and Windows.
-- [ ] RC2-M04 (conditional scope): prefer lightweight persistent source
+- [x] RC2-M04 (conditional scope): prefer lightweight persistent source
   identity or changed-source state via a small backward-compatible
   project-format extension. Verify save/reopen, explicit relink,
   relocation and legacy project compatibility; do not treat platform
@@ -622,7 +622,7 @@ is authorized:
   session-local limitation explicitly, report the reason and defer the
   broader solution for maintainer review. Do not claim cross-session
   protection without evidence.
-- [ ] RC2-L01 (low, non-blocking): stage the clipboard value and publish
+- [x] RC2-L01 (low, non-blocking): stage the clipboard value and publish
   only after removal succeeds. Add a failed legacy cut regression;
   address alongside recovery changes without broad clipboard redesign.
 

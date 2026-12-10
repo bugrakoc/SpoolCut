@@ -1029,9 +1029,7 @@ impl Editor {
             }
             _ => {}
         };
-        if self.session.missing_media
-            && let Some(message) = self.session.unavailable_timeline_message()
-        {
+        if let Some(message) = self.session.timeline_problem() {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,

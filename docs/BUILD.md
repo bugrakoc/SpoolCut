@@ -1,6 +1,6 @@
 # SpoolCut Rust + egui
 
-This is the SpoolCut 0.7.0-rc.2 Rust + egui editor. It targets native X11,
+This is the SpoolCut 0.7.0-rc.3 Rust + egui editor. It targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
@@ -20,6 +20,8 @@ cargo build --release --locked
 Use local libmpv client API 2.3+, FFmpeg and FFprobe, or the bundled copies.
 The libmpv build must support the desired decoders. Override the tools with
 `SPOOLCUT_EGUI_MPV`, `SPOOLCUT_EGUI_FFMPEG` and `SPOOLCUT_EGUI_FFPROBE`.
+The playback regression uses libmpv. On Windows, point
+`SPOOLCUT_EGUI_MPV` at the DLL if it is outside the executable's package.
 Import or drop local MP4, MOV or MKV files into the editor. Preview-only
 clips are labeled in the Media Bin. Double-click media or drag it to the
 timeline to add an instance. The preview uses Space for play/pause and
@@ -39,6 +41,11 @@ Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
 projects migrate when all clips agree on one timeline FPS. Relative
 source paths resolve from the project file. If a referenced source is
 missing, relink it or remove its clips to resume playback and export.
+An rc.3 save records sources that have been detected as replaced and
+retains their original timing information when available. Reopening such
+a project requires explicit relinking before the affected clips can be
+played or exported. Projects saved in recovery can also retain an
+incompatible remainder for further repair.
 
 Choose **Export…** to open Export Settings. The dialog shows the planned
 resolution, exact timeline FPS, duration and retained streams. Choose an

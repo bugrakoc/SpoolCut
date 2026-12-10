@@ -265,7 +265,7 @@ impl Timeline {
         {
             let candidate = if placeholder {
                 Err(s
-                    .unavailable_timeline_message()
+                    .timeline_problem()
                     .unwrap_or("Resolve the timeline timing before adding clips")
                     .into())
             } else {

@@ -652,4 +652,67 @@ mod tests {
         assert!(store.worker.is_none());
         assert!(store.pending.is_none());
     }
+
+    /// Run a real worker in a subprocess so the parent can reap it even
+    /// if opening the FIFO regresses to an uninterruptible worker join.
+    #[cfg(unix)]
+    #[test]
+    fn fifo_replacement_worker_child() {
+        let Some(dir) = std::env::var_os("SPOOLCUT_TEST_FIFO_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let (fixture, _) = fixture();
+        let path = dir.join("source.mp4");
+        std::fs::copy(fixture, &path).unwrap();
+        let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
+        let key = Key {
+            source: Source::new(&path, &media).unwrap(),
+            pts: 0,
+        };
+        let (entered, ready) = mpsc::channel();
+        let (release, go) = mpsc::channel();
+        let (decoded, result) = mpsc::channel();
+        let ctx = egui::Context::default();
+        let worker = Worker::spawn(ctx.clone(), move |key, cancel| {
+            entered.send(()).unwrap();
+            go.recv_timeout(Duration::from_secs(5)).unwrap();
+            let outcome = decode(key, cancel);
+            decoded.send(outcome.clone()).unwrap();
+            outcome
+        })
+        .unwrap();
+        let mut store = Store::default();
+        store.worker = Some(worker);
+        store.update(&ctx, &[key], true, true);
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::fs::rename(&path, dir.join("original.mp4")).unwrap();
+        let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: fifo is a live, NUL-terminated path in the private test directory.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        release.send(()).unwrap();
+        store.shutdown();
+        let error = result.try_recv().unwrap().unwrap_err();
+        assert_eq!(error, "Thumbnail source or timestamp is unavailable");
+        assert!(store.worker.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_joins_worker_after_fifo_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args([
+            "--exact",
+            "thumbnails::tests::fifo_replacement_worker_child",
+        ]);
+        command.env("SPOOLCUT_TEST_FIFO_DIR", dir.path());
+        process::run(
+            command,
+            &AtomicBool::new(false),
+            Duration::from_secs(15),
+            8192,
+        )
+        .unwrap();
+    }
 }

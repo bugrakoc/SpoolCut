@@ -56,6 +56,7 @@ pub struct Session {
     pub max_av_sync: f64,
     pub missing_media: bool,
     pub revision: u64,
+    recovery_problem: Option<String>,
     source_clock: Option<SourceClock>,
     active: Option<Active>,
     loading: bool,
@@ -113,6 +114,7 @@ impl Session {
     fn rebuild(&mut self, player: &Player) {
         self.revision = self.revision.wrapping_add(1);
         self.stop(player);
+        self.recovery_problem = None;
         let message = self.unavailable_timeline_message();
         self.missing_media = message.is_some();
         if let Some(message) = message {
@@ -131,7 +133,10 @@ impl Session {
             }
             Err(error) => {
                 self.spans.clear();
-                self.status = error;
+                let problem =
+                    format!("Timeline needs repair. Remove or relink the offending clips. {error}");
+                self.status = problem.clone();
+                self.recovery_problem = Some(problem);
             }
         }
     }
@@ -145,15 +150,27 @@ impl Session {
         })
     }
 
+    /// A timeline without valid geometry stays in recovery even when all
+    /// of its files are present. Keep the reason visible while it is edited.
+    pub fn timeline_problem(&self) -> Option<&str> {
+        if self.missing_media {
+            self.unavailable_timeline_message()
+        } else {
+            self.recovery_problem.as_deref()
+        }
+    }
+
     /// Refresh cached file state on a timer independent of rendering.
     pub fn refresh_sources(&mut self, player: &Player) {
-        let mut refreshed = false;
         for source in self.edit.sources.values_mut() {
-            refreshed |= source.refresh();
+            source.refresh();
         }
-        if !refreshed {
-            return;
-        }
+        self.reconcile_sources(player);
+    }
+
+    /// Compare availability with the installed geometry. An edit or
+    /// export may already have latched a replacement before this refresh.
+    fn reconcile_sources(&mut self, player: &Player) {
         if self.missing_media != self.unavailable_timeline_message().is_some() {
             self.status.clear();
             self.rebuild(player);
@@ -177,13 +194,11 @@ impl Session {
             .sources
             .get_mut(id)
             .ok_or("Unknown preview source")?;
-        let refreshed = source.refresh();
+        source.refresh();
         let result = source.cached_media().map(|_| ());
         if result.is_err() {
             self.stop(player);
-            if refreshed && self.unavailable_timeline_message().is_some() {
-                self.rebuild(player);
-            }
+            self.reconcile_sources(player);
         }
         result
     }
@@ -436,6 +451,14 @@ impl Session {
             self.pause(player);
             return;
         }
+        if !self.edit.sequence.clips.is_empty() {
+            self.edit.refresh_timeline_sources();
+            self.reconcile_sources(player);
+            if let Some(problem) = self.timeline_problem() {
+                self.status = problem.into();
+                return;
+            }
+        }
         if !self.can_play() {
             return;
         }
@@ -643,6 +666,64 @@ fn point_near(points: &[i64], target: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Replacement of B must be rejected synchronously while playback is
+    /// paused in A, before any timer tick or load of B can observe it.
+    #[test]
+    fn playback_resume_rejects_and_latches_replaced_nonactive_source() {
+        use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
+        use std::{
+            path::Path,
+            sync::{Arc, atomic::AtomicBool},
+        };
+
+        let player = PlayerLibrary::load().unwrap().create(true, false).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+        let a = fixtures.join("export-a.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let b = dir.path().join("b.mp4");
+        let original = dir.path().join("original.mp4");
+        std::fs::copy(fixtures.join("export-b.mp4"), &b).unwrap();
+        let inspect = |path: &Path| {
+            let info = media::inspect(path, &AtomicBool::new(false)).unwrap();
+            Source::new(path.to_owned(), Some(Arc::new(info)), None)
+        };
+        let mut edit = Edit::default();
+        let first = edit.import(inspect(&a));
+        let second = edit.import(inspect(&b));
+        edit.insert(&first, 0).unwrap();
+        edit.insert(&second, 1).unwrap();
+        let cuts = edit.sequence.clips.clone();
+        let mut session = Session::default();
+        session.replace(&player, edit);
+        session.toggle(&player);
+        assert!(session.playing);
+        assert_eq!(session.active.as_ref().unwrap().source, first);
+        session.toggle(&player);
+        assert!(!session.playing);
+
+        std::fs::rename(&b, &original).unwrap();
+        std::fs::copy(a, &b).unwrap();
+        assert!(!session.edit.sources[&second].changed());
+        session.toggle(&player);
+        assert!(!session.playing);
+        assert!(session.spans.is_empty());
+        assert_eq!(session.timeline_problem(), Some(CHANGED_MEDIA));
+        assert!(session.edit.sources[&second].changed());
+        assert_eq!(session.edit.sequence.clips, cuts);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::rename(original, &b).unwrap();
+        session.toggle(&player);
+        assert!(!session.playing);
+        assert!(session.edit.sources[&second].changed());
+        let result = session.edit.relink(&second, inspect(&b));
+        assert!(result.is_ok());
+        session.changed(&player, result);
+        session.toggle(&player);
+        assert!(session.playing);
+        assert_eq!(session.edit.sequence.clips, cuts);
+    }
 
     #[test]
     fn preview_primes_initial_load_and_retains_picture_during_join_and_eof() {

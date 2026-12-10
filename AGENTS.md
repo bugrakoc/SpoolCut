@@ -12,17 +12,12 @@
   manual Windows testing on 2026-12-06. The
   [independent rc.2 audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is complete:
   M-01 and L-01 are resolved; M-02, M-03 and M-05 are partially resolved.
-  The next task is the narrowly scoped 0.7.0-rc.3 corrective pass defined
-  in ROADMAP.md, on `feature/0.7.0-magnetic-timeline` (PR #12).
-  Documentation preparation does not authorize implementation: start
-  code changes only on explicit maintainer instruction. Retain rc.2
-  version metadata until that instruction. Fix RC2-M01, RC2-M02 and
-  RC2-M03; include RC2-L01 and the conditional RC2-M04 scope defined in
-  ROADMAP.md. Preserve existing qualification evidence and approved
-  deferrals; do not repeat passing manual checks unless affected.
-  Run the normal full automated Linux and Windows qualification for rc.3,
-  record targeted regression results and remaining limitations, and
-  require independent review and maintainer approval before stable release.
+  The maintainer authorized the 0.7.0-rc.3 corrective pass defined in
+  ROADMAP.md on `feature/0.7.0-magnetic-timeline` (PR #12). See the
+  [rc.3 qualification report](docs/0.7.0-rc.3-QUALIFICATION.md) for its
+  evidence and remaining gates. Preserve existing qualification evidence
+  and approved deferrals. Repeat manual checks only where affected.
+  Require independent review and maintainer approval before stable release.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0-rc.3
+
+- Open source files without waiting for FIFO peers on POSIX. Thumbnail
+  shutdown still cancels the active job and joins the worker.
+- Validate the timeline after recovery deletions. If the remaining clips
+  need repair, keep them editable and preserve undo and redo. A failed
+  cut leaves the clipboard untouched.
+- Check all timeline sources before starting or resuming playback. Save
+  detected replacements with the project so reopening still requires
+  explicit relinking, including for CLI export.
+
+See the [rc.3 notes](docs/RELEASE_NOTES_0.7.0-rc.3.md) and
+[qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
+
 ## 0.7.0-rc.2
 
 - Sample timeline thumbnails at exact conformed timeline positions,

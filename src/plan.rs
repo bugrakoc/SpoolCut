@@ -121,13 +121,13 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
             .sources
             .get(&clip.source)
             .ok_or_else(|| format!("unknown source {}", clip.source))?;
-        if source.media.is_some() {
+        if source.media.is_some() || source.changed() {
             source.available()?;
         }
         let mut index = media::read(&source.path, hashes, cancel)
             .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
-        if let Some(media) = &source.media {
-            media.check_source(&source.path)?;
+        if source.media.is_some() {
+            source.available()?;
         }
         if let Some(reason) = &index.info.preview_only {
             return Err(format!("inspecting {}: {reason}", source.path.display()));

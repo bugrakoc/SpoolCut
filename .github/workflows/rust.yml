@@ -180,6 +180,7 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
           cargo fmt --all --check
           cargo clippy --all-targets --locked -- -D warnings
+          $env:SPOOLCUT_EGUI_MPV = (Get-ChildItem "$native\bin" -Filter '*mpv-2.dll' | Select-Object -First 1).FullName
           cargo test --locked
           cargo build --release --locked
           python scripts/fixtures.py fixtures
