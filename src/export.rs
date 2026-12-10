@@ -7,6 +7,10 @@ use crate::{
     timing::Time,
     video,
 };
+mod settings;
+
+pub use settings::{Container, Settings, Summary, settings};
+use settings::{available_muxers, check_format};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -27,28 +31,28 @@ pub struct Export {
 
 pub fn export(edit: &Edit, target: &Path, cancel: &AtomicBool) -> Result<Export> {
     media::check_cancel(cancel)?;
-    let extension = target
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let muxer = match extension.as_str() {
-        "mkv" => "matroska",
-        "mp4" => "mp4",
-        "mov" => "mov",
-        _ => return Err("Output must have a .mkv, .mp4 or .mov extension".into()),
-    };
+    let format =
+        Container::for_path(target).ok_or("Output must have a .mkv, .mp4 or .mov extension")?;
+    export_as(edit, format, target, cancel)
+}
+
+pub fn export_as(
+    edit: &Edit,
+    format: Container,
+    target: &Path,
+    cancel: &AtomicBool,
+) -> Result<Export> {
+    media::check_cancel(cancel)?;
+    format.check_extension(target)?;
     match target.symlink_metadata() {
         Ok(_) => return Err("output already exists".into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.to_string()),
     }
-    let clock = if muxer == "matroska" { 1000 } else { 40 };
-    let plan = plan::prepare(edit, true, clock, cancel)?;
+    let mut plan = plan::prepare(edit, true, cancel)?;
+    plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     let reference = &plan.sources[&plan.clips[0].clip.source];
-    if muxer == "mp4" && reference.pcm_block != 0 {
-        return Err("24-bit PCM is supported in Matroska and QuickTime".into());
-    }
+    let muxer = format.muxer();
     let parent = target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -113,7 +117,7 @@ pub fn export(edit: &Edit, target: &Path, cancel: &AtomicBool) -> Result<Export>
     listing.flush().map_err(|error| error.to_string())?;
     drop(listing);
 
-    let output = parent.join(format!("output.{extension}"));
+    let output = parent.join(format!("output.{}", format.extension()));
     let pcm_hash = pcm_hash.finalize();
     join(&plan, &manifest, &output, muxer, false, cancel)?;
     if let Some(error) = verify(&plan, &output, muxer, delay, &pcm_hash, cancel)? {
@@ -376,6 +380,9 @@ fn write_clip(
         "-guess_layout_max",
         "0",
     ]);
+    if source.raw_iso_timing {
+        command.args(media::RAW_ISO_TIMING);
+    }
     media::input(&mut command, input)?;
     if clip.pcm.is_some() {
         command.args(["-v", "error"]);

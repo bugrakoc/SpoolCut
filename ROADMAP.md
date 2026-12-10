@@ -317,39 +317,39 @@ effects or audio retiming in this milestone.
 
 ### Phase A — Direct-manipulation magnetic timeline
 
-- [ ] Introduce temporary interaction state separate from committed project
+- [x] Introduce temporary interaction state separate from committed project
   state. Derive proposed geometry, insertion positions, valid cut points
   and ripple displacement from a consistent baseline; render the proposed
   arrangement during the gesture. Validate and commit exactly one undoable
   operation on a successful drop or trim. Escape, invalid drops and lost
   pointer capture must restore the original arrangement without modifying
   project state or undo/redo history.
-- [ ] Implement live clip reordering: the dragged clip follows the pointer
+- [x] Implement live clip reordering: the dragged clip follows the pointer
   immediately, neighboring clips visibly move aside, and an insertion
   indicator or placeholder shows the prospective destination before release.
   Preserve exact clip identities, source cuts, durations and timeline order
   semantics, including repeated instances of the same media.
-- [ ] Implement live left- and right-edge ripple trimming: clip rectangles
+- [x] Implement live left- and right-edge ripple trimming: clip rectangles
   grow and shrink as the pointer moves, and subsequent clips shift to
   maintain a contiguous timeline. Snap the actual proposed boundary to
   the existing validated lossless cut points, not arbitrary frames or
   merely nominal keyframes. Respect source bounds, minimum legal duration
   and existing audio/timing constraints. Show snap indicators and live
   source In/Out and duration feedback; make invalid operations clear.
-- [ ] Implement magnetic media-bin-to-timeline insertion with a visible
+- [x] Implement magnetic media-bin-to-timeline insertion with a visible
   insertion gap and live displacement of neighboring clips. Preserve
   existing compatibility checks and actionable rejection diagnostics;
   incompatible or missing media must not result in a committed invalid edit.
-- [ ] Add edge-triggered horizontal autoscroll during drag/resize while
+- [x] Add edge-triggered horizontal autoscroll during drag/resize while
   preserving zoom, pointer-to-time mapping and manual gesture control.
   Coordinate with playback-follow scrolling and scrubbing so they do not
   fight the active gesture.
-- [ ] Add lightweight smooth displacement animations (target approximately
+- [x] Add lightweight smooth displacement animations (target approximately
   100–150 ms), clip hover and selection transitions, clear trim handles,
   and consistent visual feedback for accepted/rejected gestures. Keep the
   active dragged clip responsive and provide an option to disable decorative
   animations without disabling functional live feedback.
-- [ ] Add video thumbnails inside timeline clips as required 0.7.0 scope.
+- [x] Add video thumbnails inside timeline clips as required 0.7.0 scope.
   Sample the visible selected source interval using the existing media
   backend, accounting for trim, retiming and VFR timestamp mapping.
   Generate thumbnails asynchronously, prioritize visible clips, use bounded
@@ -360,7 +360,7 @@ effects or audio retiming in this milestone.
   alter project/export state or trigger an export encoder. Keep memory and
   GPU texture usage bounded; support a thumbnail visibility toggle for
   low-resource systems. Defer audio waveforms.
-- [ ] Cache validated cut-boundary information and reusable timeline
+- [x] Cache validated cut-boundary information and reusable timeline
   geometry. Avoid synchronous media probing, repeated preview reloads,
   repeated project mutations and cumulative timestamp rounding during
   pointer movement. Request animation repaint only while necessary;
@@ -368,37 +368,78 @@ effects or audio retiming in this milestone.
   Preserve the existing visible safe-cut boundary indicators through
   the timeline overhaul and test their timestamp mapping and density.
 
+Phase A passed local Linux X11 input checks under Xvfb with llvmpipe,
+including visible thumbnails, live reorder and both trim edges, bin
+insertion, autoscroll, cancellation, and undo/redo. The regression is
+included in the Linux workflow. All 15 shared source CLI stream-copy
+scenarios and Qt 0.6.0 parity passed. The desktop smoke passed with the
+bundled libmpv. The host libmpv reported no active HEVC decoder. Windows
+native input, physical Wayland, HiDPI, and hardware responsiveness remain
+in integrated qualification.
+
 ### Phase B — Broader timing compatibility
 
-- [ ] Expand validated VFR retiming to more camera, codec and container
+- [x] Expand validated VFR retiming to more camera, codec and container
   combinations, including footage with incomplete decode timestamps where
   the original timing can be recovered and proved safe.
-- [ ] Map validated source cut timestamps to timeline coordinates using
+- [x] Map validated source cut timestamps to timeline coordinates using
   exact/rational timing for native-speed and retimed CFR/VFR clips.
   Use the same authoritative cut validation for interaction previews and
   committed edits; never infer safe boundaries from nominal FPS, thumbnail
   sampling or visual geometry. Preserve existing rejection behavior when
   timing or decoder safety cannot be established.
 
+Video-only VFR clips can use a verified nominal cadence with more frequent
+skipped frame intervals. MOV and MP4 can recover missing probe DTS when
+the stored sample clock agrees with the indexed packets, presentation
+timestamps, and available decode timestamps. Reordered Matroska clips
+whose selected packets lack a verifiable decode clock are rejected.
+The shared export regression exercises mixed-container AVC and HEVC Main
+10 timelines at native speed and at 30000/1001, using synthetic footage.
+It also simulates missing ISO probe timestamps and rejects contradictory
+decode clocks. Local Rust tests cover exact cut coordinates and snapping
+on native and retimed CFR and VFR clocks. The release build, all 16
+stream-copy scenarios, Qt 0.6.0 parity, isolated X11 editing with software
+rendering, and the local Wayland software preview smoke passed. The
+camera-derived 4K HEVC Main 10 fixture preserved all 1,170 selected
+packets and decoded frames in each retimed MP4, MOV, and Matroska
+export. Its mixed native and retimed joins also passed in all three
+containers. Windows and physical hardware coverage remain in integrated
+qualification.
+
 ### Phase C — Initial export settings dialog
 
-- [ ] Open an Export Settings dialog when the desktop Export button is
+- [x] Open an Export Settings dialog when the desktop Export button is
   clicked, before opening the native Save As picker. Offer MKV, MP4 and
   MOV using authoritative container capability checks; disable incompatible
   formats with actionable reasons. Remember the last selected compatible
   container, falling back to a valid default when necessary.
-- [ ] Display a read-only summary of the actual output resolution, rational
+- [x] Display a read-only summary of the actual output resolution, rational
   timeline FPS, video/audio codecs and duration. Clearly indicate stream
   copy for retained video/audio under the current lossless policy; handle
   video-only timelines accurately. Do not introduce encoding options here.
-- [ ] Provide Cancel and Continue to Save As. Keep the selected container
+- [x] Provide Cancel and Continue to Save As. Keep the selected container
   and filename extension consistent; revalidate at execution and preserve
   existing destination protection and cancellation behavior. Closing either
   dialog must not modify the project or publish output.
-- [ ] Keep the dialog extensible for 0.8.0 audio/stream options and the
-  0.12.0 integrated export workflow. Test compatible/incompatible formats,
-  remembered selection, summary accuracy, both cancellation paths and
-  verified export on Linux and Windows.
+- [x] Keep the dialog extensible for 0.8.0 audio/stream options and the
+  0.12.0 integrated export workflow. Keep format checks and the output
+  summary shared with the export planner.
+- [ ] Complete native Windows qualification of both dialogs, including
+  format selection, cancellation, and verified export.
+
+On Linux with isolated X11 and the native KDE Save As picker, both
+cancellation paths left the project and destinations untouched. The app
+remembered MP4 across restarts and selected MKV for a PCM timeline. The
+summary matched the AAC, PCM and retimed video-only fixtures. The GUI
+MP4/AAC and Matroska/PCM exports matched CLI stream declarations, packet
+hashes and timestamps. Rust checks, all 16 stream-copy regression
+scenarios and Qt 0.6.0 parity passed locally with the bundled media tools.
+The hosted Windows tests and relocated ZIP export smoke passed. The full
+Windows suite exposed a longer final sample in the sparse VFR fixture with
+FFmpeg 9.1. The adjusted fixture keeps its final pictures on consecutive
+ticks and passed the packet, frame and decode-clock checks locally with
+FFmpeg 7 and with FFmpeg 9 remuxing and probing.
 
 ### Integrated release qualification
 
@@ -431,6 +472,184 @@ effects or audio retiming in this milestone.
   publishing 0.7.0. All Phase A features, including video thumbnails,
   Phase B timing work, and the Phase C export settings dialog are required
   for 0.7.0 acceptance.
+
+#### 0.7.0-rc.1 preparation and evidence
+
+- [x] Integrated Phases A, B and C; completed the read-only source audit
+  and scheduled its follow-up findings with maintainer approval.
+- [x] Record the pre-candidate qualification of revision
+  `69f9f4d4f48e6c14fbbe9ca95a83ad8487d02d59`: Fedora workstation
+  maintainer acceptance, Fedora isolated X11 thumbnail and POSIX timing
+  qualification, and Windows 11 QEMU validation (17 CLI regression
+  cases, original DJI Action 4 footage and native editing/export
+  workflows). Native Windows bin insertion passed maintainer testing.
+  The tested package still reported 0.6.1; this is not qualification of
+  the newly versioned candidate.
+- [x] Set candidate package version and lockfile to 0.7.0-rc.1 and
+  prepare [candidate notes](docs/RELEASE_NOTES_0.7.0-rc.1.md).
+- [x] Linux and Windows candidate CI/package jobs passed in
+  [run 47635107117](https://github.com/bugrakoc/SpoolCut/actions/runs/47635107117)
+  for rc.1 head `ffdda7006e83466a050d53608e6ceee26d3c196d`.
+  Record artifact identities in the rc.1 notes. On 2026-12-06 the maintainer
+  reported testing and accepting the rc.1 packages. No publication approval
+  is implied; independent local checksum/revision inspection is not
+  claimed by this documentation update.
+- [ ] Keep release tagging and publication separate from preparation;
+  obtain explicit maintainer approval before either.
+
+The remaining native, hardware and performance qualification checks
+above still apply. Known audit findings are not resolved by the rc.1
+version bump.
+
+### Release-candidate hardening — 0.7.0-rc.2
+
+The maintainer has accepted rc.1. The five approved corrective
+implementations and their regression tests are present at
+[`fdb3743`](https://github.com/bugrakoc/SpoolCut/commit/fdb3743b9e85954a726263847e19ad2cd9438941),
+with the maintainer-authorized 0.7.0-rc.2 version bump. All five targeted
+regression tests passed on Linux and Windows. The
+[independent corrective audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md)
+completed on 2026-12-06 assessed M-01 and L-01 as resolved and M-02,
+M-03 and M-05 as partially resolved. The unchecked items below require
+the residual corrections and qualification described in the rc.3 scope.
+
+- [x] M-01: Sample thumbnails using the authoritative conformed timeline
+  clock, including quantized CFR source timestamps. Add a regression
+  against independently expected presentation-frame selection.
+- [ ] M-02: Cancel and join the thumbnail worker on normal application
+  shutdown; verify termination and cleanup of an active stalled decoder.
+- [ ] M-03: Apply cached selected-interval timing and packet validation
+  consistently across committed edits, including paste, rate changes,
+  project loading and relinking. Preserve recovery of unresolved projects
+  and independent export-time validation.
+- [ ] M-05: Detect same-path source replacement consistently at preview
+  and editing boundaries; require relinking and invalidate stale
+  metadata and thumbnails without per-repaint filesystem scanning.
+- [x] L-01: Handle unexpected thumbnail worker disconnection, clear
+  pending state and allow controlled worker recreation. Retain bounded
+  concurrency, cache limits and cancellation.
+
+#### 0.7.0-rc.2 preparation and evidence
+
+- [x] Implement the five approved corrections, add deterministic regression
+  coverage and set the manifest and lockfile version to 0.7.0-rc.2.
+- [x] Linux and Windows CI/package jobs passed in
+  [run 47636945864](https://github.com/bugrakoc/SpoolCut/actions/runs/47636945864).
+  The tested PR merge commit `af5d1df8716b3f707d611439edf7f7f2b164c8ad`
+  has the same Git tree as corrective head `fdb3743`. Linux passed 42 Rust
+  tests in each feature configuration; Windows passed 41. Both passed
+  the five targeted regressions, packaged stream-copy suites, Qt 0.6.0
+  parity and package checksum checks. Linux also passed the extended
+  X11 timeline regression. Candidate packages and matching source
+  archives were generated.
+- [x] Record candidate scope, artifact provenance, evidence and remaining
+  gates in the [rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md).
+- [x] Obtain and preserve the [development-laptop qualification report](docs/0.7.0-rc.2-QUALIFICATION.md)
+  for corrective revision `fdb3743`. It records successful local Rust,
+  stream-copy, X11 and virtual Wayland checks, independently decoded
+  thumbnail comparisons, native shutdown and relink, and original DJI
+  and camera-derived export regressions. Local traces remain on the
+  workstation; these results are reported evidence, distinct from
+  independently inspected hosted CI.
+- [x] On 2026-12-06 the maintainer reported that manual Windows rc.2
+  testing passed. Individual test steps and environment were not supplied;
+  do not infer additional specific coverage or formal release approval.
+- [x] Complete the [focused independent source review](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md)
+  of the corrective diff, related call paths, regression assertions and
+  hosted logs. Two original findings are resolved and three partially
+  resolved; no lossless export regression was demonstrated. The new
+  reproduction conditions are source-derived and await runtime tests.
+- [ ] Preserve rc.2 as the engineering baseline without implying formal
+  rc.2 acceptance. Confirm final candidate downloaded inner-package
+  checksums and embedded source revision on Linux and Windows before
+  acceptance if not already recorded; perform only necessary supplementary
+  native checks. Formal stable release approval remains separate.
+- [ ] Resolve any remaining release-blocking findings and complete the
+  applicable integrated qualification gates before stable release.
+
+Do not expand media scope or relax lossless safety checks during this
+hardening pass. Keep PR #12 unmerged and do not tag or publish without
+explicit maintainer approval.
+
+- [x] M-04 (documentation only before stable 0.7.0; see rc.1 and rc.2 notes): Explain that a
+  source whose full insertable interval fails timing or packet-coverage
+  validation may contain individually safe subintervals that cannot yet
+  be selected through the media-bin insertion workflow. Keep rejection
+  fail-closed and diagnostics actionable. Defer the workflow resolution
+  to 1.1.0 source In/Out selection; do not silently discard frames or
+  introduce a separate insertion workaround.
+
+### Release-candidate hardening — 0.7.0-rc.3
+
+Prepared on 2026-12-10 from the rc.2 implementation at
+`fdb3743b9e85954a726263847e19ad2cd9438941` and the independent audit
+of documentation HEAD `a42288ecf8576132a9cd0deb70f91f713e782e49`.
+Continue on `feature/0.7.0-magnetic-timeline`, keeping PR #12 unmerged.
+The maintainer authorized the rc.3 implementation. See the
+[rc.3 notes](docs/RELEASE_NOTES_0.7.0-rc.3.md) and
+[qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
+
+The [independent audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is the
+detailed technical evidence and reproduction guide. The following
+checklist is the approved narrow development scope once implementation
+is authorized:
+
+- [x] RC2-M01 (release blocker): prevent POSIX non-regular source
+  identity checks from blocking thumbnail worker shutdown. Use a
+  nonblocking open strategy and verify the opened handle is a regular
+  file; a separate precheck alone is insufficient. Preserve cancellation,
+  child reaping and worker joining. Add a deterministically synchronized
+  FIFO replacement regression with bounded execution and cleanup.
+  Do not claim that arbitrary filesystem I/O is universally bounded.
+- [x] RC2-M02 (release blocker): distinguish incomplete/invalid recovery
+  state from a fully resolved validated sequence. Removing the last
+  unavailable source must establish a valid sequence or retain an
+  explicit recovery state with actionable diagnostics. Preserve removal
+  of offending clips in any order and correct history semantics.
+  Test incompatible remaining clips, further repair, undo and redo.
+- [x] RC2-M03: validate all referenced timeline sources at playback
+  initiation and resumption, and propagate observed mismatches into
+  authoritative sticky changed state. Retain periodic refresh without
+  per-repaint filesystem scanning. Test nonactive source replacement,
+  immediate rejection, latching and explicit relink on Linux and Windows.
+- [x] RC2-M04 (conditional scope): prefer lightweight persistent source
+  identity or changed-source state via a small backward-compatible
+  project-format extension. Verify save/reopen, explicit relink,
+  relocation and legacy project compatibility; do not treat platform
+  file IDs as portable content fingerprints. Avoid comprehensive file
+  hashing, costly fingerprinting and major format migration. If a
+  reliable contained correction cannot be established, document the
+  session-local limitation explicitly, report the reason and defer the
+  broader solution for maintainer review. Do not claim cross-session
+  protection without evidence.
+- [x] RC2-L01 (low, non-blocking): stage the clipboard value and publish
+  only after removal succeeds. Add a failed legacy cut regression;
+  address alongside recovery changes without broad clipboard redesign.
+
+#### rc.3 qualification and release gates
+
+- [x] Reproduce the source-derived defects with focused tests and record
+  actual results, including negative cases and unchanged state on failure.
+- [x] Preserve the exact source cuts, rational timing, lossless stream
+  copy, independent export-time checks and destination protection.
+  Retain M-04 for 1.1.0 and L-02/L-03 for 0.8.0; no new feature scope,
+  export redesign, dedicated optimization or backend changes.
+- [x] Set manifest and lockfile version to 0.7.0-rc.3 during implementation;
+  update candidate notes and changelog, run normal full automated Linux
+  and Windows CI/package suites, and record package provenance.
+- [x] Produce an rc.3 qualification report covering targeted tests, CI,
+  limitations and any conditional deferral. Repeat previously successful
+  manual qualification only where materially affected by corrections.
+- [ ] Perform focused native responsiveness checks on the modern
+  workstation (idle, scrolling, thumbnails, edits and one HiDPI setup
+  if available); document remaining hardware and real-camera coverage
+  limitations. The rc.3 qualification report records the verified
+  downloaded package checksums and embedded source revision.
+- [ ] Independently review corrective changes and establish closure of
+  M-02, M-03 and M-05, distinguishing any accepted limitations. Resolve
+  release blockers and applicable integrated qualification gates. Obtain
+  explicit maintainer approval before merging PR #12, tagging or
+  publishing stable 0.7.0.
 
 ## 0.7.1 — Timeline refinement (if needed)
 
@@ -465,6 +684,20 @@ effects or audio retiming in this milestone.
   fixtures, timing/alignment checks, sample and packet identity for
   stream-copy paths, explicit audio encoding checks where authorized,
   playback and project persistence, and full video lossless regressions.
+
+- [ ] L-02: Strengthen independent regression and runtime verification of
+  per-sample presentation durations in stream-copy exports, respecting
+  valid container-specific timing representations and quantization.
+  Retain packet identity, PTS/DTS, aggregate duration and safe-publication
+  checks. Lightweight duration assertions may be added during 0.7.0-rc.2
+  qualification; any demonstrated lossless correctness defect must be
+  resolved before stable 0.7.0.
+- [ ] L-03: Improve deterministic export preflight for the supported
+  stream selections, codecs and containers using shared planner and
+  muxer capability checks. Report predictable incompatibilities early
+  without trial exports or promising successful execution. Retain
+  execution-time verification and safe publication. The comprehensive
+  export preflight and dialog overhaul remain scheduled for 0.12.0.
 
 ## 0.9.0 — Editing productivity
 
@@ -629,6 +862,11 @@ encoding policy and stream-copy-only video export.
   boundaries, with selected duration feedback and insertion of the chosen
   interval into the timeline. Preserve compatibility checks and exact
   source PTS semantics.
+  Resolve M-04 by allowing selection and insertion of independently
+  validated safe subintervals of otherwise non-insertable sources,
+  including VFR sources with unprovable decode timestamps outside the
+  selected interval. Reject unsafe selected intervals; preserve all
+  retained frames and existing timing and audio-coverage guarantees.
 - [ ] Add media-bin search, filtering (including compatibility and media
   properties) and sorting by name, date, duration and relevant properties.
 - [ ] Test source/timeline switching, keyboard and pointer interaction,

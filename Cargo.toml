@@ -1,6 +1,6 @@
 [package]
 name = "spoolcut"
-version = "0.6.1"
+version = "0.7.0-rc.3"
 default-run = "spoolcut-desktop"
 autobins = false
 edition = "2024"

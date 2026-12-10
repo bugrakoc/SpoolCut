@@ -3,9 +3,21 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. SpoolCut 0.6.1 has been released. The next planned feature
-  milestone is 0.7.0; begin implementation only on maintainer instruction.
-  Retain outstanding 0.6.1 qualification checks and address regressions as needed.
+  roadmap. SpoolCut 0.6.1 remains the published stable release. The
+  maintainer accepted the 0.7.0-rc.1 packages on 2026-12-06. The approved
+  five audit fixes and version 0.7.0-rc.2 are implemented at
+  `fdb3743b9e85954a726263847e19ad2cd9438941`; Linux and Windows CI passed.
+  The local [rc.2 qualification report](docs/0.7.0-rc.2-QUALIFICATION.md)
+  records successful Linux tests, and the maintainer reports passing
+  manual Windows testing on 2026-12-06. The
+  [independent rc.2 audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md) is complete:
+  M-01 and L-01 are resolved; M-02, M-03 and M-05 are partially resolved.
+  The maintainer authorized the 0.7.0-rc.3 corrective pass defined in
+  ROADMAP.md on `feature/0.7.0-magnetic-timeline` (PR #12). See the
+  [rc.3 qualification report](docs/0.7.0-rc.3-QUALIFICATION.md) for its
+  evidence and remaining gates. Preserve existing qualification evidence
+  and approved deferrals. Repeat manual checks only where affected.
+  Require independent review and maintainer approval before stable release.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active
@@ -32,7 +44,21 @@
   maintainer approval. A finished release candidate is not a published
   release.
 
-### Long-running operations and token efficiency
+## Source code documentation
+
+- Document substantive Rust modules using module-level documentation comments (`//!`).
+- Document public APIs and significant internal functions, types and invariants using Rust documentation comments (`///`).
+- Explain non-obvious algorithms, timestamp calculations, codec constraints, ownership rules, platform workarounds and architectural decisions.
+- Document the safety assumptions of unsafe Rust operations using appropriate safety documentation and `// SAFETY:` comments.
+- Explain the purpose of non-obvious regression tests and unusual test fixtures.
+- Prefer explaining rationale, constraints and guarantees over restating executable code.
+- Avoid redundant comments for trivial or self-explanatory operations.
+- Update affected comments and documentation whenever implementation behavior changes.
+- Write all source code documentation in English.
+- Do not invent implementation rationale or claim guarantees that have not been established by the code and its validation.
+- Preserve the strict lossless editing and export invariants when documenting or modifying the implementation.
+
+## Long-running operations and token efficiency
 
 This development machine uses older hardware. Compilation, dependency installation, automated testing and packaging may take considerably longer than on modern systems.
 

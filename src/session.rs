@@ -7,11 +7,11 @@ use spoolcut::{
     process::Result,
     timing::Time,
 };
-use std::path::PathBuf;
-
 pub const MISSING_MEDIA: &str = "Relink or remove the missing media from the timeline.";
+const CHANGED_MEDIA: &str = "Relink or remove the changed media from the timeline.";
 
 struct Active {
+    source: String,
     clip: Option<u64>,
     loaded: bool,
     entry: Option<i64>,
@@ -19,7 +19,7 @@ struct Active {
 }
 
 struct Load {
-    path: PathBuf,
+    source: String,
     clip: Option<u64>,
     start: Time,
     end: Option<Time>,
@@ -55,6 +55,8 @@ pub struct Session {
     pub decoder_dropped: f64,
     pub max_av_sync: f64,
     pub missing_media: bool,
+    pub revision: u64,
+    recovery_problem: Option<String>,
     source_clock: Option<SourceClock>,
     active: Option<Active>,
     loading: bool,
@@ -99,14 +101,25 @@ impl Session {
 
     pub fn changed(&mut self, player: &Player, result: Result<()>) {
         if let Err(error) = result {
+            self.refresh_sources(player);
             self.status = error;
             return;
         }
+        for source in self.edit.sources.values_mut() {
+            source.refresh();
+        }
+        self.rebuild(player);
+    }
+
+    fn rebuild(&mut self, player: &Player) {
+        self.revision = self.revision.wrapping_add(1);
         self.stop(player);
-        self.missing_media = self.edit.has_missing_timeline_media();
-        if self.missing_media {
+        self.recovery_problem = None;
+        let message = self.unavailable_timeline_message();
+        self.missing_media = message.is_some();
+        if let Some(message) = message {
             self.spans.clear();
-            self.status = MISSING_MEDIA.into();
+            self.status = message.into();
             return;
         }
         match self.edit.sequence.spans(&self.edit.sources) {
@@ -120,16 +133,74 @@ impl Session {
             }
             Err(error) => {
                 self.spans.clear();
-                self.status = error;
+                let problem =
+                    format!("Timeline needs repair. Remove or relink the offending clips. {error}");
+                self.status = problem.clone();
+                self.recovery_problem = Some(problem);
             }
         }
     }
 
-    pub fn refresh_missing_media(&mut self, player: &Player) {
-        if self.missing_media != self.edit.has_missing_timeline_media() {
-            self.status.clear();
-            self.changed(player, Ok(()));
+    pub fn unavailable_timeline_message(&self) -> Option<&'static str> {
+        let source = self.edit.unavailable_timeline_source()?;
+        Some(if source.changed() {
+            CHANGED_MEDIA
+        } else {
+            MISSING_MEDIA
+        })
+    }
+
+    /// A timeline without valid geometry stays in recovery even when all
+    /// of its files are present. Keep the reason visible while it is edited.
+    pub fn timeline_problem(&self) -> Option<&str> {
+        if self.missing_media {
+            self.unavailable_timeline_message()
+        } else {
+            self.recovery_problem.as_deref()
         }
+    }
+
+    /// Refresh cached file state on a timer independent of rendering.
+    pub fn refresh_sources(&mut self, player: &Player) {
+        for source in self.edit.sources.values_mut() {
+            source.refresh();
+        }
+        self.reconcile_sources(player);
+    }
+
+    /// Compare availability with the installed geometry. An edit or
+    /// export may already have latched a replacement before this refresh.
+    fn reconcile_sources(&mut self, player: &Player) {
+        if self.missing_media != self.unavailable_timeline_message().is_some() {
+            self.status.clear();
+            self.rebuild(player);
+        } else if let Some(id) = self
+            .active
+            .as_ref()
+            .map(|active| &active.source)
+            .or_else(|| self.source_clock.as_ref().map(|clock| &clock.id))
+            && let Err(error) = self.edit.sources[id].cached_media()
+        {
+            self.stop(player);
+            self.status = error;
+        }
+    }
+
+    /// Recheck a preview target at the operation boundary, including a load
+    /// queued while libmpv is still opening the previous source.
+    fn check_preview_source(&mut self, player: &Player, id: &str) -> Result<()> {
+        let source = self
+            .edit
+            .sources
+            .get_mut(id)
+            .ok_or("Unknown preview source")?;
+        source.refresh();
+        let result = source.cached_media().map(|_| ());
+        if result.is_err() {
+            self.stop(player);
+            self.reconcile_sources(player);
+        }
+        result
     }
 
     pub fn can_play(&self) -> bool {
@@ -140,13 +211,13 @@ impl Session {
                         self.edit
                             .sources
                             .get(id)
-                            .is_some_and(|source| source.available().is_ok())
+                            .is_some_and(|source| source.cached_media().is_ok())
                     })))
     }
 
     pub fn selected_cut(&self) -> Option<(Time, Time)> {
         let clip = self.edit.selected().ok()?;
-        let media = self.edit.sources.get(&clip.source)?.media.as_ref()?;
+        let media = self.edit.sources.get(&clip.source)?.cached_media().ok()?;
         Some((
             media.base.checked_mul(Time::integer(clip.start))?,
             media.base.checked_mul(Time::integer(clip.end))?,
@@ -165,6 +236,12 @@ impl Session {
     }
 
     pub fn jump(&mut self, player: &Player, ahead: bool) {
+        if let Some(id) = self.source_clock.as_ref().map(|clock| clock.id.clone())
+            && let Err(error) = self.check_preview_source(player, &id)
+        {
+            self.status = error;
+            return;
+        }
         if let Some(clock) = &mut self.source_clock {
             if self.has_frame
                 && let Some(media) = self.edit.sources[&clock.id].media.as_ref()
@@ -233,17 +310,15 @@ impl Session {
             self.position = time;
             return;
         };
+        let id = self.edit.sequence.clips[index].source.clone();
+        if let Err(error) = self.check_preview_source(player, &id) {
+            self.status = error;
+            return;
+        }
         let clip = &self.edit.sequence.clips[index];
         let span = self.spans[index];
         let source = &self.edit.sources[&clip.source];
-        let media = match source.available() {
-            Ok(media) => media,
-            Err(error) => {
-                self.stop(player);
-                self.status = error;
-                return;
-            }
-        };
+        let media = source.cached_media().unwrap();
         let points = if keys {
             &media.boundaries
         } else {
@@ -274,7 +349,7 @@ impl Session {
             self.load(
                 player,
                 Load {
-                    path: source.path.clone(),
+                    source: id,
                     clip: Some(clip.id),
                     start,
                     end: Some(end),
@@ -296,14 +371,16 @@ impl Session {
             self.queued_load = Some(request);
             return Ok(());
         }
+        self.check_preview_source(player, &request.source)?;
         player.load(
-            &request.path,
+            &self.edit.sources[&request.source].path,
             request.start.seconds(),
             request.end.map(Time::seconds),
             request.speed.seconds(),
             !self.playing,
         )?;
         self.active = Some(Active {
+            source: request.source,
             clip: request.clip,
             loaded: false,
             entry: None,
@@ -319,6 +396,9 @@ impl Session {
             return self.load(player, next);
         }
         result?;
+        if let Some(id) = self.active.as_ref().map(|active| active.source.clone()) {
+            self.check_preview_source(player, &id)?;
+        }
         if let Some(active) = &mut self.active {
             active.loaded = true;
             if let Some(time) = active.seek_after_load.take() {
@@ -331,26 +411,25 @@ impl Session {
     }
 
     pub fn preview_source(&mut self, player: &Player) -> Result<()> {
-        if self.missing_media {
-            return Err(MISSING_MEDIA.into());
+        if self.missing_media
+            && let Some(message) = self.unavailable_timeline_message()
+        {
+            return Err(message.into());
         }
         let id = self
             .selected_source
             .as_ref()
             .ok_or("Select media to preview")?;
         let id = id.clone();
-        let source = &self.edit.sources[&id];
-        let duration = match source.available() {
-            Ok(media) => media.duration().unwrap_or_default(),
-            Err(error) => {
-                self.stop(player);
-                return Err(error);
-            }
-        };
+        self.check_preview_source(player, &id)?;
+        let duration = self.edit.sources[&id]
+            .cached_media()?
+            .duration()
+            .unwrap_or_default();
         self.load(
             player,
             Load {
-                path: source.path.clone(),
+                source: id.clone(),
                 clip: None,
                 start: Time::ZERO,
                 end: None,
@@ -368,12 +447,25 @@ impl Session {
     }
 
     pub fn toggle(&mut self, player: &Player) {
-        self.refresh_missing_media(player);
         if self.playing {
             self.pause(player);
             return;
         }
+        if !self.edit.sequence.clips.is_empty() {
+            self.edit.refresh_timeline_sources();
+            self.reconcile_sources(player);
+            if let Some(problem) = self.timeline_problem() {
+                self.status = problem.into();
+                return;
+            }
+        }
         if !self.can_play() {
+            return;
+        }
+        if let Some(id) = self.active.as_ref().map(|active| active.source.clone())
+            && let Err(error) = self.check_preview_source(player, &id)
+        {
+            self.status = error;
             return;
         }
         self.playing = true;
@@ -575,11 +667,70 @@ fn point_near(points: &[i64], target: i64) -> Option<i64> {
 mod tests {
     use super::*;
 
+    /// Replacement of B must be rejected synchronously while playback is
+    /// paused in A, before any timer tick or load of B can observe it.
+    #[test]
+    fn playback_resume_rejects_and_latches_replaced_nonactive_source() {
+        use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
+        use std::{
+            path::Path,
+            sync::{Arc, atomic::AtomicBool},
+        };
+
+        let player = PlayerLibrary::load().unwrap().create(true, false).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+        let a = fixtures.join("export-a.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let b = dir.path().join("b.mp4");
+        let original = dir.path().join("original.mp4");
+        std::fs::copy(fixtures.join("export-b.mp4"), &b).unwrap();
+        let inspect = |path: &Path| {
+            let info = media::inspect(path, &AtomicBool::new(false)).unwrap();
+            Source::new(path.to_owned(), Some(Arc::new(info)), None)
+        };
+        let mut edit = Edit::default();
+        let first = edit.import(inspect(&a));
+        let second = edit.import(inspect(&b));
+        edit.insert(&first, 0).unwrap();
+        edit.insert(&second, 1).unwrap();
+        let cuts = edit.sequence.clips.clone();
+        let mut session = Session::default();
+        session.replace(&player, edit);
+        session.toggle(&player);
+        assert!(session.playing);
+        assert_eq!(session.active.as_ref().unwrap().source, first);
+        session.toggle(&player);
+        assert!(!session.playing);
+
+        std::fs::rename(&b, &original).unwrap();
+        std::fs::copy(a, &b).unwrap();
+        assert!(!session.edit.sources[&second].changed());
+        session.toggle(&player);
+        assert!(!session.playing);
+        assert!(session.spans.is_empty());
+        assert_eq!(session.timeline_problem(), Some(CHANGED_MEDIA));
+        assert!(session.edit.sources[&second].changed());
+        assert_eq!(session.edit.sequence.clips, cuts);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::rename(original, &b).unwrap();
+        session.toggle(&player);
+        assert!(!session.playing);
+        assert!(session.edit.sources[&second].changed());
+        let result = session.edit.relink(&second, inspect(&b));
+        assert!(result.is_ok());
+        session.changed(&player, result);
+        session.toggle(&player);
+        assert!(session.playing);
+        assert_eq!(session.edit.sequence.clips, cuts);
+    }
+
     #[test]
     fn preview_primes_initial_load_and_retains_picture_during_join_and_eof() {
         let mut session = Session::default();
         assert!(!session.can_render());
         session.active = Some(Active {
+            source: "camera".into(),
             clip: Some(1),
             loaded: false,
             entry: None,

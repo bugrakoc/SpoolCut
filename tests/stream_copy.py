@@ -413,7 +413,7 @@ def pcm(root, cli):
     run(cli, "plan", project, failure="(AAC-LC and PCM 24-bit)")
 
 
-def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, repeat_headers=False, level=None, bframes=2):
+def video_fixture(path, codec, rate, *, vfr=False, sparse=False, constrained=False, tag=None, repeat_headers=False, level=None, bframes=2):
     tag = tag or ("avc1" if codec == "avc" else "hvc1")
     options = f"keyint=12:min-keyint=12:scenecut=0:open-gop=0:bframes={bframes}"
     if repeat_headers:
@@ -425,7 +425,12 @@ def video_fixture(path, codec, rate, *, vfr=False, constrained=False, tag=None, 
     else:
         encoding = ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params",
                     options + f":pools=none:frame-threads=1:log-level=error:level-idc={level or '4.1'}"]
-    timing = ["-vf", "setpts=N+floor((N+8)/16)", "-fps_mode", "vfr"] if vfr else []
+    timing = []
+    if vfr:
+        # Keep the final GOP's reordered tail on consecutive ticks. Demuxers
+        # can infer the last presented picture's duration from the decode gaps.
+        expression = r"N+floor((min(N\,40)+1)/2)" if sparse else "N+floor((N+8)/16)"
+        timing = ["-vf", f"setpts={expression}", "-fps_mode", "vfr"]
     run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=96x64:rate={rate}",
         "-frames:v", "48", "-threads", "1", *encoding, *timing, "-tag:v", tag, "-an", "-video_track_timescale", "120000", path)
 
@@ -959,6 +964,89 @@ def irregular_speed(root, cli):
         verify_scaled_video(output, [("v", entry["in_pts"], entry["out_pts"], Fraction(6, 5))], encoded, expected)
 
 
+def broader_timing(root, cli):
+    project = root / "timing.json"
+    rate = Fraction(30000, 1001)
+    for codec, extension in (("avc", "mov"), ("main10", "mp4")):
+        iso = root / f"{codec}.{extension}"
+        mkv = iso.with_suffix(".mkv")
+        video_fixture(iso, codec, "25", vfr=True, sparse=True)
+        run("ffmpeg", "-v", "error", "-i", iso, "-c", "copy", mkv)
+        sources = {}
+        cuts = {}
+        decoded = {}
+        for key, path in (("iso", iso), ("mkv", mkv)):
+            info = cli_json(cli, "inspect", path)
+            assert info["frame_timing"] == "vfr", info
+            assert info["nominal_frame_rate"] == {"numerator": 25, "denominator": 1}, info
+            time_base = info["video_time_base"]
+            base = Fraction(time_base["numerator"], time_base["denominator"])
+            encoded = packets(path, "v:0")
+            presented = sorted(p["pts"] for p in encoded if "D" not in p["flags"])
+            assert {base * (b - a) for a, b in zip(presented, presented[1:])} == {
+                Fraction(1, 25), Fraction(2, 25),
+            }
+            cuts[key] = info["safe_in_pts"]
+            sources[key] = (path, base, encoded)
+            decoded[key] = dict(zip(presented, frames(path), strict=True))
+
+        # Matroska stores the presentation clock. Starting after the missing
+        # prefix is safe, but there is no authoritative DTS for the first GOP.
+        assert "dts" not in sources["mkv"][2][0]
+        save_project(project, {"mkv": mkv.name}, [clip("mkv", *cuts["mkv"][:2])], fps=rate)
+        rejected = root / f"{codec}-unproven.mp4"
+        run(cli, "export", project, rejected, failure="The cut has no decode timestamp")
+        assert not rejected.exists()
+
+        for fps in (Fraction(25), rate):
+            order = [("iso", *cuts["iso"][:2], fps / 25), ("mkv", *cuts["mkv"][1:3], fps / 25)]
+            wanted = [frame for key, start, end, _ in order
+                      for pts, frame in decoded[key].items() if start <= pts < end]
+            save_project(project, {key: path.name for key, (path, _, _) in sources.items()},
+                         [clip(key, start, end) for key, start, end, _ in order], fps=fps)
+            for ext in ("mp4", "mkv", "mov"):
+                output = root / f"{codec}-{fps.numerator}-{ext}.{ext}"
+                run(cli, "export", project, output)
+                verify_scaled_video(output, order, sources, wanted)
+
+        if os.name == "nt":
+            continue
+        # Simulate incomplete ordinary FFprobe output while retaining the
+        # actual MOV/MP4 sample tables for the independent demux pass.
+        ffprobe = shutil.which("ffprobe")
+        assert ffprobe
+        wrapper = root / "timing-probe"
+        script = wrapper.with_suffix(".py")
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n',
+                           encoding="utf-8")
+        wrapper.chmod(0o755)
+        script.write_text(
+            "import json, os, subprocess, sys\n"
+            f"data = subprocess.check_output([{ffprobe!r}, *sys.argv[1:]])\n"
+            f"if '-show_packets' in sys.argv and sys.argv[-1] == {str(iso.resolve())!r}:\n"
+            "    result = json.loads(data)\n"
+            "    packets = result['packets']\n"
+            "    if '-ignore_editlist' not in sys.argv:\n"
+            "        packets[0].pop('dts')\n"
+            "        packets[1].pop('dts')\n"
+            "    elif os.environ.get('TEST_CONFLICTING_CLOCK') == '1':\n"
+            "        packets[2]['dts'] -= 1\n"
+            "    data = json.dumps(result).encode()\n"
+            "sys.stdout.buffer.write(data)\n",
+            encoding="utf-8",
+        )
+        start, end = cuts["iso"][:2]
+        save_project(project, {"iso": iso.name}, [clip("iso", start, end)], fps=rate)
+        with patch.dict(os.environ, SPOOLCUT_EGUI_FFPROBE=str(wrapper), TEST_CONFLICTING_CLOCK="1"):
+            run(cli, "export", project, rejected, failure="ISO sample clock does not match")
+        assert not rejected.exists()
+        with patch.dict(os.environ, SPOOLCUT_EGUI_FFPROBE=str(wrapper), TEST_CONFLICTING_CLOCK="0"):
+            output = root / f"{codec}-recovered.mp4"
+            run(cli, "export", project, output)
+        verify_scaled_video(output, [("iso", start, end, rate / 25)], sources,
+                            [frame for pts, frame in decoded["iso"].items() if start <= pts < end])
+
+
 def short_tail(root, cli):
     # A 25 fps stream ends with a 30 ms sample instead of a 40 ms sample.
     # The fragmented MOV probe can infer 40 ms for it again during joining.
@@ -1141,7 +1229,7 @@ def interrupt(root, cli):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "codec-promotion", "camera-retiming"))
+    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, help="use the Qt core helper for the AVC long-path check")
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
@@ -1169,6 +1257,8 @@ def main():
             promotion(root, cli)
         elif args.case == "native-video":
             native_video_timing(root, cli)
+        elif args.case == "broader-timing":
+            broader_timing(root, cli)
         elif args.case in ("variable-speed", "camera-retiming"):
             variable_speed(root, cli, args.camera.resolve() if args.case == "camera-retiming" else None)
             if args.case == "variable-speed":

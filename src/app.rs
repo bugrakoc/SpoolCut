@@ -1,22 +1,26 @@
 //! Native editor entry point and renderer startup probe.
 
+mod export_settings;
+
 use crate::{
     APP_ID, Gui, TITLE,
     preview::{Mode, Preview},
 };
 use crate::{
-    session::{MISSING_MEDIA, Session},
-    timeline::{Timeline, paint_missing},
+    session::Session,
+    timeline::{BinDrag, Timeline, paint_missing},
     validation::Validation,
 };
 use eframe::{
     Frame,
     egui::{self, Key, Modifiers},
 };
+use export_settings::{ExportAction, ExportSettings};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use spoolcut::{
     edit::{Edit, Source},
-    export, media,
+    export::{self, Container},
+    media,
     mpv::PlayerLibrary,
     process::{self, Result},
     project,
@@ -35,6 +39,8 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+const SOURCE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 pub enum Run {
     Editor(Vec<PathBuf>),
@@ -117,7 +123,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             if diagnostic {
                 tracing::info!(%backend, platform = %crate::system::describe(), "system_information");
             }
-            Ok(Box::new(Editor::new(
+            let mut editor = Editor::new(
                 run,
                 preview,
                 cc.egui_ctx.clone(),
@@ -130,7 +136,18 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 } else {
                     crate::wayland_drop::FileDrop::new(cc)
                 },
-            )))
+            );
+            if !diagnostic && let Some(storage) = cc.storage {
+                editor.timeline.animations =
+                    storage.get_string("timeline_animations").as_deref() != Some("false");
+                editor.timeline.thumbnails =
+                    storage.get_string("timeline_thumbnails").as_deref() != Some("false");
+                editor.export_container = storage
+                    .get_string("export_container")
+                    .as_deref()
+                    .and_then(Container::from_extension);
+            }
+            Ok(Box::new(editor))
         }),
     )?;
     if let Some(Err(error)) = result.take() {
@@ -146,7 +163,6 @@ enum Dialog {
     Open,
     Save,
     Relink(String),
-    Export,
 }
 
 enum Response {
@@ -156,6 +172,8 @@ enum Response {
     Relinked(String, Source),
     Message(String),
     Dialog(Dialog, Vec<PathBuf>),
+    ExportSettings(Result<export::Settings>),
+    ExportPath(Container, Arc<Edit>, Option<PathBuf>),
 }
 
 struct Task {
@@ -182,12 +200,15 @@ pub struct Editor {
     info: bool,
     rate_text: String,
     rate_change: Option<RateChange>,
+    export_settings: Option<ExportSettings>,
+    export_container: Option<Container>,
     validation: Option<Validation>,
     outcome: Outcome,
     startup: bool,
     diagnostics: bool,
     project_import: Option<Vec<PathBuf>>,
     project_path: Option<PathBuf>,
+    next_source_check: Instant,
     backend: &'static str,
     #[cfg(target_os = "linux")]
     wayland_drop: Option<crate::wayland_drop::FileDrop>,
@@ -226,12 +247,15 @@ impl Editor {
             info: false,
             rate_text: String::new(),
             rate_change: None,
+            export_settings: None,
+            export_container: None,
             validation,
             outcome,
             startup,
             diagnostics,
             project_import,
             project_path: None,
+            next_source_check: initial,
             backend,
             #[cfg(target_os = "linux")]
             wayland_drop,
@@ -300,11 +324,27 @@ impl Editor {
         let task = self.task.take().unwrap();
         let _ = task.worker.join();
         match response {
-            Err(message) | Ok(Response::Message(message)) => self.session.status = message,
+            Err(message) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.ready(Err(message), self.export_container);
+                    self.session.status.clear();
+                } else {
+                    self.session.status = message;
+                }
+            }
+            Ok(Response::Message(message)) => self.session.status = message,
             Ok(Response::Dialog(dialog, paths)) => self.handle_dialog(dialog, paths),
+            Ok(Response::ExportSettings(result)) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.ready(result, self.export_container);
+                    self.session.status.clear();
+                }
+            }
+            Ok(Response::ExportPath(format, edit, path)) => self.export_to_path(format, edit, path),
             Ok(Response::Opened(edit, path)) => {
                 self.project_path = Some(path);
                 self.timeline.cancel();
+                egui::DragAndDrop::clear_payload(&self.ctx);
                 self.session.status = "Project opened".into();
                 self.session.replace(&self.preview.player, *edit);
                 self.timeline.fit();
@@ -421,17 +461,6 @@ impl Editor {
                     inspect_source(&path, cancel).map(|source| Response::Relinked(id, source))
                 });
             }
-            Dialog::Export => {
-                self.session.refresh_missing_media(&self.preview.player);
-                if !self.can_export() {
-                    return;
-                }
-                let edit = self.snapshot();
-                self.start_task("Verifying stream-copy export…", false, move |cancel| {
-                    export::export(&edit, &path, cancel)
-                        .map(|value| Response::Message(value.message))
-                });
-            }
         }
     }
 
@@ -447,17 +476,6 @@ impl Editor {
     }
 
     fn dialog(&mut self, dialog: Dialog) {
-        if matches!(dialog, Dialog::Export) && !self.can_export() {
-            return;
-        }
-        let pcm = self
-            .session
-            .edit
-            .sequence
-            .clips
-            .first()
-            .and_then(|clip| self.session.edit.sources[&clip.source].media.as_ref())
-            .is_some_and(|media| media.audio.as_deref() == Some("pcm_s24le"));
         self.start_task("Waiting for file dialog…", true, move |_| {
             let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
             let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
@@ -482,20 +500,6 @@ impl Editor {
                     .pick_file()
                     .into_iter()
                     .collect(),
-                Dialog::Export => {
-                    let mut dialog = rfd::FileDialog::new()
-                        .set_title("Export Video")
-                        .add_filter("Matroska video", &["mkv"])
-                        .add_filter("QuickTime video", &["mov"]);
-                    if !pcm {
-                        dialog = dialog.add_filter("MP4 video", &["mp4"]);
-                    }
-                    dialog
-                        .set_file_name("SpoolCut-export.mkv")
-                        .save_file()
-                        .into_iter()
-                        .collect()
-                }
             };
             Ok(Response::Dialog(dialog, paths))
         });
@@ -505,8 +509,78 @@ impl Editor {
         !self.session.missing_media && !self.session.spans.is_empty()
     }
 
+    fn open_export_settings(&mut self) {
+        if !self.can_export() || self.busy() || self.dialog_active() {
+            return;
+        }
+        let edit = Arc::new(self.snapshot());
+        let snapshot = edit.clone();
+        self.start_task("Checking export formats…", false, move |cancel| {
+            Ok(Response::ExportSettings(export::settings(
+                &snapshot, cancel,
+            )))
+        });
+        if self.busy() {
+            self.export_settings = Some(ExportSettings::new(edit));
+        }
+    }
+
+    fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
+        let Some(action) = self
+            .export_settings
+            .as_mut()
+            .and_then(|settings| settings.show(ctx))
+        else {
+            return;
+        };
+        let settings = self.export_settings.take().unwrap();
+        match action {
+            ExportAction::Cancel => {
+                if let Some(task) = &self.task {
+                    task.cancel.store(true, Ordering::Relaxed);
+                }
+                self.session.status = "Export cancelled".into();
+            }
+            ExportAction::Continue(format) => {
+                self.export_container = Some(format);
+                let extension = format.extension();
+                let picker = rfd::FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Save Export As")
+                    .add_filter(format.label(), &[extension])
+                    .set_file_name(format!("SpoolCut-export.{extension}"));
+                self.start_task("Waiting for file dialog…", true, move |_| {
+                    Ok(Response::ExportPath(
+                        format,
+                        settings.edit,
+                        picker.save_file(),
+                    ))
+                });
+            }
+        }
+    }
+
+    fn export_to_path(&mut self, format: Container, edit: Arc<Edit>, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            self.session.status = "Export cancelled".into();
+            return;
+        };
+        self.start_task("Verifying stream-copy export…", false, move |cancel| {
+            let target = format.save_path(&path)?;
+            export::export_as(&edit, format, &target, cancel)
+                .map(|value| Response::Message(value.message))
+        });
+    }
+
+    fn dialog_active(&self) -> bool {
+        self.rate_change.is_some()
+            || self.export_settings.is_some()
+            || self.task.as_ref().is_some_and(|task| task.dialog)
+    }
+
     pub fn edit_result(&mut self, result: Result<()>) {
         self.timeline.cancel();
+        egui::DragAndDrop::clear_payload(&self.ctx);
         if result.is_ok() {
             self.session.status.clear();
         }
@@ -646,7 +720,10 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.rate_change.is_some() || self.task.as_ref().is_some_and(|task| task.dialog) {
+        if self.dialog_active()
+            || self.timeline.interacting()
+            || egui::DragAndDrop::has_payload_of_type::<BinDrag>(ctx)
+        {
             return;
         }
         let text = ctx.text_edit_focused() || self.info;
@@ -735,13 +812,21 @@ impl Editor {
                     ("Import Media…", Dialog::Import),
                     ("Open Project…", Dialog::Open),
                     ("Save Copy…", Dialog::Save),
-                    ("Export Video…", Dialog::Export),
                 ] {
-                    let enabled = !matches!(action, Dialog::Export) || self.can_export();
-                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    if ui.button(label).clicked() {
                         ui.close();
                         self.dialog(action);
                     }
+                }
+                if ui
+                    .add_enabled(
+                        self.can_export() && !self.busy(),
+                        egui::Button::new("Export Video…"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_export_settings();
                 }
             });
             ui.menu_button("Edit", |ui| {
@@ -771,6 +856,10 @@ impl Editor {
                     ui.close();
                 }
             });
+            ui.menu_button("View", |ui| {
+                ui.checkbox(&mut self.timeline.animations, "Timeline animations");
+                ui.checkbox(&mut self.timeline.thumbnails, "Timeline thumbnails");
+            });
             ui.menu_button("Help", |ui| {
                 if ui.button("System Information").clicked() {
                     self.info = true;
@@ -798,10 +887,13 @@ impl Editor {
             }
             ui.separator();
             if ui
-                .add_enabled(self.can_export(), egui::Button::new("Export…"))
+                .add_enabled(
+                    self.can_export() && !self.busy(),
+                    egui::Button::new("Export…"),
+                )
                 .clicked()
             {
-                self.dialog(Dialog::Export);
+                self.open_export_settings();
             }
         });
     }
@@ -820,31 +912,30 @@ impl Editor {
             .max_height((ui.available_height() - 78.0).max(60.0))
             .show(ui, |ui| {
                 for (id, source) in &self.session.edit.sources {
-                    let missing = !source.path.is_file();
+                    let unavailable = source.missing() || source.changed();
                     let name = filename(&source.path);
-                    let mut label = egui::RichText::new(if missing {
+                    let label = if source.changed() {
+                        format!("{name}  [Changed]")
+                    } else if unavailable {
                         format!("{name}  [Missing]")
                     } else {
                         name
-                    });
+                    };
                     let selected_item = self.session.selected_source.as_ref() == Some(id);
-                    if missing {
-                        label = label.color(ui.visuals().text_color());
-                    }
                     let response = ui.add(
-                        egui::Button::new(label)
-                            .selected(selected_item && !missing)
-                            .frame(!missing)
+                        egui::Button::new(&label)
+                            .selected(selected_item && !unavailable)
+                            .frame(!unavailable)
                             .min_size(egui::vec2(ui.available_width(), 26.0))
                             .sense(egui::Sense::click_and_drag()),
                     );
-                    if missing && ui.is_rect_visible(response.rect) {
+                    if unavailable && ui.is_rect_visible(response.rect) {
                         let painter = ui.painter_at(response.rect);
                         paint_missing(&painter, response.rect, selected_item);
                         painter.text(
                             response.rect.left_center() + egui::vec2(8.0, 0.0),
                             egui::Align2::LEFT_CENTER,
-                            format!("{}  [Missing]", filename(&source.path)),
+                            label,
                             egui::TextStyle::Button.resolve(ui.style()),
                             ui.visuals().text_color(),
                         );
@@ -853,8 +944,11 @@ impl Editor {
                         selected = Some(id.clone());
                         append = response.double_clicked();
                     }
-                    if !missing {
-                        response.dnd_set_drag_payload(id.clone());
+                    if response.drag_started_by(egui::PointerButton::Primary) {
+                        response.dnd_set_drag_payload(BinDrag {
+                            source: id.clone(),
+                            widget: response.id,
+                        });
                     }
                     response.on_hover_text(source.path.display().to_string());
                 }
@@ -879,8 +973,8 @@ impl Editor {
             .and_then(|id| self.session.edit.sources.get(id))
         {
             ui.separator();
-            if source.path.is_file() {
-                if let Some(media) = &source.media {
+            if !source.missing() && !source.changed() {
+                if let Ok(media) = source.cached_media() {
                     ui.label(media.label());
                     if let Some(reason) = &media.preview_only {
                         ui.small(reason);
@@ -935,11 +1029,11 @@ impl Editor {
             }
             _ => {}
         };
-        if self.session.missing_media {
+        if let Some(message) = self.session.timeline_problem() {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                MISSING_MEDIA,
+                message,
                 egui::FontId::proportional(15.0),
                 egui::Color32::from_rgb(239, 183, 185),
             );
@@ -1074,23 +1168,44 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if !self.diagnostics {
+            storage.set_string("timeline_animations", self.timeline.animations.to_string());
+            storage.set_string("timeline_thumbnails", self.timeline.thumbnails.to_string());
+            if let Some(format) = self.export_container {
+                storage.set_string("export_container", format.extension().to_owned());
+            }
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
         #[cfg(target_os = "linux")]
-        if let Some(receiver) = &mut self.wayland_drop {
+        if let Some(result) = self
+            .wayland_drop
+            .as_mut()
+            .map(|receiver| receiver.receive())
+        {
             // winit reads the display socket. The auxiliary event queue
             // needs dispatch even when a drag generates no winit events.
             ctx.request_repaint_after(Duration::from_millis(125));
-            match receiver.receive() {
-                Ok(paths) if self.rate_change.is_none() => self.import_media(paths, true),
+            match result {
+                Ok(paths) if !self.dialog_active() => self.import_media(paths, true),
                 Ok(_) => {}
                 Err(error) => self.session.status = error,
             }
         }
-        let was_missing = self.session.missing_media;
-        self.session.refresh_missing_media(&self.preview.player);
-        if was_missing && !self.session.spans.is_empty() {
-            self.timeline.fit();
+        if !self.session.edit.sources.is_empty() {
+            let now = Instant::now();
+            if now >= self.next_source_check {
+                let was_missing = self.session.missing_media;
+                self.session.refresh_sources(&self.preview.player);
+                self.next_source_check = now + SOURCE_CHECK_INTERVAL;
+                if was_missing && !self.session.spans.is_empty() {
+                    self.timeline.fit();
+                }
+            }
+            ctx.request_repaint_after(self.next_source_check.saturating_duration_since(now));
         }
         if let Some(paths) = self.project_import.take() {
             self.import(paths);
@@ -1116,7 +1231,7 @@ impl eframe::App for Editor {
                 .map(|f| f.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        if self.rate_change.is_none() {
+        if !self.dialog_active() {
             self.import_media(dropped, true);
         }
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
@@ -1128,8 +1243,10 @@ impl eframe::App for Editor {
             .max_size(370.0)
             .show(ui, |ui| {
                 self.timeline_controls(ui);
+                let busy = self.busy();
+                let editing = !self.dialog_active() && !self.info;
                 self.timeline
-                    .show(ui, &mut self.session, &self.preview.player);
+                    .show(ui, &mut self.session, &self.preview.player, editing, busy);
             });
         egui::Panel::left("media-bin")
             .resizable(true)
@@ -1139,6 +1256,7 @@ impl eframe::App for Editor {
             .show(ui, |ui| self.bin(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
         self.confirm_rate(&ctx);
+        self.show_export_settings(&ctx, frame);
 
         if self.info {
             let revision = crate::system::build_revision().map_or_else(String::new, |revision| {
@@ -1190,6 +1308,7 @@ impl eframe::App for Editor {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.timeline.shutdown();
         #[cfg(target_os = "linux")]
         drop(self.wayland_drop.take());
         if let Some(task) = self.task.take() {
@@ -1205,11 +1324,7 @@ impl eframe::App for Editor {
 fn inspect_source(path: &Path, cancel: &AtomicBool) -> Result<Source> {
     let path = std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let media = Arc::new(media::inspect(&path, cancel)?);
-    Ok(Source {
-        path,
-        media: Some(media),
-        problem: None,
-    })
+    Ok(Source::new(path, Some(media), None))
 }
 
 pub fn filename(path: &Path) -> String {
