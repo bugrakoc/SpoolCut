@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0
+## 0.7.0 — 2026-12-11
 
 - Magnetic timeline with live insertion, reorder, ripple trimming, safe-cut
   snapping, edge autoscroll, cancellable gestures and single-step undo.
@@ -15,8 +15,9 @@
   including after saving and reopening a project with a change marker.
 - Preserve lossless stream copy, exact cuts and independent export verification.
 
-Stable-version preparation from the maintainer-approved rc.3; no functional
-changes from that candidate. See the [0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md).
+Published as [v0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
+from the maintainer-approved rc.3; no functional changes from that candidate.
+See the [0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md).
 The candidate history below is retained for traceability.
 
 ## 0.7.0-rc.3

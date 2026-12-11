@@ -67,9 +67,15 @@ a claim that the assertion passed.
 The merged revision `409500fbeaf205840c17c0178b9cadbb5bec32d3`
 differs from qualified rc.3 only in documentation, and its
 [Linux and Windows CI](https://github.com/bugrakoc/SpoolCut/actions/runs/48656891718)
-passed. Stable preparation changes version metadata and documentation
-only. The release's own build and packaged smoke checks must pass before
-publication. Historical evidence:
+passed. Stable preparation changed version metadata and documentation
+only. The [stable hosted qualification](https://github.com/bugrakoc/SpoolCut/actions/runs/48660715479)
+passed for Linux and Windows at `5691f94ecb5e5e238719ec4f9a131c215bcf3d17`.
+The maintainer verified all four downloaded checksums and embedded source
+revisions. Additional native stable-package smoke tests were not performed;
+acceptance relied on rc.3 native approval and stable hosted checks.
+The [immutable stable release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
+was published on 2026-12-11 with all eight expected assets.
+Historical evidence:
 [rc.1](RELEASE_NOTES_0.7.0-rc.1.md),
 [rc.2](RELEASE_NOTES_0.7.0-rc.2.md),
 [rc.3](RELEASE_NOTES_0.7.0-rc.3.md).

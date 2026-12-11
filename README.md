@@ -14,12 +14,11 @@ preserved on the [`cpp-qt` branch](https://github.com/bugrakoc/SpoolCut/tree/cpp
 and under the `v0.6.0` tag. The `main` branch is the active Rust implementation.
 See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 
-The `main` branch contains **0.7.0**, with a magnetic timeline, video
-thumbnails, broader verified timing compatibility, an Export Settings
+**SpoolCut 0.7.0** is the current stable release, with a magnetic timeline,
+video thumbnails, broader verified timing compatibility, an Export Settings
 dialog and corrective hardening. See the
-[0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md).
-Download the latest published stable version below; the stable-version
-build must pass final package qualification before publication.
+[0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md) and
+[published release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0).
 
 > **Help test SpoolCut.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial

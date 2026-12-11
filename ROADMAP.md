@@ -307,10 +307,10 @@ rules. [SpoolCut 0.6.1](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1
 
 ## 0.7.0 — Interactive timeline and broader timing compatibility
 
-**Status:** rc.3 accepted on Linux and Windows; PR #12 merged into `main`.
-Stable-version preparation authorized on 2026-12-11. Publication remains
-pending exact-revision package qualification. Historical candidate
-checklists below retain their original evidence and unverified coverage.
+**Status: Released and closed (2026-12-11).** [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
+is the published stable release at `5691f94ecb5e5e238719ec4f9a131c215bcf3d17`.
+Historical candidate checklists retain their original evidence and
+unverified coverage; see the final qualification record below.
 
 Start implementation only after the stabilized 0.6.1 release has been
 published. Keep the interactive timeline, broader timing compatibility and
@@ -655,7 +655,7 @@ is authorized:
   explicit maintainer approval before merging PR #12, tagging or
   publishing stable 0.7.0.
 
-### Stable release preparation
+### Stable release preparation and publication
 
 - [x] Record maintainer acceptance of the rc.3 Linux native RTX 4070 Ti
   and Windows 11 VM builds on 2026-12-11 (local date).
@@ -672,11 +672,20 @@ is authorized:
   rerun. Preserve the qualification report's stated limitations.
 - [x] Set Cargo manifest and lockfile to 0.7.0 and prepare
   [stable release notes](docs/RELEASE_NOTES_0.7.0.md).
-- [ ] Verify successful Linux and Windows builds, packaged smoke and
-  regression checks, exact source revision and checksums for stable assets.
-- [ ] Tag and publish the qualified stable revision and both binary
-  packages, matching corresponding source archives and SHA-256 checksums.
-  Maintainer has authorized publication subject to the final checks.
+- [x] Verify successful Linux and Windows builds, packaged smoke and
+  regression checks in [run 48660715479](https://github.com/bugrakoc/SpoolCut/actions/runs/48660715479)
+  at `5691f94ecb5e5e238719ec4f9a131c215bcf3d17`. Linux passed 48
+  Rust tests in each of two feature configurations; Windows passed 45.
+  Both passed packaged smoke, checksum, stream-copy and Qt parity checks.
+  The maintainer verified all four downloaded SHA-256 checksums and
+  all four embedded source revisions before publication.
+- [x] Publish [v0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
+  on 2026-12-11 at the qualified revision. GitHub reports the release as
+  immutable, latest, non-draft and non-prerelease, with both binaries,
+  both corresponding source archives and four checksum assets uploaded.
+  Additional native smoke tests of the stable-version packages were not
+  performed; acceptance relied on native rc.3 approval, unchanged
+  implementation and successful stable hosted checks.
 
 Do not treat earlier unchecked hardware or coverage items as passed.
 The maintainer accepted rc.3; remaining coverage limitations are not
