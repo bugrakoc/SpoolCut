@@ -7,6 +7,7 @@ chmod 700 "$scratch"
 "${XVFB:-Xvfb}" -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3>"$scratch/display" >"$scratch/xvfb.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+# Xvfb chooses an unused display number; wait for its displayfd handshake.
 for (( attempt=0; attempt<100; attempt++ )); do
     test ! -s "$scratch/display" || break
     sleep .1

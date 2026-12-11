@@ -53,6 +53,8 @@ def tree_files(root):
             yield root / path, path
 
 
+# Vendor the locked dependency graph and record notices for the target's
+# normal/build dependency closure. Verify offline metadata resolution.
 def rust_sources(bundle, sources, target):
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo.exe")
     vendor = sources / "vendor"
@@ -60,6 +62,7 @@ def rust_sources(bundle, sources, target):
         configuration = output(cargo, "vendor", "--locked", "--versioned-dirs", vendor, cwd=ROOT, stderr=log)
     config = sources / "SpoolCut/.cargo"
     config.mkdir(parents=True, exist_ok=True)
+    # Relocate Cargo's source replacement to the sibling vendor directory.
     configuration = re.sub(r'^directory = .*$', 'directory = "../vendor"', configuration, flags=re.M)
     (config / "config.toml").write_text(configuration + "\n", encoding="utf-8")
     inventory = ["Crate\tVersion\tLicense"]
@@ -92,6 +95,8 @@ def rust_sources(bundle, sources, target):
         "The Cargo configuration uses the adjacent vendor directory.\n", encoding="utf-8")
 
 
+# Archive the selected Git revision, not an arbitrary working tree snapshot.
+# Both delivered archives carry that source revision for provenance checks.
 def common(bundle, sources, revision, target):
     bundle.mkdir(parents=True, exist_ok=True)
     tracked = sources / "SpoolCut"
@@ -106,6 +111,7 @@ def common(bundle, sources, revision, target):
     rust_sources(bundle, sources, target)
 
 
+# Reject nonfree builds and record the actual bundled configuration.
 def ffmpeg_configuration(ffmpeg, *destinations):
     build = output(ffmpeg, "-hide_banner", "-buildconf")
     if "--enable-nonfree" in build:
@@ -114,6 +120,7 @@ def ffmpeg_configuration(ffmpeg, *destinations):
         (directory / "FFmpeg-buildconf.txt").write_text(build + "\n", encoding="utf-8")
 
 
+# Record static ABI evidence from the runtime and the entire AppDir.
 def audit_elf(image, app):
     revision = reference("packaging/linux/audit-elf.py")
     binaries = []
@@ -168,6 +175,7 @@ def linux(executable, dist, scratch, revision):
     # The companion accesses keymap internals of the corresponding core.
     xkb_x11 = native.LIB / "libxkbcommon-x11.so.0"
     runtime_libraries = (mpv, xkb_x11)
+    # Collect native dependencies without bundling the host ABI/driver stack.
     files = {*(lib.resolve() for lib in runtime_libraries), ffmpeg, ffprobe}
     for source in (executable, executable.with_name("spoolcut"), ffmpeg, ffprobe, *runtime_libraries):
         native.copy(source, app / ("lib" if source in runtime_libraries else "bin") / source.name)
@@ -254,6 +262,8 @@ def windows(executable, dist, scratch, revision, prefix):
     if any((bin_dir / name).exists() for name in (*mesa, "libLLVM-23.dll")):
         raise RuntimeError("Software-only Mesa runtime entered the system OpenGL closure")
     msys = prefix.parent
+    # Source archives must correspond to the installed package versions,
+    # not merely the current package names in a rolling repository.
     database = native.package_database(msys)
     versions = dict(line.split(maxsplit=1) for line in native.run("pacman", "-Q", capture=True).decode().splitlines())
     packages.update(native.UCRT + name for name in ("crt", "headers", "gcc"))

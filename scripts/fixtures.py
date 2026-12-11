@@ -37,6 +37,8 @@ def generate(root, benchmark=False):
                 "-tag:v", "hvc1", "-c:a", "pcm_s24le", "-video_track_timescale", "24000"]
 
     make("cfr-avc.mp4", [*video("192x108", 24, 4), *avc(24, 2)])
+    # Drop selected pictures without filling the missing timestamps to create
+    # a variable cadence rather than a resampled constant-rate stream.
     make("vfr-avc.mp4", [*video("192x108", 24, 4), "-vf", r"select=not(eq(mod(n\,12)\,5))",
                         "-fps_mode", "vfr", *avc(22, 2)])
     make("avc-aac.mp4", [*video("320x180", 24, 4), "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4",
@@ -45,6 +47,7 @@ def generate(root, benchmark=False):
                              "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4.004",
                              *avc(30, 2, timescale=30000), "-c:a", "aac"])
     make("hevc-pcm.mov", hevc("320x180", 4))
+    # Alter only the last packet duration to exercise an irregular tail.
     short_source = Path(__file__).resolve().parents[1] / "tests/media/export-a.mp4"
     make("short-tail.mp4", ["-i", str(short_source), "-c", "copy", "-bsf:v",
                            "setts=duration=if(eq(N\\,71)\\,500\\,DURATION)", "-video_track_timescale", "24000"])

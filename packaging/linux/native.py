@@ -52,6 +52,7 @@ def collect_sources(files, app, sources):
                 break
         else:
             raise RuntimeError(f"Could not identify Debian package for {path}")
+    # Preserve binary-to-source provenance for exactly the copied packages.
     records = output("dpkg-query", "-W",
                      "-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n",
                      *sorted(binaries)).splitlines()

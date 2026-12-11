@@ -14,6 +14,8 @@ import subprocess
 import time
 
 
+# Black-box input and framebuffer observations avoid relying on editor
+# internals when comparing the separate implementations.
 class X11:
     def __init__(self, tool):
         self.tool = tool
@@ -97,6 +99,7 @@ def proc_data(pid):
         return None
 
 
+# Include descendants so decoder/helper process resource use is counted.
 def tree_sample(root):
     all_stats = {}
     descendants = {root}
@@ -125,6 +128,7 @@ def tree_sample(root):
     return ticks, rss, pss
 
 
+# A visible pixel sample is a readiness proxy, not proof of exact PTS.
 def wait_for_picture(x, window, still=None, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

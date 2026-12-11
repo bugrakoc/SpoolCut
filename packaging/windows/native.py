@@ -29,6 +29,7 @@ def run(*args, capture=False, cwd=None):
         raise
 
 
+# Read repository metadata without installing or updating any packages.
 def package_database(msys):
     db_path = msys / "var/lib/pacman/sync/ucrt64.db"
     data = run(str(msys / "usr/bin/zstd.exe"), "-dc", db_path.as_posix(), capture=True)
@@ -46,8 +47,12 @@ def package_database(msys):
     return packages
 
 
+# Traverse the PE import closure. System DLLs remain host-provided and
+# MSYS-linked executables are rejected from the native portable package.
 def copy_pe_runtime(prefix, bin_dir, roots, files, *, system_dlls=()):
     packages = set()
+    # Track package owners for the corresponding-source inventory as files
+    # enter the runtime closure, including transitive dependencies.
     owners = {path: package for package, paths in files.items() for path in paths}
     known_dlls = {p.name.lower(): p for p in (prefix / "bin").glob("*.dll")
                   if p.name.lower() not in system_dlls}
@@ -101,6 +106,8 @@ def source_url(name):
 
 
 def download_source(name, directory):
+    # Fetch the exact archive and detached signature as a pair; verification
+    # is performed separately against the installed public keyring.
     for suffix in ("", ".sig"):
         url = source_url(name + suffix)
         for attempt in range(3):
