@@ -1,3 +1,5 @@
+//! Timeline painting of committed or proposed geometry. Pixel animation and
+//! thumbnails are presentation-only; exact cuts stay in the editing model.
 use super::{CLIP_HEIGHT, MISSING_WIDTH, RULER_HEIGHT, Timeline, handle_width};
 use crate::{
     app::filename,
@@ -15,6 +17,7 @@ use std::{borrow::Cow, ops::Range};
 
 const MOTION_SECONDS: f64 = 0.12;
 
+/// Per-pass view of the current proposal, floating clip and hover state.
 pub(super) struct TrackFrame<'a> {
     pub rect: Rect,
     pub proposal: Result<Option<Proposal>, &'a str>,
@@ -23,6 +26,7 @@ pub(super) struct TrackFrame<'a> {
     pub allow_thumbnails: bool,
 }
 
+/// Interpolated world-space pixel bounds, independent of viewport scroll.
 pub(super) struct Motion {
     from: [f64; 2],
     to: [f64; 2],
@@ -30,6 +34,7 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    /// Retargets from the current interpolated position to avoid visual jumps.
     fn sample(&mut self, target: [f64; 2], now: f64) -> [f64; 2] {
         let elapsed = ((now - self.started) / MOTION_SECONDS).clamp(0.0, 1.0);
         let amount = 1.0 - (1.0 - elapsed).powi(3);
@@ -48,6 +53,8 @@ struct Tile {
     rect: Rect,
 }
 
+/// Paint data for a visible instance; borrow committed cuts except when a
+/// trim proposal needs a temporary copy.
 struct Picture<'a> {
     clip: Cow<'a, Clip>,
     span: Option<Span>,
@@ -58,6 +65,8 @@ struct Picture<'a> {
 }
 
 impl Timeline {
+    /// Builds only visible or still-animating pictures from the lazy layout.
+    /// Recovery uses fixed-width placeholders without inventing timestamps.
     pub(super) fn paint_track(
         &mut self,
         ui: &egui::Ui,
@@ -87,6 +96,8 @@ impl Timeline {
                 ui.visuals().weak_text_color(),
             );
         }
+        // Binary-search visible spans with a small overscan margin; do not
+        // rebuild visual data for every clip on a long timeline.
         let (first, end) = if placeholder {
             let last = ((self.view.scroll + self.view.width) / MISSING_WIDTH).ceil() as usize;
             (
@@ -99,6 +110,7 @@ impl Timeline {
             (first, (last + 1).min(layout.len()))
         };
         let now = ui.input(|input| input.time);
+        // A zoom or sequence revision invalidates stored pixel coordinates.
         if !self.animations
             || self.motion_scale != self.view.scale
             || self.motion_revision != s.revision
@@ -141,12 +153,15 @@ impl Timeline {
             } else {
                 continue;
             };
+            // Reserve the proposed destination slot; draw the dragged clip
+            // separately at the floating pointer-relative position.
             let is_gap = index.is_none() || floating.is_some_and(|(drag, _)| Some(drag) == index);
             if is_gap {
                 gap = Some(clip_rect(track, self.view, world));
                 continue;
             }
             let index = index.unwrap();
+            // Only the proposed trim changes the temporary displayed cuts.
             let mut clip = Cow::Borrowed(&s.edit.sequence.clips[index]);
             let trimming = if let Some(Proposal::Trim {
                 index: active,
@@ -314,6 +329,8 @@ impl Timeline {
         }
     }
 
+    /// Samples only visible tiles and caps total requests across pictures.
+    /// The animation offset changes position but not the sample's source PTS.
     fn tiles(&self, s: &Session, track: Rect, picture: &Picture<'_>, out: &mut Vec<Tile>) {
         let Picture {
             ref clip,
@@ -560,6 +577,7 @@ pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
     }
 }
 
+/// Converts a span into unscrolled world pixel bounds.
 fn world_bounds(view: View, span: Span) -> [f64; 2] {
     [
         span.start.seconds() * view.scale,
@@ -580,6 +598,8 @@ fn clip_rect(track: Rect, view: View, world: [f64; 2]) -> Rect {
     )
 }
 
+/// Maps verified source cut ticks through the exact retimed timeline clock
+/// and limits the number of marks at dense zoom levels.
 fn boundary_marks(clip: &Clip, span: Span, media: &Media, view: View) -> impl Iterator<Item = f64> {
     let low = edit::pts_at(clip, span, media, view.time(0.0)).unwrap_or(clip.start);
     let mut index = media

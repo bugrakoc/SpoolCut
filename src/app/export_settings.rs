@@ -1,3 +1,5 @@
+//! Export settings modal. The worker computes eligibility; this module
+//! only presents the immutable output summary and container choices.
 use eframe::egui;
 use spoolcut::{
     edit::Edit,
@@ -6,11 +8,14 @@ use spoolcut::{
 };
 use std::sync::Arc;
 
+/// User outcome; continuing requires an eligible selected container.
 pub(super) enum ExportAction {
     Cancel,
     Continue(Container),
 }
 
+/// Retains the snapshot across settings and Save As, including pending or
+/// failed capability checks.
 pub(super) struct ExportSettings {
     pub edit: Arc<Edit>,
     options: Option<Result<Settings>>,
@@ -26,6 +31,7 @@ impl ExportSettings {
         }
     }
 
+    /// Installs the probe result and chooses an eligible remembered/default format.
     pub fn ready(&mut self, result: Result<Settings>, remembered: Option<Container>) {
         self.selected = result
             .as_ref()
@@ -34,6 +40,7 @@ impl ExportSettings {
         self.options = Some(result);
     }
 
+    /// Displays pending, failed or ready states and emits one modal outcome.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<ExportAction> {
         let modal = egui::Modal::new(egui::Id::unique("export-settings")).show(ctx, |ui| {
             ui.set_width(400.0);
@@ -98,6 +105,7 @@ impl ExportSettings {
     }
 }
 
+/// Presents properties from the planned output, not adjustable encoding knobs.
 fn output_summary(ui: &mut egui::Ui, summary: &Summary) {
     egui::Grid::new("export-summary").show(ui, |ui| {
         let mut row = |name, value: &str| {

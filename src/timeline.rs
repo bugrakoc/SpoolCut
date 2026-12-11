@@ -22,6 +22,7 @@ const RULER_HEIGHT: f32 = 27.0;
 const CLIP_HEIGHT: f32 = 58.0;
 const MISSING_WIDTH: f64 = 125.0;
 
+/// Drag payload identifies both the source and the widget owning capture.
 #[derive(Clone)]
 pub struct BinDrag {
     pub source: String,
@@ -35,6 +36,8 @@ enum Drag {
     Trim(usize, bool),
 }
 
+/// Gesture baseline and session revision; movement is relative to the
+/// original press, not accumulated from previously proposed geometry.
 struct Gesture {
     origin: Time,
     original_time: Time,
@@ -42,12 +45,14 @@ struct Gesture {
     kind: Drag,
 }
 
+/// Cached insertion feasibility tied to the current session revision.
 struct BinGesture {
     payload: Arc<BinDrag>,
     revision: u64,
     candidate: Result<(Clip, Span), String>,
 }
 
+/// Distinguishes a valid release from cancellation or loss of pointer ownership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Capture {
     Held,
@@ -56,6 +61,7 @@ enum Capture {
 }
 
 impl Capture {
+    /// A focused owned gesture may continue or commit; all other states cancel.
     fn from_pointer(
         eligible: bool,
         held: bool,
@@ -75,6 +81,8 @@ impl Capture {
     }
 }
 
+/// UI-only viewport, capture, animation and thumbnail state. Committed
+/// clip data belongs to the session's edit model.
 pub struct Timeline {
     pub view: View,
     pub animations: bool,
@@ -114,16 +122,19 @@ impl Timeline {
         self.thumbnail_store.shutdown();
     }
 
+    /// Drops transient gestures and visual motion without committing edits.
     pub fn cancel(&mut self) {
         self.drag = None;
         self.bin = None;
         self.motion.clear();
     }
 
+    /// Reports locally tracked scrub, trim, move or bin gestures.
     pub fn interacting(&self) -> bool {
         self.drag.is_some() || self.bin.is_some()
     }
 
+    /// Defers fitting until the next layout supplies the viewport width.
     pub fn fit(&mut self) {
         self.fit_requested = true;
     }
@@ -136,6 +147,7 @@ impl Timeline {
         );
     }
 
+    /// Determines insertion from exact span centers, or appends in recovery.
     pub fn insertion(&self, s: &Session, time: Time) -> usize {
         if s.spans.is_empty() {
             s.edit.sequence.clips.len()
@@ -144,6 +156,7 @@ impl Timeline {
         }
     }
 
+    /// Uses fixed-width placeholders only when valid timing is unavailable.
     fn hit(&self, s: &Session, x: f64) -> Option<usize> {
         if s.spans.is_empty() {
             let x = x + self.view.scroll;
@@ -153,6 +166,7 @@ impl Timeline {
         hit(&s.spans, self.view.time(x))
     }
 
+    /// Chooses ruler scrubbing, edge trimming or body movement at press time.
     fn drag_kind(&self, s: &Session, x: f64, ruler: bool) -> Option<Drag> {
         if ruler {
             return Some(Drag::Scrub);
@@ -171,6 +185,8 @@ impl Timeline {
         })
     }
 
+    /// Drives pointer capture and one tentative proposal per UI pass, then
+    /// renders that proposal without mutating committed geometry until release.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -237,6 +253,8 @@ impl Timeline {
             )
         });
 
+        // Escape, focus/pointer loss and revision changes invalidate the
+        // gesture baseline. Restore the original clock for a cancelled scrub.
         let cancel_local = local_capture == Capture::Lost
             || self
                 .drag
@@ -259,6 +277,8 @@ impl Timeline {
             if payload.is_some() {
                 egui::DragAndDrop::clear_payload(ui.ctx());
             }
+        // Validate a new bin payload once for the active revision; its
+        // insertion slot can then change without reinspection per pointer move.
         } else if in_track
             && self.bin.is_none()
             && let Some(payload) = payload
@@ -322,6 +342,8 @@ impl Timeline {
         } else {
             (duration.seconds() * self.view.scale - self.view.width).max(0.0)
         };
+        // Allow temporary scroll beyond the old geometry for extensions,
+        // but retain the same zoom and original gesture baseline.
         let (min, max) = self.scroll_bounds(s, max_scroll);
         self.view.scroll = self.view.scroll.clamp(min, max);
         if in_track
@@ -342,6 +364,7 @@ impl Timeline {
                 }
             }
         }
+        // Follow playback only when the user is not controlling the view.
         if s.playing
             && !placeholder
             && !manual_scroll
@@ -393,6 +416,8 @@ impl Timeline {
                 CursorIcon::Grabbing
             });
         }
+        // A proposal commits only on a valid primary release over the track.
+        // Discard the drag state before rebuilding the session revision.
         if (self.drag.is_some() && local_capture == Capture::Released)
             || (self.bin.is_some() && bin_capture == Capture::Released)
         {
@@ -445,6 +470,7 @@ impl Timeline {
                 proposal: proposal_ref,
                 floating,
                 hover: response.hover_pos(),
+                // Avoid competing decoder work during gestures or playback.
                 allow_thumbnails: !active && !busy && !s.playing,
             },
         );
@@ -478,6 +504,7 @@ impl Timeline {
                 .is_pointer_button_down_on();
     }
 
+    /// Extends scroll limits to legal insertion/trim bounds while dragging.
     fn scroll_bounds(&self, s: &Session, max: f64) -> (f64, f64) {
         if let Some(bin) = &self.bin
             && let Ok((_, span)) = &bin.candidate
@@ -507,6 +534,7 @@ impl Timeline {
         (0.0, max)
     }
 
+    /// Derives an exact tentative edit from committed spans and pointer delta.
     fn propose(
         &self,
         s: &Session,
@@ -544,6 +572,8 @@ impl Timeline {
         }
     }
 
+    /// Publishes one validated transaction; no-op and invalid proposals
+    /// do not create undo history.
     fn commit(
         &self,
         s: &mut Session,
@@ -567,6 +597,7 @@ impl Timeline {
     }
 }
 
+/// Half-open hit testing assigns an exact join to the following clip.
 fn hit(spans: &[Span], time: Time) -> Option<usize> {
     if time < Time::ZERO {
         return None;
@@ -579,6 +610,7 @@ fn handle_width(width: f64) -> f64 {
     (width * 0.25).clamp(1.0, 10.0)
 }
 
+/// Quadratic edge acceleration based on elapsed UI time, clamped to bounds.
 fn edge_scroll(view: View, x: f64, dt: f64, min: f64, max: f64) -> f64 {
     let zone = (view.width * 0.2).min(48.0);
     let direction = if x < zone {
