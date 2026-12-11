@@ -20,6 +20,8 @@ def measure(x11, executable, size, project, env, log):
         if wait_for_picture(x11, window, timeout=30) is None:
             raise RuntimeError("Project did not display its first frame")
         x11.command("windowfocus", window, check=True)
+        # Measure elapsed time to a changed composed sample after native key
+        # delivery, rather than timing the internal seek command itself.
         samples = []
         for _ in range(5):
             time.sleep(0.35)

@@ -31,6 +31,8 @@ def playhead_time(x11, window):
 
 
 def check(app, fixture, scratch, xdotool):
+    # Keyboard support depends on the dynamically loaded XKB companion as
+    # well as its core library; check the relocated package before UI input.
     required = ("libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libxcb-xkb.so.1")
     for library in required:
         if not (app / "lib" / library).is_file():

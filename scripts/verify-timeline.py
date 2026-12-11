@@ -85,6 +85,8 @@ def verify(executable, fixtures, xdotool):
                 finally:
                     x.x11.XDestroyImage(image)
 
+            # Inspect saved project cuts as the transaction oracle; pixel
+            # changes alone cannot prove correct committed edit history.
             def check(expected, event):
                 last_write = project.stat().st_mtime_ns
                 command("key", "ctrl+s")
@@ -98,6 +100,8 @@ def verify(executable, fixtures, xdotool):
                 time.sleep(0.25)
                 check(initial, "single undo")
 
+            # Observe displacement before button release, independently of
+            # the subsequent persisted edit assertions.
             def assert_live(before):
                 assert pixels(8, 568, 1080, 52) != before, "the held edit did not change the timeline"
 
@@ -162,6 +166,8 @@ def verify(executable, fixtures, xdotool):
             release()
             check(initial, "outside release cancels reorder")
 
+            # Transfer native focus while capture is held, then restore it
+            # before release to prove the gesture cannot resume implicitly.
             begin((230, 594), (1000, 594))
             x.x11.XDefaultRootWindow.argtypes = (ctypes.c_void_p,)
             x.x11.XDefaultRootWindow.restype = ctypes.c_ulong

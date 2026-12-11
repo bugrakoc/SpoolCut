@@ -1,3 +1,5 @@
+//! Compatibility checks against the released Qt CLI, not a second editor
+//! implementation. The ignored integration test requires the external oracle.
 use serde_json::{Value, json};
 use spoolcut::{edit::Edit, project, timing::Time};
 use std::{
@@ -26,6 +28,7 @@ fn rust_cli(cwd: &Path) -> Command {
     command
 }
 
+/// Compare compressed payloads and packet clocks independently of the CLI plan.
 fn packet_table(path: &Path) -> Value {
     cli_json(
         Command::new(spoolcut::process::tool("ffprobe"))
@@ -70,6 +73,7 @@ fn rational(value: &Value) -> Time {
     .unwrap()
 }
 
+/// Ensure project geometry and CLI packet planning agree on exact cuts/rate.
 fn assert_timing_matches_plan(edit: &Edit, plan: &Value) {
     let sequence = &edit.sequence;
     assert_eq!(
@@ -161,6 +165,7 @@ fn h264_aac_project_and_cli() {
 
     let copy_name = "Rust round trip.spoolcut.json";
     project::save(&folder.join(copy_name), &edit).unwrap();
+    // Move both the project and its relative media to test portability.
     let relocated = cwd.join("Relocated project");
     fs::rename(folder, &relocated).unwrap();
     let copy = relocated.join(copy_name);
