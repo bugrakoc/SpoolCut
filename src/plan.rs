@@ -15,8 +15,8 @@ use std::{
 };
 
 const MICROS: i64 = 1_000_000;
-const NANOS: i64 = 1_000_000_000;
 const CLOCK_ERROR: &str = "Timeline timestamp overflows";
+const DECODE_OVERLAP: &str = "video decode timestamps overlap the next clip";
 
 pub(crate) struct Pcm {
     pub start: i64,
@@ -53,7 +53,8 @@ pub fn inspect(path: &std::path::Path, cancel: &AtomicBool) -> Result<Value> {
 }
 
 pub fn plan(edit: &Edit, cancel: &AtomicBool) -> Result<Value> {
-    let plan = prepare(edit, false, 0, cancel)?;
+    let mut plan = prepare(edit, false, cancel)?;
+    plan.declaration = video::select_declaration(&plan, 0, cancel)?;
     let clips = plan
         .clips
         .iter()
@@ -104,7 +105,7 @@ impl Plan {
     }
 }
 
-pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool) -> Result<Plan> {
+pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<Plan> {
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
     }
@@ -120,12 +121,18 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
             .sources
             .get(&clip.source)
             .ok_or_else(|| format!("unknown source {}", clip.source))?;
+        if source.media.is_some() || source.changed() {
+            source.available()?;
+        }
         let mut index = media::read(&source.path, hashes, cancel)
             .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
+        if source.media.is_some() {
+            source.available()?;
+        }
         if let Some(reason) = &index.info.preview_only {
             return Err(format!("inspecting {}: {reason}", source.path.display()));
         }
-        index.inspect_details(&source.path, cancel)?;
+        index.inspect_details(&source.path, cancel, false)?;
         if let Some(first) = reference {
             let first: &Index = &sources[first];
             media::compatible(&first.info, &index.info)?;
@@ -134,11 +141,11 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
         }
         inspected.insert(
             clip.source.clone(),
-            Source {
-                path: source.path.clone(),
-                media: Some(Arc::new(index.info.clone())),
-                problem: None,
-            },
+            Source::new(
+                source.path.clone(),
+                Some(Arc::new(index.info.clone())),
+                None,
+            ),
         );
         sources.insert(clip.source.clone(), index);
     }
@@ -154,19 +161,18 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
         clips: Vec::new(),
         sources,
     };
-    let (mut clock_ns, mut grid_frames, mut pcm_samples) = (0i64, 0i64, 0i64);
+    let (mut timeline_clock, mut pcm_samples) = (Time::ZERO, 0i64);
     for (i, clip) in sequence.clips.iter().enumerate() {
         media::check_cancel(cancel)?;
         let source = &plan.sources[&clip.source];
         let speed = sequence.speed(&inspected, &source.info)?;
-        let (planned, duration_ns) = plan_clip(
+        let (planned, end) = plan_clip(
             source,
             clip,
             rate,
             speed,
             plan.duration,
-            clock_ns,
-            grid_frames,
+            timeline_clock,
             process::media_format(&edit.sources[&clip.source].path)? == "matroska",
         )
         .map_err(|error| format!("Clip {} ({}): {error}", i + 1, clip.source))?;
@@ -182,21 +188,13 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, clock: i64, cancel: &AtomicBool
             }
             pcm_samples = pcm_samples.checked_add(pcm.count).ok_or(CLOCK_ERROR)?;
         }
-        grid_frames = if planned.grid.is_some() {
-            grid_frames
-                .checked_add(planned.video.len() as i64)
-                .ok_or(CLOCK_ERROR)?
-        } else {
-            0
-        };
-        clock_ns = clock_ns.checked_add(duration_ns).ok_or(CLOCK_ERROR)?;
+        timeline_clock = end;
         plan.duration = plan
             .duration
             .checked_add(planned.duration)
             .ok_or(CLOCK_ERROR)?;
         plan.clips.push(planned);
     }
-    plan.declaration = video::select_declaration(&plan, clock, cancel)?;
     Ok(plan)
 }
 
@@ -207,10 +205,9 @@ fn plan_clip(
     rate: Time,
     speed: Time,
     start: i64,
-    clock_ns: i64,
-    grid_frames: i64,
+    clock: Time,
     matroska: bool,
-) -> Result<(PlannedClip, i64)> {
+) -> Result<(PlannedClip, Time)> {
     if clip.start >= clip.end {
         return Err("in_pts must be less than out_pts".into());
     }
@@ -235,40 +232,23 @@ fn plan_clip(
     }
     let grid = (source.audio.is_none() && source.info.cfr).then_some(rate);
     let audio = source.audio.is_some();
-    let duration_ns = if let Some(grid) = grid {
-        let cumulative_frames = grid_frames
-            .checked_add(video.len() as i64)
-            .ok_or(CLOCK_ERROR)?;
-        frame_time(cumulative_frames, grid, NANOS)? - frame_time(grid_frames, grid, NANOS)?
-    } else {
+    if grid.is_none() {
         let packet = selected.iter().max_by_key(|packet| packet.pts).unwrap();
-        if (audio || clip.end == source.info.end)
-            && !packet
-                .duration
-                .filter(|duration| *duration > 0)
-                .and_then(|duration| packet.pts?.checked_add(duration))
-                .is_some_and(|end| end.abs_diff(clip.end) <= u64::from(matroska))
-        {
+        if (audio || clip.end == source.info.end) && !video_ends_at(packet, clip.end, matroska) {
             return Err("The final video frame does not end at out_pts".into());
         }
-        source
-            .info
-            .delta(clip.start, clip.end)
-            .and_then(|time| time.checked_div(speed))
-            .and_then(|time| time.scaled(NANOS))
-            .ok_or(CLOCK_ERROR)?
-    };
+    }
+    let exact_duration = source
+        .info
+        .timeline_offset(clip.start, clip.end, speed)
+        .ok_or(CLOCK_ERROR)?;
+    let end = clock.checked_add(exact_duration).ok_or(CLOCK_ERROR)?;
+    let duration_us = exact_duration.scaled(MICROS).ok_or(CLOCK_ERROR)?;
     let duration = if audio {
-        source
-            .info
-            .delta(clip.start, clip.end)
-            .and_then(|time| time.scaled(MICROS))
-            .ok_or(CLOCK_ERROR)?
+        duration_us
     } else {
-        let end = clock_ns.checked_add(duration_ns).ok_or(CLOCK_ERROR)?;
-        Time::new(end, 1000)
+        end.scaled(MICROS)
             .ok_or(CLOCK_ERROR)?
-            .round()
             .checked_sub(start)
             .ok_or(CLOCK_ERROR)?
     };
@@ -293,61 +273,83 @@ fn plan_clip(
         speed,
         grid,
     };
-    if !audio && grid.is_none() && planned.decode(source, planned.video.len() - 1)? >= duration {
-        return Err("video decode timestamps overlap the next clip".into());
+    if !audio && grid.is_none() {
+        check_decode_end(
+            planned.decode(source, planned.video.len() - 1)?,
+            exact_duration,
+        )?;
     }
-    Ok((planned, duration_ns))
+    Ok((planned, end))
 }
 
-fn plan_aac(source: &Index, clip: &Clip, matroska: bool) -> Result<Range<usize>> {
-    let samples = &source.audio_samples[..source.audio_packets.len()];
-    let base = Time::new(1, source.audio_rate).unwrap();
-    let start = source
-        .info
-        .base
+fn video_ends_at(packet: &media::Packet, stop: i64, matroska: bool) -> bool {
+    packet
+        .duration
+        .filter(|duration| *duration > 0)
+        .and_then(|duration| packet.pts?.checked_add(duration))
+        .is_some_and(|end| end.abs_diff(stop) <= u64::from(matroska))
+}
+
+fn aac_range(samples: &[i64], rate: i64, clip: &Clip, video_base: Time) -> Result<Range<usize>> {
+    let samples = &samples[..samples.len() - 1];
+    let start = video_base
         .checked_mul(Time::integer(clip.start))
         .ok_or(CLOCK_ERROR)?;
-    let stop = source
-        .info
-        .base
+    let stop = video_base
         .checked_mul(Time::integer(clip.end))
         .ok_or(CLOCK_ERROR)?;
-    let first =
-        samples.partition_point(|&sample| Time::new(sample, source.audio_rate).unwrap() < start);
-    let last = samples.partition_point(|&sample| {
-        add_samples(sample, 1024, source.audio_rate).is_ok_and(|end| end <= stop)
-    });
+    let first = samples.partition_point(|&sample| Time::new(sample, rate).unwrap() < start);
+    let last = samples
+        .partition_point(|&sample| add_samples(sample, 1024, rate).is_ok_and(|end| end <= stop));
     if first >= last
-        || add_samples(samples[first], -1024, source.audio_rate)? > start
-        || add_samples(samples[last - 1], 2048, source.audio_rate)? < stop
+        || add_samples(samples[first], -1024, rate)? > start
+        || add_samples(samples[last - 1], 2048, rate)? < stop
     {
         return Err("Selected audio does not cover the clip within one complete AAC frame".into());
     }
-    for i in first..last {
-        let packet = &source.audio_packets[i];
-        if !packet.usable() {
-            return Err("Selected audio contains unusable packets".into());
-        }
-        if !matroska {
-            let actual = packet.duration.and_then(|duration| {
-                source
-                    .audio
-                    .as_ref()?
-                    .base()
-                    .ok()?
-                    .checked_mul(Time::integer(duration))
-            });
-            let expected = source.audio_samples[i + 1]
-                .checked_sub(samples[i])
-                .and_then(|difference| Time::new(difference, source.audio_rate));
-            if actual.is_none()
-                || (actual != base.checked_mul(Time::integer(1024)) && actual != expected)
-            {
-                return Err("Selected audio contains a partial AAC frame".into());
-            }
+    Ok(first..last)
+}
+
+fn aac_packet_problem(source: &Index, index: usize, matroska: bool) -> Option<&'static str> {
+    let packet = &source.audio_packets[index];
+    if !packet.usable() {
+        return Some("Selected audio contains unusable packets");
+    }
+    if !matroska {
+        let actual = packet.duration.and_then(|duration| {
+            source
+                .audio
+                .as_ref()?
+                .base()
+                .ok()?
+                .checked_mul(Time::integer(duration))
+        });
+        let samples = &source.audio_samples;
+        let expected = samples[index + 1]
+            .checked_sub(samples[index])
+            .and_then(|difference| Time::new(difference, source.audio_rate));
+        if actual.is_none() || (actual != Time::new(1024, source.audio_rate) && actual != expected)
+        {
+            return Some("Selected audio contains a partial AAC frame");
         }
     }
-    Ok(first..last)
+    None
+}
+
+fn plan_aac(source: &Index, clip: &Clip, matroska: bool) -> Result<Range<usize>> {
+    let range = aac_range(
+        &source.audio_samples,
+        source.audio_rate,
+        clip,
+        source.info.base,
+    )?;
+    if let Some(reason) = range
+        .clone()
+        .find_map(|i| aac_packet_problem(source, i, matroska))
+    {
+        return Err(reason.into());
+    }
+    Ok(range)
 }
 
 fn add_samples(sample: i64, offset: i64, rate: i64) -> Result<Time> {
@@ -357,16 +359,27 @@ fn add_samples(sample: i64, offset: i64, rate: i64) -> Result<Time> {
         .ok_or_else(|| CLOCK_ERROR.into())
 }
 
-fn plan_pcm(source: &Index, clip: &Clip) -> Result<(Range<usize>, Pcm)> {
-    let samples = &source.audio_samples;
-    let start = media::sample_at(source.info.base, clip.start, source.audio_rate)?;
-    let end = media::sample_at(source.info.base, clip.end, source.audio_rate)?;
+fn pcm_range(
+    samples: &[i64],
+    rate: i64,
+    clip: &Clip,
+    video_base: Time,
+) -> Result<(Range<usize>, i64, i64)> {
+    let start = media::sample_at(video_base, clip.start, rate)?;
+    let end = media::sample_at(video_base, clip.end, rate)?;
     if start < samples[0] || end > *samples.last().unwrap() || end <= start {
         return Err("24-bit PCM does not cover the selected video interval".into());
     }
     let first = samples.partition_point(|&sample| sample <= start) - 1;
     let last = samples.partition_point(|&sample| sample < end);
-    if source.audio_packets[first..last]
+    Ok((first..last, start, end))
+}
+
+fn plan_pcm(source: &Index, clip: &Clip) -> Result<(Range<usize>, Pcm)> {
+    let samples = &source.audio_samples;
+    let (range, start, end) = pcm_range(samples, source.audio_rate, clip, source.info.base)?;
+    let first = range.start;
+    if source.audio_packets[range.clone()]
         .iter()
         .any(|packet| !packet.usable())
     {
@@ -377,13 +390,159 @@ fn plan_pcm(source: &Index, clip: &Clip) -> Result<(Range<usize>, Pcm)> {
         count: end.checked_sub(start).ok_or(CLOCK_ERROR)?,
         skip: start.checked_sub(samples[first]).ok_or(CLOCK_ERROR)?,
     };
-    Ok((first..last, pcm))
+    Ok((range, pcm))
 }
 
-fn frame_time(frames: i64, rate: Time, resolution: i64) -> Result<i64> {
+/// Keep the selection constraints needed by pointer edits after inspection
+/// drops the demuxed packets. Export still checks the selected packet ranges.
+#[derive(Debug)]
+pub(crate) struct EditCuts {
+    bad_video: Vec<i64>,
+    bad_ends: Vec<i64>,
+    audio: Option<AudioCuts>,
+    vfr_decode: Option<DecodeCuts>,
+}
+
+#[derive(Debug)]
+struct DecodeCuts {
+    starts: Vec<(i64, Option<i64>)>,
+    ends: Vec<(i64, Option<i64>)>,
+}
+
+#[derive(Debug)]
+struct AudioCuts {
+    samples: Vec<i64>,
+    rate: i64,
+    pcm: bool,
+    bad_packets: Vec<(usize, &'static str)>,
+}
+
+impl EditCuts {
+    pub fn new(source: &Index, matroska: bool) -> Self {
+        let mut bad_video: Vec<_> = source
+            .video_packets
+            .iter()
+            .filter(|packet| !packet.usable())
+            .filter_map(|packet| packet.pts)
+            .collect();
+        bad_video.sort_unstable();
+        let mut bad_ends = Vec::new();
+        let mut first = *source.cuts.values().next().unwrap();
+        let has_audio = source.audio.is_some();
+        for (end, last) in source
+            .cuts
+            .iter()
+            .skip(1)
+            .map(|(&pts, &index)| (pts, index))
+            .chain([(source.info.end, source.video_packets.len())])
+        {
+            if (has_audio || (!source.info.cfr && end == source.info.end))
+                && !source.video_packets[first..last]
+                    .iter()
+                    .max_by_key(|packet| packet.pts)
+                    .is_some_and(|packet| video_ends_at(packet, end, matroska))
+            {
+                bad_ends.push(end);
+            }
+            first = last;
+        }
+        let audio = has_audio.then(|| {
+            let pcm = source.pcm_block != 0;
+            let bad_packets = source
+                .audio_packets
+                .iter()
+                .enumerate()
+                .filter_map(|(i, packet)| {
+                    let reason = if pcm {
+                        (!packet.usable()).then_some("Selected PCM contains unusable packets")
+                    } else {
+                        aac_packet_problem(source, i, matroska)
+                    };
+                    reason.map(|reason| (i, reason))
+                })
+                .collect();
+            AudioCuts {
+                samples: source.audio_samples.clone(),
+                rate: source.audio_rate,
+                pcm,
+                bad_packets,
+            }
+        });
+        let vfr_decode = (!has_audio && !source.info.cfr).then(|| DecodeCuts {
+            starts: source
+                .cuts
+                .iter()
+                .map(|(&pts, &index)| (pts, source.video_packets[index].dts))
+                .collect(),
+            ends: source
+                .cuts
+                .iter()
+                .skip(1)
+                .map(|(&pts, &index)| (pts, source.video_packets[index - 1].dts))
+                .chain([(
+                    source.info.end,
+                    source.video_packets.last().and_then(|packet| packet.dts),
+                )])
+                .collect(),
+        });
+        Self {
+            bad_video,
+            bad_ends,
+            audio,
+            vfr_decode,
+        }
+    }
+
+    pub fn validate(&self, clip: &Clip, media: &media::Media, speed: Time) -> Result<()> {
+        if self.bad_ends.binary_search(&clip.end).is_ok() {
+            return Err("The final video frame does not end at out_pts".into());
+        }
+        let first_bad = self.bad_video.partition_point(|&pts| pts < clip.start);
+        if self
+            .bad_video
+            .get(first_bad)
+            .is_some_and(|&pts| pts < clip.end)
+        {
+            return Err("Selected video contains unusable packets".into());
+        }
+        if let Some(audio) = &self.audio {
+            let range = if audio.pcm {
+                pcm_range(&audio.samples, audio.rate, clip, media.base)?.0
+            } else {
+                aac_range(&audio.samples, audio.rate, clip, media.base)?
+            };
+            let first_bad = audio
+                .bad_packets
+                .partition_point(|&(index, _)| index < range.start);
+            if let Some(&(index, reason)) = audio.bad_packets.get(first_bad)
+                && index < range.end
+            {
+                return Err(reason.into());
+            }
+        }
+        if let Some(cuts) = &self.vfr_decode {
+            let at = |edges: &[(i64, Option<i64>)], pts| {
+                edges
+                    .binary_search_by_key(&pts, |&(pts, _)| pts)
+                    .ok()
+                    .and_then(|i| edges[i].1)
+            };
+            let first = at(&cuts.starts, clip.start).ok_or("The cut has no decode timestamp")?;
+            let last = at(&cuts.ends, clip.end).ok_or("Missing decode timestamp")?;
+            let decode = scaled_us(media, first, last, speed)?;
+            let duration = media
+                .timeline_offset(clip.start, clip.end, speed)
+                .ok_or(CLOCK_ERROR)?;
+            check_decode_end(decode, duration)?;
+        }
+        Ok(())
+    }
+}
+
+fn frame_time(frames: i64, rate: Time) -> Result<i64> {
     Time::integer(frames)
         .checked_div(rate)
-        .and_then(|time| time.scaled(resolution))
+        .and_then(|time| time.scaled(MICROS))
         .ok_or_else(|| CLOCK_ERROR.into())
 }
 
@@ -394,26 +553,12 @@ impl PlannedClip {
                 .checked_sub(ticks_us(source.info.base, self.clip.start)?)
                 .ok_or_else(|| CLOCK_ERROR.into());
         }
-        let offset = source.info.delta(self.clip.start, pts).ok_or(CLOCK_ERROR)?;
-        if let Some(grid) = self.grid {
-            let frames = offset
-                .checked_mul(
-                    source
-                        .info
-                        .nominal
-                        .ok_or("Source frame rate is unavailable")?,
-                )
-                .ok_or(CLOCK_ERROR)?
-                .round();
-            frame_time(frames, grid, MICROS)
-        } else {
-            rounded_us(offset, self.speed)
-        }
+        scaled_us(&source.info, self.clip.start, pts, self.speed)
     }
 
     pub fn decode(&self, source: &Index, ordinal: usize) -> Result<i64> {
         if let Some(grid) = self.grid {
-            return frame_time(ordinal as i64, grid, MICROS);
+            return frame_time(ordinal as i64, grid);
         }
         let first = source.video_packets[self.video.start]
             .dts
@@ -421,22 +566,62 @@ impl PlannedClip {
         let current = source.video_packets[self.video.start + ordinal]
             .dts
             .ok_or("Missing decode timestamp")?;
-        let offset = source.info.delta(first, current).ok_or(CLOCK_ERROR)?;
-        rounded_us(offset, self.speed)
+        scaled_us(&source.info, first, current, self.speed)
     }
 }
 
-fn rounded_us(offset: Time, speed: Time) -> Result<i64> {
-    offset
-        .checked_div(speed)
-        .and_then(|time| time.scaled(NANOS))
-        .and_then(|ns| Time::new(ns, 1000))
-        .map(Time::round)
+fn scaled_us(media: &media::Media, start: i64, end: i64, speed: Time) -> Result<i64> {
+    media
+        .timeline_offset(start, end, speed)
+        .and_then(|time| time.scaled(MICROS))
         .ok_or_else(|| CLOCK_ERROR.into())
+}
+
+fn check_decode_end(last_dts: i64, duration: Time) -> Result<()> {
+    // A clip's rounded span can be as short as the floor of its exact
+    // duration, depending on its position in a mixed timeline.
+    let (num, den) = duration
+        .checked_mul(Time::integer(MICROS))
+        .ok_or(CLOCK_ERROR)?
+        .parts();
+    if last_dts >= num / den {
+        return Err(DECODE_OVERLAP.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn ticks_us(base: Time, pts: i64) -> Result<i64> {
     base.checked_mul(Time::integer(pts))
         .and_then(|time| time.scaled(MICROS))
         .ok_or_else(|| CLOCK_ERROR.into())
+}
+
+#[cfg(test)]
+mod edit_cut_tests {
+    use super::*;
+
+    #[test]
+    fn cached_audio_selection_uses_complete_frames_and_exact_pcm_samples() {
+        let base = Time::new(1, 48000).unwrap();
+        let clip = Clip {
+            id: 1,
+            source: "audio".into(),
+            start: 1024,
+            end: 3072,
+        };
+        assert_eq!(
+            aac_range(&[0, 1024, 2048, 3072, 4096], 48000, &clip, base).unwrap(),
+            1..3
+        );
+        let short = Clip {
+            start: 1025,
+            end: 2050,
+            ..clip
+        };
+        assert!(aac_range(&[0, 1024, 2048, 3072, 4096], 48000, &short, base).is_err());
+        assert_eq!(
+            pcm_range(&[0, 1024, 2048, 3072, 4096], 48000, &short, base).unwrap(),
+            (1..3, 1025, 2050)
+        );
+    }
 }

@@ -3,9 +3,11 @@
 #[cfg(feature = "allocation-profile")]
 mod alloc_profile;
 mod app;
+mod magnetic;
 mod preview;
 mod session;
 mod system;
+mod thumbnails;
 mod timeline;
 mod validation;
 #[cfg(target_os = "linux")]

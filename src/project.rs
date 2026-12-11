@@ -1,9 +1,12 @@
-//! JSON project persistence and legacy project migration.
+//! Read and write the exact source cuts and timeline rate of a project.
+//! JSON persistence and legacy migration preserve integer cut timestamps
+//! and rational timeline rates. Opening never rewrites the file.
 //!
-//! Store source paths, exact integer cut timestamps and rational timeline
-//! rates rather than cached media metadata. Opening never rewrites the file.
+//! Stored recovery state and prior source clocks support relinking;
+//! runtime inspection data and undo history are not serialized.
+
 use crate::{
-    edit::{Clip, Edit, Source, validate_cut, validate_rate},
+    edit::{Clip, Edit, Source, validate_rate},
     media,
     process::Result,
     timing::Time,
@@ -27,7 +30,24 @@ struct Document {
     timeline_fps: Option<FrameRate>,
     #[serde(deserialize_with = "unique_sources")]
     sources: BTreeMap<String, PathBuf>,
+    /// Persist confirmed replacements by source ID, independently of the
+    /// project path and the machine's file IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    changed_sources: BTreeMap<String, Option<SourceClock>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    recovering: bool,
     clips: Vec<Entry>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SourceClock {
+    time_base: String,
+    nominal_fps: Option<String>,
 }
 
 /// Reject duplicate IDs instead of silently replacing an earlier source.
@@ -79,8 +99,8 @@ struct Entry {
 /// Opens a project for editing, retaining unavailable sources for relinking.
 ///
 /// # Errors
-/// Returns an error for invalid project structure, incompatible resolved cuts,
-/// failed migration of resolved clips, or cancellation.
+/// Returns an error for invalid project structure, failed sequence resolution
+/// outside saved recovery mode, I/O errors or cancellation.
 pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
     load(path, false, cancel)
 }
@@ -97,6 +117,13 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     let project: Document = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
     let explicit_fps = project.timeline_fps.is_some();
     let mut edit = Edit::default();
+    if project
+        .changed_sources
+        .keys()
+        .any(|id| !project.sources.contains_key(id))
+    {
+        return Err("Unknown changed source ID".into());
+    }
     if let Some(fps) = project.timeline_fps {
         let rate = fps
             .rate
@@ -117,9 +144,9 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             }
             _ => return Err("Unsupported project FPS mode or assignment".into()),
         }
-    // Missing timeline FPS identifies a legacy populated project. Defer rate
-    // migration until the original media and per-clip speeds are available.
     } else if !project.clips.is_empty() {
+        // Missing timeline FPS identifies a legacy populated project. Defer
+        // rate migration until the original media and speeds are available.
         edit.sequence.legacy_speeds = Some(BTreeMap::new());
     }
     for entry in &project.clips {
@@ -155,9 +182,11 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             .parent()
             .ok_or("Missing project directory")?
             .join(source);
+        let changed = project.changed_sources.get(&id);
         // GUI loading retains missing or unsupported sources as unresolved
-        // records; the CLI leaves inspection to the planner.
-        let (info, problem) = if cli {
+        // records. Previously changed sources require explicit recovery;
+        // the CLI leaves inspection to the planner.
+        let (info, problem) = if cli || changed.is_some() {
             (None, None)
         } else {
             match media::inspect(&path, cancel) {
@@ -167,11 +196,24 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
                 Err(error) => return Err(error),
             }
         };
-        let record = Source {
-            path,
-            media: info,
-            problem,
-        };
+        let mut record = Source::new(path, info, problem);
+        if let Some(clock) = changed {
+            record.mark_changed();
+            if let Some(clock) = clock {
+                let base = clock.time_base.parse::<Time>()?;
+                let nominal = clock
+                    .nominal_fps
+                    .as_deref()
+                    .map(str::parse::<Time>)
+                    .transpose()?;
+                if base <= Time::ZERO || nominal.is_some_and(|rate| rate <= Time::ZERO) {
+                    return Err("Invalid changed source clock".into());
+                }
+                record.prior_clock = Some((base, nominal));
+            }
+        } else if !cli {
+            record.refresh();
+        }
         edit.sources.insert(id, record);
     }
     for entry in project.clips {
@@ -181,24 +223,21 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             start: entry.in_pts,
             end: entry.out_pts,
         };
-        if let Some(media) = &edit.sources[&clip.source].media {
-            validate_cut(&clip, media)?;
-        }
         if let Some(speeds) = &mut edit.sequence.legacy_speeds {
             speeds.insert(clip.id, entry.speed_percent.unwrap_or(100));
         }
         edit.sequence.clips.push(clip);
     }
-    // Do not force migration or span validation while a referenced source
-    // is unresolved. Relinking can restore the missing timing information.
-    if edit
-        .sequence
-        .clips
-        .iter()
-        .all(|clip| edit.sources[&clip.source].media.is_some())
-    {
-        edit.sequence.migrate(&edit.sources)?;
-        edit.sequence.spans(&edit.sources)?;
+    if !cli {
+        // Resolve a clone so a failed check cannot partially migrate the
+        // saved sequence. Unavailable sources retain their exact cuts;
+        // saved recovery mode also permits reopening a failed resolution.
+        let mut resolved = edit.sequence.clone();
+        match resolved.resolve(&edit.sources) {
+            Ok(()) => edit.sequence = resolved,
+            Err(_) if project.recovering => edit.sequence.recovering = true,
+            Err(error) => return Err(error),
+        }
     }
     if cancel.load(Ordering::Relaxed) {
         return Err("Operation cancelled".into());
@@ -264,6 +303,23 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
     let document = Document {
         timeline_fps,
         sources,
+        changed_sources: edit
+            .sources
+            .iter()
+            .filter_map(|(id, source)| {
+                // Saving is an operation boundary as well. Keep a detected
+                // replacement sticky even if it occurred since the last refresh.
+                let _ = source.available();
+                source.changed().then(|| {
+                    let clock = source.known_clock().map(|(base, nominal)| SourceClock {
+                        time_base: base.to_string(),
+                        nominal_fps: nominal.map(|rate| rate.to_string()),
+                    });
+                    (id.clone(), clock)
+                })
+            })
+            .collect(),
+        recovering: edit.sequence.recovering || edit.unavailable_timeline_source().is_some(),
         clips,
     };
     // Stage beside the destination and sync before publishing, so an error
@@ -289,6 +345,236 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process;
+    use std::{process::Command, time::Duration};
+
+    /// Removing the last missing clip exposes an incompatible AAC/PCM
+    /// pair. That history entry must stay recoverable until either is removed.
+    #[test]
+    fn recovery_removal_validates_remaining_sequence_and_preserves_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.json");
+        let recovery = dir.path().join("recovery.json");
+        let cancel = AtomicBool::new(false);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let aac = dir.path().join("aac.mp4");
+        let pcm = dir.path().join("pcm.mov");
+        for (codec, path) in [("aac", &aac), ("pcm_s24le", &pcm)] {
+            let mut ffmpeg = Command::new(process::tool("ffmpeg"));
+            ffmpeg
+                .args(["-v", "error", "-i"])
+                .arg(&fixture)
+                .args(["-f", "lavfi", "-i", "sine=duration=3:sample_rate=48000"])
+                .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", codec])
+                .arg(path);
+            process::run(ffmpeg, &cancel, Duration::from_secs(30), 4096).unwrap();
+        }
+        let clips = ["aac", "pcm", "missing"]
+            .map(|source| serde_json::json!({"source": source, "in_pts": 0, "out_pts": 24000}));
+        let document = serde_json::json!({
+            "timeline_fps": {"mode": "manual", "rate": "24/1"},
+            "sources": {"aac": aac, "pcm": pcm, "missing": "missing.mp4"},
+            "clips": clips
+        });
+        std::fs::write(&original, document.to_string()).unwrap();
+        let mut edit = open(&original, &cancel).unwrap();
+        let clips = edit.sequence.clips.clone();
+        edit.select(Some(clips[2].id));
+        edit.remove().unwrap();
+        let incompatible = |edit: &Edit| {
+            assert!(edit.sequence.recovering);
+            assert!(edit.unavailable_timeline_source().is_none());
+            let error = edit.sequence.spans(&edit.sources).unwrap_err();
+            assert!(
+                error.contains("AAC-LC") && error.contains("PCM 24-bit"),
+                "{error}"
+            );
+        };
+        incompatible(&edit);
+        save(&recovery, &edit).unwrap();
+        let reopened = open(&recovery, &cancel).unwrap();
+        incompatible(&reopened);
+        assert!(crate::plan::plan(&open_for_cli(&recovery, &cancel).unwrap(), &cancel).is_err());
+
+        edit.select(Some(clips[0].id));
+        edit.remove().unwrap();
+        assert!(!edit.sequence.recovering);
+        assert_eq!(edit.sequence.clips, clips[1..2]);
+        assert_eq!(
+            edit.sequence.spans(&edit.sources).unwrap()[0].end,
+            Time::integer(1)
+        );
+        edit.undo();
+        incompatible(&edit);
+        edit.undo();
+        assert_eq!(edit.sequence.clips, clips);
+        assert!(edit.unavailable_timeline_source().is_some());
+        edit.redo();
+        incompatible(&edit);
+        edit.redo();
+        assert!(!edit.sequence.recovering);
+
+        // The incompatible clip can also be removed before the missing one.
+        let mut edit = open(&original, &cancel).unwrap();
+        edit.select(Some(clips[1].id));
+        edit.remove().unwrap();
+        assert!(edit.unavailable_timeline_source().is_some());
+        edit.select(Some(clips[2].id));
+        edit.remove().unwrap();
+        assert!(!edit.sequence.recovering);
+        assert_eq!(edit.sequence.clips, clips[..1]);
+        assert_eq!(
+            edit.sequence.spans(&edit.sources).unwrap()[0].end,
+            Time::integer(1)
+        );
+    }
+
+    #[test]
+    fn saved_replacement_survives_relocation_until_explicit_relink() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("bundle");
+        std::fs::create_dir(&bundle).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let source = bundle.join("source.mp4");
+        std::fs::copy(&fixture, &source).unwrap();
+        let cancel = AtomicBool::new(false);
+        let file = bundle.join("original.json");
+        let legacy = r#"{"sources":{"a":"source.mp4"},"clips":[{"source":"a","in_pts":0,"out_pts":24000,"speed_percent":100}]}"#;
+        std::fs::write(&file, legacy).unwrap();
+        let edit = open(&file, &cancel).unwrap();
+        let saved = bundle.join("saved.json");
+        save(&saved, &edit).unwrap();
+        assert!(
+            !std::fs::read_to_string(&saved)
+                .unwrap()
+                .contains("changed_sources")
+        );
+
+        // A compatible file with matching cuts must still be rejected.
+        std::fs::rename(&source, bundle.join("old.mp4")).unwrap();
+        std::fs::copy(fixture.with_file_name("export-b.mp4"), &source).unwrap();
+        replace(&saved, &edit).unwrap();
+        assert!(edit.sources["a"].changed());
+        let relocated = dir.path().join("relocated");
+        std::fs::rename(&bundle, &relocated).unwrap();
+        let path = relocated.join("saved.json");
+        let mut reopened = open(&path, &cancel).unwrap();
+        assert!(reopened.sources["a"].changed());
+        let cli = open_for_cli(&path, &cancel).unwrap();
+        assert!(
+            crate::plan::plan(&cli, &cancel)
+                .unwrap_err()
+                .contains("Relink")
+        );
+        let replacement = relocated.join("source.mp4");
+        let mut media = media::inspect(&replacement, &cancel).unwrap();
+        let base = media.base;
+        media.base = Time::new(1, 2).unwrap();
+        let bad = Source::new(replacement.clone(), Some(Arc::new(media.clone())), None);
+        assert!(reopened.relink("a", bad).unwrap_err().contains("time base"));
+        assert!(reopened.sources["a"].changed());
+        media.base = base;
+        reopened
+            .relink("a", Source::new(replacement, Some(Arc::new(media)), None))
+            .unwrap();
+        replace(&path, &reopened).unwrap();
+        let copied = dir.path().join("copied");
+        std::fs::create_dir(&copied).unwrap();
+        std::fs::copy(&path, copied.join("saved.json")).unwrap();
+        std::fs::copy(relocated.join("source.mp4"), copied.join("source.mp4")).unwrap();
+        let loaded = open(&copied.join("saved.json"), &cancel).unwrap();
+        assert!(!loaded.sources["a"].changed());
+        assert_eq!(loaded.sequence.clips, edit.sequence.clips);
+        assert_eq!(
+            loaded.sequence.rate(&loaded.sources),
+            Some(Time::integer(24))
+        );
+        assert!(crate::plan::plan(&open_for_cli(&path, &cancel).unwrap(), &cancel).is_ok());
+    }
+
+    /// Three closed GOPs with audio covering only the first. Inspection
+    /// recovers safe video cuts, while selected-interval checks reject the
+    /// full clip because retaining it would leave an audio coverage gap.
+    #[test]
+    fn checks_selected_audio_on_open_paste_rate_change_and_relink() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("test.spoolcut.json");
+        let source = dir.path().join("short-audio.mp4");
+        let missing = dir.path().join("moved.mp4");
+        let cancel = AtomicBool::new(false);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let mut ffmpeg = Command::new(process::tool("ffmpeg"));
+        ffmpeg
+            .args(["-v", "error", "-i"])
+            .arg(fixture)
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=1.5:sample_rate=48000",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&source);
+        process::run(ffmpeg, &cancel, Duration::from_secs(30), 4096).unwrap();
+        let info = Arc::new(media::inspect(&source, &cancel).unwrap());
+        assert!(info.preview_only.is_none());
+        assert_eq!(info.boundaries, [0, 24000, 48000, 72000]);
+        let entry = |id, end| serde_json::json!({"source": id, "in_pts": 0, "out_pts": end});
+        let write = |clips: Vec<serde_json::Value>| {
+            let value = serde_json::json!({
+                "timeline_fps": {"mode": "automatic", "rate": "24/1"},
+                "sources": {"short": &source, "missing": &missing},
+                "clips": clips,
+            });
+            std::fs::write(&project, value.to_string()).unwrap();
+        };
+        let coverage =
+            |error: String| assert!(error.contains("Selected audio does not cover"), "{error}");
+        write(vec![entry("short", 72000)]);
+        coverage(open(&project, &cancel).err().unwrap());
+
+        write(vec![entry("short", 24000)]);
+        let mut edit = open(&project, &cancel).unwrap();
+        let clips = edit.sequence.clips.clone();
+        let mut invalid = clips[0].clone();
+        invalid.end = 72000;
+        edit.clipboard = Some(invalid.clone());
+        coverage(edit.paste(1).unwrap_err());
+        edit.undo();
+        assert_eq!(edit.sequence.clips, clips);
+
+        // Model a committed sequence from a build that checked cut
+        // boundaries without checking the selected audio interval.
+        edit.sequence.clips[0] = invalid;
+        coverage(edit.set_rate(Some(Time::integer(24))).unwrap_err());
+        assert_eq!(edit.sequence.manual_rate, None);
+        assert_eq!(edit.sequence.clips[0].end, 72000);
+
+        write(vec![entry("short", 24000), entry("missing", 72000)]);
+        let mut edit = open(&project, &cancel).unwrap();
+        let original = edit.sequence.clips.clone();
+        let replacement = Source::new(source, Some(info), None);
+        coverage(edit.relink("missing", replacement.clone()).unwrap_err());
+        assert_eq!(edit.sources["missing"].path, missing);
+        assert_eq!(edit.sequence.clips, original);
+        // Failed relinking leaves the unresolved project available for
+        // saving or for removing the offending instance with one undo.
+        let copy = dir.path().join("unresolved.spoolcut.json");
+        save(&copy, &edit).unwrap();
+        assert_eq!(open(&copy, &cancel).unwrap().sequence.clips, original);
+        edit.select(Some(original[1].id));
+        edit.remove().unwrap();
+        coverage(edit.relink("missing", replacement).unwrap_err()); // historical interval
+        edit.undo();
+        assert_eq!(edit.sequence.clips, original);
+    }
 
     // PTS values above the exact integer range of f64 must round-trip unchanged.
     #[test]

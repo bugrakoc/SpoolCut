@@ -53,6 +53,7 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py target/release/spoolcut-desktop fixtures
       - name: Package the AppImage and matching source
         run: |
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
@@ -102,7 +103,7 @@ jobs:
           chmod +x "$cli"
           test "$("$cli" --version)" = 'SpoolCut ${{ steps.version.outputs.version }}'
           log=dist/stream-copy.log
-          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed codec-promotion; do
+          for scenario in avc hevc main10 vfr short-tail rejected interrupt mixed cover-art pcm speed rational native-video variable-speed broader-timing codec-promotion; do
             echo "Testing $scenario" >> "$log"
             python3 tests/stream_copy.py "$scenario" --cli "$cli" >> "$log" 2>&1 || {
               cat "$log"
@@ -179,6 +180,7 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
           cargo fmt --all --check
           cargo clippy --all-targets --locked -- -D warnings
+          $env:SPOOLCUT_EGUI_MPV = (Get-ChildItem "$native\bin" -Filter '*mpv-2.dll' | Select-Object -First 1).FullName
           cargo test --locked
           cargo build --release --locked
           python scripts/fixtures.py fixtures
@@ -269,7 +271,7 @@ jobs:
           $env:PATH = "$runtime;$env:SystemRoot\System32;$env:SystemRoot;$env:PATH"
           if ((& $exe --version) -ne 'SpoolCut ${{ steps.version.outputs.version }}') { throw 'Unexpected CLI version' }
           & {
-            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','codec-promotion')) {
+            foreach ($scenario in @('avc','hevc','main10','vfr','short-tail','rejected','interrupt','mixed','cover-art','pcm','speed','rational','native-video','variable-speed','broader-timing','codec-promotion')) {
               "Testing $scenario"
               python tests/stream_copy.py $scenario --cli $exe
             }

@@ -1,5 +1,81 @@
 # Changelog
 
+## 0.7.0 — 2026-12-11
+
+- Magnetic timeline with live insertion, reorder, ripple trimming, safe-cut
+  snapping, edge autoscroll, cancellable gestures and single-step undo.
+- Asynchronous timeline video thumbnails with bounded resources and display
+  controls; exact sampling for native and retimed clips.
+- Broader verified video-only CFR/VFR timing compatibility and recovery of
+  missing ISO decode timestamps where the sample clock proves them safe.
+- Export Settings with compatible MKV/MP4/MOV selection, output summary and
+  actionable disabled-format reasons before Save As.
+- Hardened thumbnail shutdown, edit validation, recovery and clipboard
+  behavior; detected source replacements remain unresolved until relink,
+  including after saving and reopening a project with a change marker.
+- Preserve lossless stream copy, exact cuts and independent export verification.
+
+Published as [v0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
+from the maintainer-approved rc.3; no functional changes from that candidate.
+See the [0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md).
+The candidate history below is retained for traceability.
+
+## 0.7.0-rc.3
+
+- Open source files without waiting for FIFO peers on POSIX. Thumbnail
+  shutdown still cancels the active job and joins the worker.
+- Validate the timeline after recovery deletions. If the remaining clips
+  need repair, keep them editable and preserve undo and redo. A failed
+  cut leaves the clipboard untouched.
+- Check all timeline sources before starting or resuming playback. Save
+  detected replacements with the project so reopening still requires
+  explicit relinking, including for CLI export.
+
+See the [rc.3 notes](docs/RELEASE_NOTES_0.7.0-rc.3.md) and
+[qualification report](docs/0.7.0-rc.3-QUALIFICATION.md).
+
+## 0.7.0-rc.2
+
+- Sample timeline thumbnails at exact conformed timeline positions,
+  including CFR sources with quantized presentation timestamps (M-01).
+- Cancel pending thumbnail work and join its worker during normal exit;
+  handle unexpected worker disconnection with bounded restart backoff
+  (M-02, L-01).
+- Reuse cached selected-interval validation across committed edit and
+  project-resolution paths, including paste, rate changes and relink,
+  while retaining unresolved-project repair and export-time checks (M-03).
+- Detect same-path source replacements at operation boundaries and on
+  periodic refresh; mark changed media unresolved, stop stale preview use
+  and require explicit relinking (M-05).
+- Add targeted timing, child-process, worker-recovery, edit-validation
+  and source-replacement regressions.
+
+The corrective implementation and version bump are complete, and Linux
+and Windows CI passed. Local Linux qualification and maintainer-reported
+Windows testing passed. The independent corrective audit completed:
+M-01 and L-01 are resolved; M-02, M-03 and M-05 are partially resolved.
+A focused rc.3 is planned; no formal rc.2 acceptance or publication is
+implied. See the [rc.2 notes](docs/RELEASE_NOTES_0.7.0-rc.2.md) and
+[independent audit](docs/0.7.0-rc.2-INDEPENDENT-AUDIT.md).
+
+## 0.7.0-rc.1
+
+- Added a magnetic timeline with live insertion, reordering, ripple trimming,
+  edge autoscroll, snap feedback and cancellable gestures with single-step undo.
+- Added asynchronous video thumbnails with bounded caches and worker concurrency,
+  including visibility and decorative animation controls.
+- Expanded verified video-only timing compatibility across CFR/VFR and
+  supported containers, including recovery of missing ISO sample decode
+  timestamps when independently validated.
+- Added Export Settings before Save As, with a read-only output summary,
+  compatible container selection and actionable disabled-format reasons.
+- Kept video and audio stream-copy-only, exact source cuts and rational
+  timeline rates, with independent staged-output verification.
+
+This is a release candidate, not the stable 0.7.0 release. See the
+[rc.1 notes](docs/RELEASE_NOTES_0.7.0-rc.1.md) for qualification evidence
+and known limitations; follow-up hardening is scheduled for rc.2.
+
 ## 0.6.1
 
 - Migrated the desktop editor and CLI to Rust and egui while keeping libmpv,

@@ -14,7 +14,13 @@ preserved on the [`cpp-qt` branch](https://github.com/bugrakoc/SpoolCut/tree/cpp
 and under the `v0.6.0` tag. The `main` branch is the active Rust implementation.
 See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 
-> **Help test SpoolCut 0.6.1.** A five-minute run with two short clips helps
+**SpoolCut 0.7.0** is the current stable release, with a magnetic timeline,
+video thumbnails, broader verified timing compatibility, an Export Settings
+dialog and corrective hardening. See the
+[0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md) and
+[published release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0).
+
+> **Help test SpoolCut.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
 > results are welcome. See the [testing guide](docs/TESTING.md) and
 > [compatibility matrix](docs/COMPATIBILITY.md).
@@ -22,9 +28,9 @@ See the [project roadmap](ROADMAP.md#rust-and-egui-development).
 ## Download and run
 
 Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from the
-[SpoolCut 0.6.1 release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.6.1).
+[latest SpoolCut release](https://github.com/bugrakoc/SpoolCut/releases/latest).
 Both packages include libmpv, FFmpeg and FFprobe. See the
-[0.6.1 release notes](docs/RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
+[release history](CHANGELOG.md) for version-specific notes.
 
 The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
 filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
@@ -40,7 +46,8 @@ fall back to bundled Mesa if system OpenGL is unsupported. To select
 software video preview on Linux, run the AppImage as follows.
 
 ```sh
-SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.6.1-Linux-x86_64.AppImage
+# Replace 0.7.0 with the version of the downloaded AppImage.
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.7.0-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
@@ -59,7 +66,9 @@ cropped into two compatible test clips.
 
 1. Import MKV, MP4 or MOV files. Drag a bin item to the timeline or double-click
    it to append it. Drag clip bodies to reorder them and drag their edges to
-   trim. SpoolCut keeps the timeline gapless.
+   trim. Starting with 0.7.0, magnetic insertion and ripple trimming show
+   the proposed arrangement before committing the edit; Escape cancels
+   the gesture. SpoolCut keeps the timeline gapless.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
    frame. Scroll to pan, use **−**, **+**, or Ctrl+scroll to zoom, and click
    **Fit** to show the whole sequence.
@@ -71,7 +80,8 @@ cropped into two compatible test clips.
    it in the bin and choose **Relink source**. SpoolCut checks the existing
    cuts against the replacement before restoring playback.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   The format picker explains disabled options. The status bar shows
+   Starting with 0.7.0, Export Settings shows the output summary and
+   explains disabled formats before **Continue to Save As**. The status bar shows
    planning, copying, joining and verification. **Cancel operation** stops
    the active export or media inspection. In 0.4.x, use **Export Matroska**.
 

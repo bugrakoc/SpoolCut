@@ -1,5 +1,14 @@
+//! Exact clip intervals, timeline clocks and transactional edit history.
+
 use crate::{media::Media, process::Result, timing::Time};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 const RANGE_ERROR: &str = "The time cannot be represented exactly";
 const HISTORY_LIMIT: usize = 100;
@@ -9,18 +18,111 @@ pub struct Source {
     pub path: PathBuf,
     pub media: Option<Arc<Media>>,
     pub problem: Option<String>,
+    pub(crate) prior_clock: Option<(Time, Option<Time>)>,
+    missing: bool,
+    /// Copies of one inspection (including export snapshots) share any
+    /// observed replacement. A newly inspected relink has its own latch.
+    changed: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileState {
+    Present,
+    Missing,
+    Changed,
 }
 
 impl Source {
-    pub fn available(&self) -> Result<&Media> {
-        if !self.path.is_file() {
-            return Err(format!("Missing media: {}", self.path.display()));
+    pub fn new(path: PathBuf, media: Option<Arc<Media>>, problem: Option<String>) -> Self {
+        let missing = media.is_none() && !path.is_file();
+        Self {
+            path,
+            media,
+            problem,
+            prior_clock: None,
+            missing,
+            changed: Arc::default(),
         }
-        self.media.as_deref().ok_or_else(|| {
-            self.problem
-                .clone()
-                .unwrap_or_else(|| "Media unavailable".into())
-        })
+    }
+
+    /// Observe and latch a replacement at any operation boundary.
+    fn file_state(&self) -> FileState {
+        if self.changed() {
+            return FileState::Changed;
+        }
+        if !self.path.is_file() {
+            return FileState::Missing;
+        }
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|media| media.check_source(&self.path).is_err())
+        {
+            self.mark_changed();
+            return FileState::Changed;
+        }
+        self.cached_state(false)
+    }
+
+    fn cached_state(&self, missing: bool) -> FileState {
+        if self.changed() {
+            FileState::Changed
+        } else if missing {
+            FileState::Missing
+        } else {
+            FileState::Present
+        }
+    }
+
+    /// Keep a confirmed replacement unavailable until explicit relink.
+    pub(crate) fn mark_changed(&self) {
+        self.changed.store(true, Ordering::Relaxed);
+    }
+
+    fn media_at(&self, state: FileState) -> Result<&Media> {
+        match state {
+            FileState::Missing => Err(format!("Missing media: {}", self.path.display())),
+            FileState::Changed => Err(format!(
+                "Source changed or was replaced. Relink {}",
+                self.path.display()
+            )),
+            FileState::Present => self.media.as_deref().ok_or_else(|| {
+                self.problem
+                    .clone()
+                    .unwrap_or_else(|| "Media unavailable".into())
+            }),
+        }
+    }
+
+    /// Check the current file before an operation uses inspection data.
+    pub fn available(&self) -> Result<&Media> {
+        self.media_at(self.file_state())
+    }
+
+    /// Use the last known file state for painting and geometry.
+    pub fn cached_media(&self) -> Result<&Media> {
+        self.media_at(self.cached_state(self.missing))
+    }
+
+    pub fn missing(&self) -> bool {
+        self.cached_state(self.missing) == FileState::Missing
+    }
+
+    pub fn changed(&self) -> bool {
+        self.changed.load(Ordering::Relaxed)
+    }
+
+    pub fn refresh(&mut self) {
+        self.missing = self.file_state() == FileState::Missing;
+    }
+
+    /// Preserve the units of saved cuts when a replaced source reopens
+    /// without an inspection of the original file.
+    pub(crate) fn known_clock(&self) -> Option<(Time, Option<Time>)> {
+        self.media
+            .as_ref()
+            .map(|media| (media.base, media.nominal))
+            .or(self.prior_clock)
     }
 }
 
@@ -39,6 +141,9 @@ pub struct Sequence {
     pub automatic_rate: Option<Time>,
     pub selected: Option<u64>,
     pub(crate) legacy_speeds: Option<BTreeMap<u64, u16>>,
+    /// Recovery documents and history can hold still-invalid cuts while
+    /// the user removes offending clips. Geometry always validates afresh.
+    pub(crate) recovering: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +207,10 @@ impl Sequence {
 
     pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
         let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
+        Self::speed_at_rate(rate, media)
+    }
+
+    fn speed_at_rate(rate: Time, media: &Media) -> Result<Time> {
         let speed = rate
             .checked_div(media.nominal.ok_or("Source nominal FPS is ambiguous")?)
             .ok_or(RANGE_ERROR)?;
@@ -126,14 +235,14 @@ impl Sequence {
     pub fn spans(&self, sources: &BTreeMap<String, Source>) -> Result<Vec<Span>> {
         let mut cursor = Time::ZERO;
         let mut reference = None;
-        let mut checked = std::collections::HashSet::new();
+        let mut checked = HashSet::new();
         self.clips
             .iter()
             .map(|clip| {
                 let media = sources
                     .get(&clip.source)
-                    .and_then(|s| s.media.as_deref())
-                    .ok_or_else(|| format!("Timeline source {} is unavailable", clip.source))?;
+                    .ok_or("Unknown clip source")?
+                    .cached_media()?;
                 if checked.insert(&clip.source) {
                     if let Some(reference) = reference {
                         crate::media::compatible(reference, media)?;
@@ -141,12 +250,8 @@ impl Sequence {
                         reference = Some(media);
                     }
                 }
-                validate_cut(clip, media)?;
                 let speed = self.speed(sources, media)?;
-                let duration = media
-                    .delta(clip.start, clip.end)
-                    .and_then(|time| time.checked_div(speed))
-                    .ok_or(RANGE_ERROR)?;
+                let duration = validated_duration(clip, media, speed)?;
                 let end = cursor.checked_add(duration).ok_or(RANGE_ERROR)?;
                 let span = Span {
                     start: cursor,
@@ -157,6 +262,65 @@ impl Sequence {
                 Ok(span)
             })
             .collect()
+    }
+
+    /// Validate referenced identities once each at commit time. Geometry and
+    /// interval validation reuse inspection data without touching the filesystem.
+    fn check_sources(&self, sources: &BTreeMap<String, Source>) -> Result<()> {
+        let mut checked = HashSet::new();
+        for clip in &self.clips {
+            if checked.insert(&clip.source) {
+                sources
+                    .get(&clip.source)
+                    .ok_or("Unknown clip source")?
+                    .available()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate whichever intervals can be resolved while keeping missing
+    /// sources and their exact cuts available for later relinking or removal.
+    pub(crate) fn resolve(&mut self, sources: &BTreeMap<String, Source>) -> Result<()> {
+        if self
+            .clips
+            .iter()
+            .all(|clip| sources[&clip.source].cached_media().is_ok())
+        {
+            self.migrate(sources)?;
+            self.spans(sources)?;
+            self.recovering = false;
+        } else {
+            for clip in &self.clips {
+                if let Ok(media) = sources[&clip.source].cached_media() {
+                    self.validate_resolved_clip(clip, media, sources)?;
+                }
+            }
+            self.recovering = true;
+        }
+        Ok(())
+    }
+
+    fn validate_resolved_clip(
+        &self,
+        clip: &Clip,
+        media: &Media,
+        sources: &BTreeMap<String, Source>,
+    ) -> Result<()> {
+        let rate = if let Some(speeds) = &self.legacy_speeds {
+            media.nominal.and_then(|nominal| {
+                nominal.checked_mul(Time::new(i64::from(speeds[&clip.id]), 100)?)
+            })
+        } else {
+            self.rate(sources)
+        };
+        if let Some(rate) = rate {
+            let speed = Self::speed_at_rate(rate, media)?;
+            validated_duration(clip, media, speed)?;
+        } else {
+            validate_cut(clip, media)?;
+        }
+        Ok(())
     }
 }
 
@@ -171,14 +335,23 @@ pub struct Edit {
 }
 
 impl Edit {
-    pub fn has_missing_timeline_media(&self) -> bool {
-        let mut checked = std::collections::HashSet::new();
-        self.sequence.clips.iter().any(|clip| {
-            checked.insert(&clip.source)
-                && self
-                    .sources
-                    .get(&clip.source)
-                    .is_none_or(|source| !source.path.is_file())
+    /// Refresh each referenced file once before starting timeline playback.
+    pub fn refresh_timeline_sources(&mut self) {
+        let mut checked = HashSet::new();
+        for clip in &self.sequence.clips {
+            if checked.insert(&clip.source)
+                && let Some(source) = self.sources.get_mut(&clip.source)
+            {
+                source.refresh();
+            }
+        }
+    }
+
+    /// Report a missing or replaced timeline source from the last refresh.
+    pub fn unavailable_timeline_source(&self) -> Option<&Source> {
+        self.sequence.clips.iter().find_map(|clip| {
+            let source = self.sources.get(&clip.source)?;
+            (source.missing() || source.changed()).then_some(source)
         })
     }
 
@@ -224,13 +397,20 @@ impl Edit {
         self.future.clear();
     }
 
-    fn commit(&mut self, next: Sequence) -> Result<()> {
+    fn commit(&mut self, mut next: Sequence) -> Result<()> {
+        next.check_sources(&self.sources)?;
         next.spans(&self.sources)?;
+        next.recovering = false;
         self.finish(next);
         Ok(())
     }
 
     pub fn insert(&mut self, source: &str, index: usize) -> Result<()> {
+        let (clip, _) = self.preview_insert(source, Time::ZERO)?;
+        self.insert_clip(clip, index)
+    }
+
+    fn full_clip(&self, source: &str) -> Result<(Clip, &Media)> {
         let media = self
             .sources
             .get(source)
@@ -239,15 +419,52 @@ impl Edit {
         let start = *media.boundaries.first().ok_or("Source has no safe cut")?;
         let end = media.end;
         let clip = Clip {
-            id: self.id(),
+            id: 0,
             source: source.into(),
             start,
             end,
         };
-        self.insert_clip(clip, index)
+        Ok((clip, media))
     }
 
-    fn insert_clip(&mut self, clip: Clip, index: usize) -> Result<()> {
+    /// Check a full-source insertion without allocating a clip ID or changing
+    /// the sequence. The committed insertion still validates the whole edit.
+    pub fn preview_insert(&self, source: &str, duration: Time) -> Result<(Clip, Span)> {
+        let (clip, media) = self.full_clip(source)?;
+        if self.sequence.legacy_speeds.is_some() {
+            return Err(
+                "Relink the original sources before adding clips to a legacy project".into(),
+            );
+        }
+        if let Some(first) = self.sequence.clips.first() {
+            let reference = self.sources[&first.source].available()?;
+            crate::media::compatible(reference, media)?;
+        }
+        let rate = self
+            .sequence
+            .manual_rate
+            .or_else(|| {
+                if self.sequence.clips.is_empty() {
+                    media.nominal
+                } else {
+                    self.sequence.rate(&self.sources)
+                }
+            })
+            .ok_or("Timeline rate unavailable")?;
+        let speed = Sequence::speed_at_rate(rate, media)?;
+        let end = validated_duration(&clip, media, speed)?;
+        duration.checked_add(end).ok_or(RANGE_ERROR)?;
+        Ok((
+            clip,
+            Span {
+                start: Time::ZERO,
+                end,
+                speed,
+            },
+        ))
+    }
+
+    fn insert_clip(&mut self, mut clip: Clip, index: usize) -> Result<()> {
         self.sources
             .get(&clip.source)
             .ok_or("Unknown clip source")?
@@ -258,12 +475,19 @@ impl Edit {
                 "Relink the original sources before adding clips to a legacy project".into(),
             );
         }
-        next.selected = Some(clip.id);
+        let id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("No more clip IDs available")?;
+        clip.id = id;
+        next.selected = Some(id);
         if next.clips.is_empty() {
             next.automatic_rate = self.sources[&clip.source].available()?.nominal;
         }
         next.clips.insert(index.min(next.clips.len()), clip);
-        self.commit(next)
+        self.commit(next)?;
+        self.next_id = id;
+        Ok(())
     }
 
     pub fn copy(&mut self) -> Result<()> {
@@ -272,37 +496,57 @@ impl Edit {
     }
 
     pub fn cut(&mut self) -> Result<()> {
-        self.copy()?;
-        self.remove()
+        let clip = self.selected()?.clone();
+        self.remove_selected(true)?;
+        self.clipboard = Some(clip);
+        Ok(())
     }
 
     pub fn remove(&mut self) -> Result<()> {
+        self.remove_selected(false)
+    }
+
+    /// Validate the remainder before committing a deletion. In recovery,
+    /// keep invalid remainders editable so any offending clip can be removed.
+    /// A cut still fails if a fully available legacy remainder cannot migrate.
+    fn remove_selected(&mut self, cut: bool) -> Result<()> {
         let id = self.selected()?.id;
         let mut next = self.sequence.clone();
         next.clips.retain(|clip| clip.id != id);
         if let Some(speeds) = &mut next.legacy_speeds {
             speeds.remove(&id);
-            if next
-                .clips
-                .iter()
-                .all(|clip| self.sources[&clip.source].media.is_some())
-            {
-                next.migrate(&self.sources)?;
-            }
         }
         next.selected = None;
         if next.clips.is_empty() {
             next.automatic_rate = None;
         }
-        // Removing a missing clip must remain possible even if another
-        // unresolved clip is still on the timeline.
+        let remainder = match next.check_sources(&self.sources) {
+            Ok(()) => {
+                let migration = next.migrate(&self.sources);
+                if cut && let Err(error) = migration {
+                    return Err(error);
+                }
+                migration.and_then(|()| next.spans(&self.sources).map(|_| ()))
+            }
+            Err(error) => Err(error),
+        };
+        next.recovering = if let Err(error) = remainder {
+            if !self.sequence.recovering
+                && self.sequence.check_sources(&self.sources).is_ok()
+                && self.sequence.spans(&self.sources).is_ok()
+            {
+                return Err(error);
+            }
+            true
+        } else {
+            false
+        };
         self.finish(next);
         Ok(())
     }
 
     pub fn paste(&mut self, index: usize) -> Result<()> {
-        let mut clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
-        clip.id = self.id();
+        let clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
         self.insert_clip(clip, index)
     }
 
@@ -324,27 +568,21 @@ impl Edit {
     }
 
     pub fn trim(&mut self, index: usize, left: bool, target: i64) -> Result<()> {
-        let mut next = self.sequence.clone();
-        let clip = next.clips.get_mut(index).ok_or("Clip no longer exists")?;
+        let clip = self
+            .sequence
+            .clips
+            .get(index)
+            .ok_or("Clip no longer exists")?;
         let media = self.sources[&clip.source].available()?;
-        let point = nearest(
-            media.boundaries.iter().copied().filter(|pts| {
-                if left {
-                    *pts < clip.end
-                } else {
-                    *pts > clip.start
-                }
-            }),
-            target,
-        )
-        .ok_or("No safe trim boundary")?;
-        if (if left { clip.start } else { clip.end }) != point {
-            if left {
-                clip.start = point;
-            } else {
-                clip.end = point;
-            }
+        let speed = self.sequence.speed(&self.sources, media)?;
+        let target = media
+            .timeline_offset(clip.start, target, speed)
+            .ok_or(RANGE_ERROR)?;
+        let (trimmed, _) = trim_at(clip, media, speed, left, target)?;
+        if *clip != trimmed {
+            let mut next = self.sequence.clone();
             next.selected = Some(clip.id);
+            next.clips[index] = trimmed;
             self.commit(next)?;
         }
         Ok(())
@@ -365,11 +603,17 @@ impl Edit {
         .ok_or("No safe boundary inside the clip")?;
         let mut right = clip.clone();
         clip.end = point;
-        right.id = self.id();
         right.start = point;
+        let id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("No more clip IDs available")?;
+        right.id = id;
         next.selected = Some(right.id);
         next.clips.insert(index + 1, right);
-        self.commit(next)
+        self.commit(next)?;
+        self.next_id = id;
+        Ok(())
     }
 
     pub fn prepare_rate(&self, rate: Option<Time>) -> Result<Sequence> {
@@ -384,7 +628,9 @@ impl Edit {
                 .first()
                 .and_then(|clip| self.sources[&clip.source].media.as_ref()?.nominal);
         }
+        next.check_sources(&self.sources)?;
         next.spans(&self.sources)?;
+        next.recovering = false;
         Ok(next)
     }
 
@@ -410,21 +656,14 @@ impl Edit {
         }
     }
 
-    pub fn relink(&mut self, id: &str, source: Source) -> Result<()> {
-        let media = source.available()?;
+    pub fn relink(&mut self, id: &str, mut source: Source) -> Result<()> {
+        source.refresh();
+        let media = source.cached_media()?;
         let prior = self.sources.get(id).ok_or("Source no longer exists")?;
-        if let Some(old) = &prior.media
-            && (old.base != media.base || old.nominal != media.nominal)
+        if let Some(clock) = prior.known_clock()
+            && clock != (media.base, media.nominal)
         {
             return Err("The replacement has a different time base or nominal rate".into());
-        }
-        for sequence in std::iter::once(&self.sequence)
-            .chain(&self.past)
-            .chain(&self.future)
-        {
-            for clip in sequence.clips.iter().filter(|clip| clip.source == id) {
-                validate_cut(clip, media)?;
-            }
         }
         if let Some(clip) = &self.clipboard
             && clip.source == id
@@ -432,6 +671,9 @@ impl Edit {
             validate_cut(clip, media)?;
         }
         let mut updated = self.sources.clone();
+        for other in updated.values_mut() {
+            other.refresh();
+        }
         updated.insert(id.into(), source);
         let mut sequence = self.sequence.clone();
         let mut past = self.past.clone();
@@ -440,15 +682,9 @@ impl Edit {
             .chain(&mut past)
             .chain(&mut future)
         {
-            if candidate
-                .clips
-                .iter()
-                .all(|clip| updated[&clip.source].media.is_some())
-            {
-                candidate.migrate(&updated)?;
-                candidate.spans(&updated)?;
-            }
+            candidate.resolve(&updated)?;
         }
+        updated[id].available()?;
         self.sequence = sequence;
         self.past = past;
         self.future = future;
@@ -479,18 +715,83 @@ pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
     Ok(())
 }
 
+fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Time> {
+    validate_cut(clip, media)?;
+    let duration = media
+        .timeline_offset(clip.start, clip.end, speed)
+        .ok_or(RANGE_ERROR)?;
+    if duration.scaled(1_000_000).ok_or(RANGE_ERROR)? < 1 {
+        return Err("Clip is shorter than one microsecond".into());
+    }
+    if let Some(cuts) = media
+        .details
+        .as_ref()
+        .and_then(|details| details.edit_cuts.as_ref())
+    {
+        cuts.validate(clip, media, speed)?;
+    }
+    Ok(duration)
+}
+
+/// Snap a timeline offset from the clip start and validate the proposed trim.
+pub fn trim_at(
+    clip: &Clip,
+    media: &Media,
+    speed: Time,
+    left: bool,
+    target: Time,
+) -> Result<(Clip, Time)> {
+    let points = if left {
+        &media.boundaries[..media.boundaries.partition_point(|&pts| pts < clip.end)]
+    } else {
+        &media.boundaries[media.boundaries.partition_point(|&pts| pts <= clip.start)..]
+    };
+    let ticks = media
+        .ticks_at_offset(clip.start, target, speed)
+        .ok_or(RANGE_ERROR)?;
+    let next = points.partition_point(|&pts| Time::integer(pts) < ticks);
+    // Compare against the exact midpoint. Ties choose the earlier cut.
+    let point = match (
+        next.checked_sub(1).map(|index| points[index]),
+        points.get(next),
+    ) {
+        (Some(before), Some(&after)) => {
+            let midpoint = media
+                .timeline_offset(clip.start, before, speed)
+                .and_then(|before| {
+                    before.checked_add(media.timeline_offset(clip.start, after, speed)?)
+                })
+                .and_then(|sum| sum.checked_div(Time::integer(2)))
+                .ok_or(RANGE_ERROR)?;
+            if target <= midpoint { before } else { after }
+        }
+        (Some(point), None) | (None, Some(&point)) => point,
+        (None, None) => return Err("No safe trim boundary".into()),
+    };
+    let mut trimmed = clip.clone();
+    if left {
+        trimmed.start = point;
+    } else {
+        trimmed.end = point;
+    }
+    let duration = validated_duration(&trimmed, media, speed)?;
+    Ok((trimmed, duration))
+}
+
+pub fn source_ticks_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<Time> {
+    media.ticks_at_offset(clip.start, position.checked_sub(span.start)?, span.speed)
+}
+
 pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {
-    position
-        .checked_sub(span.start)?
-        .checked_mul(span.speed)?
-        .checked_div(media.base)?
+    source_ticks_at(clip, span, media, position)?
+        .checked_sub(Time::integer(clip.start))?
         .round()
         .checked_add(clip.start)
 }
 
 pub fn timeline_at(clip: &Clip, span: Span, media: &Media, pts: i64) -> Option<Time> {
     span.start
-        .checked_add(media.delta(clip.start, pts)?.checked_div(span.speed)?)
+        .checked_add(media.timeline_offset(clip.start, pts, span.speed)?)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -556,10 +857,9 @@ mod tests {
 
     fn example() -> (Edit, String) {
         let mut edit = Edit::default();
-        let id = edit.import(Source {
-            path: std::env::current_exe().unwrap(),
-            problem: None,
-            media: Some(Arc::new(Media {
+        let id = edit.import(Source::new(
+            std::env::current_exe().unwrap(),
+            Some(Arc::new(Media {
                 width: 192,
                 height: 108,
                 codec: "h264".into(),
@@ -572,9 +872,11 @@ mod tests {
                 boundaries: vec![0, 24, 48, 72, 99],
                 cfr: false,
                 preview_only: None,
+                identity: None,
                 details: None,
             })),
-        });
+            None,
+        ));
         (edit, id)
     }
 
@@ -621,6 +923,71 @@ mod tests {
         edit.paste(0).unwrap();
         assert_ne!(edit.sequence.clips[0].id, right);
         assert_eq!(edit.sequence.clips[0].start, 48);
+    }
+
+    #[test]
+    fn source_cut_coordinates_round_trip_on_native_and_retimed_clocks() {
+        let (edit, id) = example();
+        let mut media = edit.sources[&id].available().unwrap().clone();
+        media.base = Time::new(1, 1000).unwrap();
+        media.nominal = Time::new(30000, 1001);
+        media.start = 100;
+        media.end = 300;
+        media.boundaries = vec![100, 133, 200, 300];
+        let clip = Clip {
+            id: 1,
+            source: id,
+            start: media.start,
+            end: media.end,
+        };
+        for cfr in [false, true] {
+            media.cfr = cfr;
+            media.frames = if cfr {
+                vec![100, 133, 167, 200, 233, 267]
+            } else {
+                vec![100, 133, 174, 200, 250, 267]
+            };
+            let (cut_offset, midpoint) = if cfr {
+                (
+                    Time::new(1001, 30000).unwrap(),
+                    Time::new(1001, 15000).unwrap(),
+                )
+            } else {
+                (Time::new(33, 1000).unwrap(), Time::new(133, 2000).unwrap())
+            };
+            for speed in [Time::ONE, Time::new(1001, 1000).unwrap()] {
+                let start = Time::new(5, 7).unwrap();
+                let duration = validated_duration(&clip, &media, speed).unwrap();
+                let span = Span {
+                    start,
+                    end: start.checked_add(duration).unwrap(),
+                    speed,
+                };
+                let cut = timeline_at(&clip, span, &media, 133).unwrap();
+                assert_eq!(
+                    cut,
+                    start
+                        .checked_add(cut_offset.checked_div(speed).unwrap())
+                        .unwrap()
+                );
+                assert_eq!(timeline_at(&clip, span, &media, clip.end), Some(span.end));
+                for &point in &media.boundaries {
+                    let position = timeline_at(&clip, span, &media, point).unwrap();
+                    assert_eq!(
+                        source_ticks_at(&clip, span, &media, position),
+                        Some(Time::integer(point))
+                    );
+                }
+                let midpoint = midpoint.checked_div(speed).unwrap();
+                let (trimmed, _) = trim_at(&clip, &media, speed, true, midpoint).unwrap();
+                assert_eq!(trimmed.start, 133);
+                let after = midpoint
+                    .checked_add(Time::new(1, 1_000_000).unwrap())
+                    .unwrap();
+                let (trimmed, _) = trim_at(&clip, &media, speed, true, after).unwrap();
+                assert_eq!(trimmed.start, 200);
+            }
+        }
     }
 
     #[test]
@@ -717,13 +1084,109 @@ mod tests {
         let mut missing = edit.sources[&id].clone();
         let directory = tempfile::tempdir().unwrap();
         missing.path = directory.path().join("missing.mp4");
+        missing.refresh();
         let missing = edit.import(missing);
         edit.insert(&id, 0).unwrap();
-        assert!(!edit.has_missing_timeline_media());
+        assert!(edit.unavailable_timeline_source().is_none());
         edit.sequence.clips[0].source = missing.clone();
-        assert!(edit.has_missing_timeline_media());
+        assert!(edit.unavailable_timeline_source().is_some());
         let original = edit.sources[&id].clone();
         edit.relink(&missing, original).unwrap();
-        assert!(!edit.has_missing_timeline_media());
+        assert!(edit.unavailable_timeline_source().is_none());
+    }
+
+    /// Deleting the missing clip would leave legacy speeds that cannot
+    /// migrate. A failed Cut must leave the clipboard and history intact.
+    #[test]
+    fn failed_legacy_cut_preserves_clipboard_and_history() {
+        let (mut edit, source) = example();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = edit.import(Source::new(dir.path().join("missing.mp4"), None, None));
+        edit.sequence.clips = [source.clone(), source, missing]
+            .into_iter()
+            .enumerate()
+            .map(|(index, source)| Clip {
+                id: index as u64 + 1,
+                source,
+                start: 0,
+                end: 24,
+            })
+            .collect();
+        edit.sequence.legacy_speeds = Some(BTreeMap::from([(1, 50), (2, 100), (3, 100)]));
+        edit.sequence.resolve(&edit.sources).unwrap();
+        edit.select(Some(1));
+        edit.copy().unwrap();
+        edit.select(Some(3));
+        let before = edit.sequence.clone();
+        let clipboard = edit.clipboard.clone();
+        assert!(
+            edit.cut()
+                .unwrap_err()
+                .contains("Legacy clips cannot share")
+        );
+        assert_eq!(edit.clipboard, clipboard);
+        assert_eq!(edit.sequence.clips, before.clips);
+        assert_eq!(edit.sequence.selected, before.selected);
+        assert_eq!(edit.sequence.legacy_speeds, before.legacy_speeds);
+        assert!(edit.past.is_empty());
+        assert!(edit.future.is_empty());
+
+        edit.remove().unwrap();
+        assert!(edit.sequence.recovering);
+        edit.select(Some(1));
+        edit.remove().unwrap();
+        assert!(!edit.sequence.recovering);
+        assert_eq!(edit.sequence.clips, before.clips[1..2]);
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+    }
+
+    #[test]
+    fn same_path_replacement_requires_explicit_relink_for_edits() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let second = first.with_file_name("export-b.mp4");
+        let path = dir.path().join("source.mp4");
+        let old = dir.path().join("old.mp4");
+        std::fs::copy(first, &path).unwrap();
+        let inspect = || {
+            let info = crate::media::inspect(&path, &AtomicBool::new(false)).unwrap();
+            Source::new(path.clone(), Some(Arc::new(info)), None)
+        };
+        let mut edit = Edit::default();
+        let id = edit.import(inspect());
+        edit.insert(&id, 0).unwrap();
+        edit.insert(&id, 1).unwrap();
+        edit.copy().unwrap();
+        let original = edit.sequence.clips.clone();
+
+        std::fs::rename(&path, &old).unwrap();
+        std::fs::copy(second, &path).unwrap();
+        for result in [
+            edit.insert(&id, 0),
+            edit.paste(0),
+            edit.trim(0, true, 24000),
+            edit.split(0, 24000),
+            edit.reorder(0, 2),
+            edit.set_rate(Some(Time::integer(30))),
+        ] {
+            assert!(result.unwrap_err().contains("Relink"));
+        }
+        assert_eq!(edit.sequence.clips, original);
+        assert!(edit.sources[&id].cached_media().is_err());
+        assert!(edit.unavailable_timeline_source().unwrap().changed());
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&old, &path).unwrap();
+        assert!(edit.sources[&id].available().is_err());
+        assert!(edit.sources[&id].changed());
+        edit.relink(&id, inspect()).unwrap();
+        assert!(edit.unavailable_timeline_source().is_none());
+        assert_eq!(edit.sequence.clips, original);
+        edit.paste(0).unwrap();
+        assert_eq!(edit.sequence.clips.len(), 3);
+        edit.undo();
+        assert_eq!(edit.sequence.clips, original);
     }
 }

@@ -1,11 +1,11 @@
 # SpoolCut Rust + egui
 
-This is the SpoolCut 0.6.1 Rust + egui editor. It targets native X11,
+This is the SpoolCut 0.7.0 Rust + egui editor. It targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.6.1 roadmap](../ROADMAP.md#061--rust-migration-desktop-parity-and-stabilization)
+See the [0.7.0 roadmap](../ROADMAP.md#070--interactive-timeline-and-broader-timing-compatibility)
 for qualification progress.
 
 ```sh
@@ -20,15 +20,20 @@ cargo build --release --locked
 Use local libmpv client API 2.3+, FFmpeg and FFprobe, or the bundled copies.
 The libmpv build must support the desired decoders. Override the tools with
 `SPOOLCUT_EGUI_MPV`, `SPOOLCUT_EGUI_FFMPEG` and `SPOOLCUT_EGUI_FFPROBE`.
+The playback regression uses libmpv. On Windows, point
+`SPOOLCUT_EGUI_MPV` at the DLL if it is outside the executable's package.
 Import or drop local MP4, MOV or MKV files into the editor. Preview-only
 clips are labeled in the Media Bin. Double-click media or drag it to the
 timeline to add an instance. The preview uses Space for play/pause and
 arrow keys for safe keyframes. Drag the ruler to scrub by frame.
-Ctrl+wheel zooms around the pointer. Drag a clip edge to trim or its body
-to reorder. Select a clip to see its source In and Out. Split is available
-in the timeline toolbar and with S. The timeline follows playback while
-zoomed in. Changing the effective timeline FPS prompts for confirmation
-and shows each clip's speed and duration changes.
+Ctrl+wheel zooms around the pointer. Drag a clip edge to trim at safe
+cuts or drag its body to reorder. The timeline previews the new layout
+and scrolls near either edge while you drag. Press Esc to cancel the
+gesture. Select a clip to see its source In and Out. **View** offers
+separate toggles for timeline thumbnails and animations. Split is
+available in the timeline toolbar and with S. The timeline follows
+playback while zoomed in. Changing the effective timeline FPS prompts
+for confirmation and shows each clip's speed and duration changes.
 
 Projects use the 0.6.0 JSON format with exact source PTS and rational
 timeline FPS. Open an existing project, relink missing media from the
@@ -36,8 +41,18 @@ Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
 projects migrate when all clips agree on one timeline FPS. Relative
 source paths resolve from the project file. If a referenced source is
 missing, relink it or remove its clips to resume playback and export.
+An rc.3 save records sources that have been detected as replaced and
+retains their original timing information when available. Reopening such
+a project requires explicit relinking before the affected clips can be
+played or exported. Projects saved in recovery can also retain an
+incompatible remainder for further repair.
 
-Choose **Export Video** for verified stream copy to MKV, MP4 or MOV.
+Choose **Export…** to open Export Settings. The dialog shows the planned
+resolution, exact timeline FPS, duration and retained streams. Choose an
+available MKV, MP4 or MOV container and select **Continue to Save As…**.
+SpoolCut remembers the confirmed container and defaults to an available
+format when that choice is incompatible with the timeline. The save picker
+uses the chosen extension, and export protects existing files.
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
 support mono or stereo 24-bit PCM. Compatible video-only footage can
 conform to the timeline rate between 0.4× and 2×, with codec level or
@@ -75,6 +90,29 @@ The test compares complete inspection and plan JSON, project relocation
 and relinking, and H.264/AAC packet hashes and timing across all three
 export containers. The Linux workflow also runs the shared stream-copy
 suite against the Rust CLI.
+
+The broader timing regression generates reordered AVC and HEVC Main 10
+VFR footage. It checks mixed MOV, MP4 and Matroska timelines, packet and
+decoded frame identity, rational retiming, and rejection of conflicting
+decode clocks.
+
+```sh
+python3 tests/stream_copy.py broader-timing --cli target/release/spoolcut
+```
+
+Run the magnetic timeline regression with native mouse and keyboard input
+on an isolated Linux X11 display. This requires Xvfb and xdotool.
+
+```sh
+xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py \
+  target/release/spoolcut-desktop fixtures
+```
+
+The export settings checks run with `cargo test --locked` on Linux and
+Windows. The native desktop check opens `fixtures/avc-aac-ntsc.mp4` and
+`fixtures/hevc-pcm.mov` in separate timelines. It checks that MP4 is available
+for AAC and disabled for PCM, that the picker uses the selected extension,
+and that cancelling either dialog leaves the project and destination unchanged.
 
 ## Rendering and diagnostics
 
