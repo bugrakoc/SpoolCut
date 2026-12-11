@@ -16,6 +16,8 @@ if __name__ == "__main__":
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--baseline", type=Path, help="Extracted Qt release AppRun")
     args = parser.parse_args()
+    # Expected classifications and endpoints are fixture-specific; the Qt
+    # comparison below is optional evidence, not the Rust assertion oracle.
     checks = {
         "cfr-avc.mp4": {"cfr": True, "end_pts": 96000, "frames": 96},
         "vfr-avc.mp4": {"cfr": False, "nominal_fps": "24/1", "frames": 88, "end_pts": 96000},

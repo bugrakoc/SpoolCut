@@ -29,6 +29,8 @@ const RESTART_DELAY: Duration = Duration::from_secs(2);
 pub const VISIBLE_LIMIT: usize = 48;
 pub const TILE_WIDTH: f64 = 84.0;
 
+/// Immutable inspection identity, stream and clock for a thumbnail source.
+/// Relinking to another file creates a different cache identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Source {
     path: PathBuf,
@@ -38,6 +40,7 @@ pub struct Source {
 }
 
 impl Source {
+    /// Requires an inspected video index and filesystem identity.
     pub fn new(path: &Path, media: &Media) -> Option<Arc<Self>> {
         let (identity, stream) = media.indexed_video()?;
         Some(Arc::new(Self {
@@ -49,6 +52,8 @@ impl Source {
     }
 }
 
+/// Cache key for an exact original presentation timestamp, independent of
+/// clip instance, zoom or tile number.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub source: Arc<Source>,
@@ -83,12 +88,14 @@ pub fn sample(media: &Media, clip: &Clip, span: Span, tile: usize, count: usize)
     (clip.start <= pts && pts < clip.end).then_some(pts)
 }
 
+/// One requested decode with a shared cancellation token.
 #[derive(Clone)]
 struct Job {
     key: Key,
     cancel: Arc<AtomicBool>,
 }
 
+/// Worker-to-UI messages contain bytes or identity changes, never textures.
 enum Event {
     Decoded(Key, Arc<AtomicBool>, Option<Vec<u8>>),
     Replaced(Vec<Arc<Source>>),
@@ -102,6 +109,8 @@ impl Drop for WakeOnExit {
     }
 }
 
+/// Single background decoder and bounded job channel. Texture ownership
+/// stays on the UI thread; filesystem watching shares only source keys.
 struct Worker {
     jobs: SyncSender<Job>,
     events: Receiver<Event>,
@@ -118,6 +127,8 @@ impl Worker {
         ctx: egui::Context,
         decode: impl Fn(&Key, &AtomicBool) -> Result<Vec<u8>> + Send + 'static,
     ) -> Option<Self> {
+        // A capacity-one channel plus Store's pending slot prevents a burst
+        // of scroll events from queueing unbounded FFmpeg work.
         let (jobs, receive) = mpsc::sync_channel::<Job>(1);
         let (send, events) = mpsc::channel();
         let watched = Arc::new(Mutex::new(HashSet::<Arc<Source>>::new()));
@@ -188,11 +199,15 @@ impl Worker {
     }
 }
 
+/// None is a cached decode failure, avoiding immediate retries every frame.
+/// used is the UI update clock for least-recently-used eviction.
 struct Cached {
     texture: Option<TextureHandle>,
     used: u64,
 }
 
+/// UI-owned bounded thumbnail cache and worker lifecycle. Stale results are
+/// rejected by visibility, cancellation token and invalid source identity.
 #[derive(Default)]
 pub struct Store {
     worker: Option<Worker>,
@@ -220,16 +235,20 @@ impl Store {
         }
     }
 
+    /// Reap a disconnected worker and delay restart to avoid a tight loop.
     fn worker_lost(&mut self, ctx: &egui::Context) {
         self.shutdown();
         self.restart_at = Some(Instant::now() + RESTART_DELAY);
         ctx.request_repaint_after(RESTART_DELAY);
     }
 
+    /// Returns an already uploaded texture without decoding synchronously.
     pub fn texture(&self, key: &Key) -> Option<&TextureHandle> {
         self.cache.get(key)?.texture.as_ref()
     }
 
+    /// Reconciles the visible key set, worker events, cache and next job.
+    /// Decoding can be suspended while preserving cached images for painting.
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -260,6 +279,8 @@ impl Store {
         }
         let Some(worker) = &self.worker else { return };
 
+        // Cancellation does not clear pending until its worker result arrives;
+        // the next job cannot overtake an obsolete decode.
         if let Some(job) = &self.pending
             && (!allow_decode || !visible.contains(&job.key))
         {
@@ -275,6 +296,8 @@ impl Store {
                 }
             };
             match event {
+                // Invalidate all cached pictures for the observed identity,
+                // including work that is already in flight.
                 Event::Replaced(sources) => {
                     self.cache.retain(|key, _| !sources.contains(&key.source));
                     if let Some(job) = &self.pending
@@ -284,6 +307,8 @@ impl Store {
                     }
                     self.invalid.extend(sources);
                 }
+                // A finished decode is not necessarily relevant to today's
+                // visible tiles. Validate before allocating a UI texture.
                 Event::Decoded(key, cancel, pixels) => {
                     self.pending = None;
                     if cancel.load(Ordering::Relaxed)
@@ -310,6 +335,7 @@ impl Store {
             }
         }
 
+        // Touch visible keys before eviction so off-screen entries age first.
         for key in visible {
             if let Some(entry) = self.cache.get_mut(key) {
                 entry.used = self.clock;
@@ -328,6 +354,8 @@ impl Store {
             .watched
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Watch only identities represented in the visible set or bounded
+        // cache. Drop invalidation records once no such key refers to them.
         let active_sources: HashSet<_> = visible
             .iter()
             .chain(self.cache.keys())
@@ -361,8 +389,12 @@ impl Store {
     }
 }
 
+/// Decodes exactly one indexed source picture for preview only, checking
+/// identity before and after the bounded subprocess. No export data changes.
 fn decode(key: &Key, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let source = &key.source;
+    // FFmpeg's expression evaluator uses doubles; larger integer PTS
+    // cannot be compared reliably by the exact select expression.
     if !source.identity.matches(&source.path) || key.pts.unsigned_abs() > (1 << 53) {
         return Err("Thumbnail source or timestamp is unavailable".into());
     }
@@ -400,6 +432,7 @@ fn decode(key: &Key, cancel: &AtomicBool) -> Result<Vec<u8>> {
         &format!("select=eq(pts\\,{}),scale=w='max(1,trunc(min({width},{height}*dar)))':h='max(1,trunc(min({height},{width}/dar)))',format=rgb24,setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",
             key.pts, width = SIZE[0], height = SIZE[1]),
         "-frames:v", "1", "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "-"]);
+    // Fixed RGB24 output size and timeout bound each job's resource use.
     let bytes = process::run(command, cancel, Duration::from_secs(5), RGB_BYTES as u64)?;
     if bytes.len() != RGB_BYTES || !source.identity.matches(&source.path) {
         return Err("Thumbnail frame is unavailable or the source changed".into());

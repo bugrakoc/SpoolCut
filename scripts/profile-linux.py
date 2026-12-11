@@ -42,6 +42,7 @@ def memory(pid):
     return groups
 
 
+# Reuse the black-box X11 harness for repeated warm-process measurements.
 def warm(config, x, env, runs):
     for run in range(config.runs):
         with (config.output / f"run-{run}.log").open("w") as log:

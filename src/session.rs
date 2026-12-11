@@ -10,6 +10,8 @@ use spoolcut::{
 pub const MISSING_MEDIA: &str = "Relink or remove the missing media from the timeline.";
 const CHANGED_MEDIA: &str = "Relink or remove the changed media from the timeline.";
 
+/// Current mpv load, identified by clip instance and playlist entry. A seek
+/// arriving before load completion is deferred until the client is ready.
 struct Active {
     source: String,
     clip: Option<u64>,
@@ -18,6 +20,8 @@ struct Active {
     seek_after_load: Option<Time>,
 }
 
+/// Requested source-clock interval and playback ratio; no end denotes
+/// unbounded source preview rather than a timeline clip.
 struct Load {
     source: String,
     clip: Option<u64>,
@@ -26,6 +30,7 @@ struct Load {
     speed: Time,
 }
 
+/// Independent native source-preview clock, including retained EOF state.
 struct SourceClock {
     id: String,
     duration: Time,
@@ -40,6 +45,8 @@ impl SourceClock {
     }
 }
 
+/// Owns the edit and derived playback state. The player is external; events
+/// are drained on the UI thread rather than modifying state in callbacks.
 #[derive(Default)]
 pub struct Session {
     pub edit: Edit,
@@ -64,10 +71,12 @@ pub struct Session {
 }
 
 impl Session {
+    /// Exclusive timeline endpoint from the last validated span.
     pub fn duration(&self) -> Time {
         self.spans.last().map_or(Time::ZERO, |span| span.end)
     }
 
+    /// Reports the source clock in source mode, otherwise the timeline clock.
     pub fn preview_clock(&self) -> (Time, Time) {
         self.source_clock.as_ref().map_or_else(
             || (self.position, self.duration()),
@@ -87,10 +96,12 @@ impl Session {
             && !self.source_clock.as_ref().is_some_and(|clock| clock.ended)
     }
 
+    /// Keeps an existing picture or an active target through loading changes.
     pub fn keeps_picture(&self) -> bool {
         self.has_frame || self.active.is_some()
     }
 
+    /// Installs another project, resetting playback and the playhead.
     pub fn replace(&mut self, player: &Player, edit: Edit) {
         self.stop(player);
         self.edit = edit;
@@ -99,6 +110,8 @@ impl Session {
         self.changed(player, Ok(()));
     }
 
+    /// Handles a committed edit or a rejected transaction. Only a successful
+    /// edit rebuilds the timeline; errors may still reveal source changes.
     pub fn changed(&mut self, player: &Player, result: Result<()>) {
         if let Err(error) = result {
             self.refresh_sources(player);
@@ -111,6 +124,9 @@ impl Session {
         self.rebuild(player);
     }
 
+    /// Invalidates gesture/layout revisions and derives fresh playable spans.
+    /// Unresolved sources or incompatible recovery cuts clear geometry rather
+    /// than silently skipping clips.
     fn rebuild(&mut self, player: &Player) {
         self.revision = self.revision.wrapping_add(1);
         self.stop(player);
@@ -203,6 +219,7 @@ impl Session {
         result
     }
 
+    /// UI eligibility from cached geometry; resume still rechecks live sources.
     pub fn can_play(&self) -> bool {
         !self.missing_media
             && (!self.spans.is_empty()
@@ -215,6 +232,7 @@ impl Session {
                     })))
     }
 
+    /// Displays selected cuts in their original source clock, not timeline time.
     pub fn selected_cut(&self) -> Option<(Time, Time)> {
         let clip = self.edit.selected().ok()?;
         let media = self.edit.sources.get(&clip.source)?.cached_media().ok()?;
@@ -224,6 +242,8 @@ impl Session {
         ))
     }
 
+    /// Resolves a timeline position to the containing clip and source PTS.
+    /// At an exact join select the following clip; the final end is clamped.
     pub fn at(&self, time: Time) -> Option<(usize, i64)> {
         let index = self
             .spans
@@ -235,6 +255,7 @@ impl Session {
         Some((index, pts.clamp(clip.start, clip.end)))
     }
 
+    /// Moves to the preceding or following verified cut in the current mode.
     pub fn jump(&mut self, player: &Player, ahead: bool) {
         if let Some(id) = self.source_clock.as_ref().map(|clock| clock.id.clone())
             && let Err(error) = self.check_preview_source(player, &id)
@@ -304,6 +325,8 @@ impl Session {
         }
     }
 
+    /// Resolves a timeline seek to a retained frame or safe key boundary.
+    /// The exclusive end is not a picture: snap within the selected interval.
     pub fn seek(&mut self, player: &Player, time: Time, keys: bool) {
         let time = time.clamp(Time::ZERO, self.duration());
         let Some((index, pts)) = self.at(time) else {
@@ -335,6 +358,8 @@ impl Session {
             self.status = "Seek cannot be represented".into();
             return;
         };
+        // Reuse a loaded clip instance; during its load keep only the latest
+        // requested seek. A different instance requires a new load interval.
         let result = if self.queued_load.is_none()
             && let Some(active) = &mut self.active
             && active.clip == Some(clip.id)
@@ -366,6 +391,8 @@ impl Session {
         }
     }
 
+    /// Serializes asynchronous loads; a newer request replaces the single
+    /// queued successor instead of growing an unbounded queue.
     fn load(&mut self, player: &Player, request: Load) -> Result<()> {
         if self.loading {
             self.queued_load = Some(request);
@@ -390,6 +417,8 @@ impl Session {
         Ok(())
     }
 
+    /// Completes the in-flight load or immediately starts its successor.
+    /// A superseded result is not installed as the current preview.
     fn finish_load(&mut self, player: &Player, result: Result<()>) -> Result<()> {
         self.loading = false;
         if let Some(next) = self.queued_load.take() {
@@ -410,6 +439,7 @@ impl Session {
         }
     }
 
+    /// Opens the selected source at native speed with its own duration.
     pub fn preview_source(&mut self, player: &Player) -> Result<()> {
         if self.missing_media
             && let Some(message) = self.unavailable_timeline_message()
@@ -446,6 +476,8 @@ impl Session {
         Ok(())
     }
 
+    /// Pauses or resumes playback after checking all referenced identities.
+    /// Restart at zero when resuming an ended timeline or source preview.
     pub fn toggle(&mut self, player: &Player) {
         if self.playing {
             self.pause(player);
@@ -519,6 +551,8 @@ impl Session {
         let _ = player.pause(true);
     }
 
+    /// Clears pending successor, picture and source clock. An in-flight
+    /// load must finish before its stop command can be issued.
     pub fn stop(&mut self, player: &Player) {
         self.pause(player);
         self.queued_load = None;
@@ -529,6 +563,7 @@ impl Session {
         self.source_clock = None;
     }
 
+    /// Drains mpv notifications and optionally samples benchmark counters.
     pub fn tick(&mut self, player: &Player, counters: bool) {
         while let Some(notice) = player.next_event() {
             let result = match notice {
@@ -554,6 +589,7 @@ impl Session {
                     }
                     Ok(())
                 }
+                // Ignore end notices for superseded playlist entries.
                 Notice::End(entry) => {
                     if self
                         .active
@@ -599,6 +635,8 @@ impl Session {
         }
     }
 
+    /// Converts floating-point mpv source time back to the exact timeline
+    /// mapping. Ignore updates during pause or before a load is installed.
     fn update_clock(&mut self, seconds: f64) {
         if !self.playing || self.active.as_ref().is_none_or(|active| !active.loaded) {
             return;
@@ -627,6 +665,8 @@ impl Session {
         }
     }
 
+    /// Advances by clip identity to the next span, or holds the final
+    /// picture while marking playback stopped at the exclusive endpoint.
     fn advance(&mut self, player: &Player) {
         let active = self.active.take();
         if let Some(clock) = &mut self.source_clock {

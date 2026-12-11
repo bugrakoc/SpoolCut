@@ -15,6 +15,7 @@ import time
 from bench import X11, launch, terminate, wait_for_picture
 
 
+# Exercise the real portal window, not an injected application dialog result.
 def choose_file(x11, editor, portal, key, path):
     if isinstance(key, str):
         x11.key(editor, key)

@@ -1,4 +1,9 @@
 //! Read and write the exact source cuts and timeline rate of a project.
+//! JSON persistence and legacy migration preserve integer cut timestamps
+//! and rational timeline rates. Opening never rewrites the file.
+//!
+//! Stored recovery state and prior source clocks support relinking;
+//! runtime inspection data and undo history are not serialized.
 
 use crate::{
     edit::{Clip, Edit, Source, validate_rate},
@@ -17,6 +22,7 @@ use std::{
     },
 };
 
+/// On-disk schema, kept separate from runtime media and undo history.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
@@ -44,6 +50,7 @@ struct SourceClock {
     nominal_fps: Option<String>,
 }
 
+/// Reject duplicate IDs instead of silently replacing an earlier source.
 fn unique_sources<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> std::result::Result<BTreeMap<String, PathBuf>, D::Error> {
@@ -74,6 +81,7 @@ fn unique_sources<'de, D: serde::Deserializer<'de>>(
 struct FrameRate {
     mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    // Rational text preserves fractional rates without floating-point rounding.
     rate: Option<String>,
 }
 
@@ -84,13 +92,21 @@ struct Entry {
     in_pts: i64,
     out_pts: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    // Read only for legacy projects; new files store a timeline rate instead.
     speed_percent: Option<u16>,
 }
 
+/// Opens a project for editing, retaining unavailable sources for relinking.
+///
+/// # Errors
+/// Returns an error for invalid project structure, failed sequence resolution
+/// outside saved recovery mode, I/O errors or cancellation.
 pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
     load(path, false, cancel)
 }
 
+/// Loads referenced source paths for later inspection by the export planner.
+/// Unreferenced bin entries need not be available for command-line export.
 pub fn open_for_cli(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
     load(path, true, cancel)
 }
@@ -100,6 +116,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     let data = std::fs::read(&path).map_err(|error| error.to_string())?;
     let project: Document = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
     let explicit_fps = project.timeline_fps.is_some();
+    // A recovery record must refer to a declared source, never create a new
+    // implicit ID that could alter the meaning of a saved cut.
     let mut edit = Edit::default();
     if project
         .changed_sources
@@ -129,6 +147,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             _ => return Err("Unsupported project FPS mode or assignment".into()),
         }
     } else if !project.clips.is_empty() {
+        // Missing timeline FPS identifies a legacy populated project. Defer
+        // rate migration until the original media and speeds are available.
         edit.sequence.legacy_speeds = Some(BTreeMap::new());
     }
     for entry in &project.clips {
@@ -165,6 +185,9 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             .ok_or("Missing project directory")?
             .join(source);
         let changed = project.changed_sources.get(&id);
+        // GUI loading retains missing or unsupported sources as unresolved
+        // records. Previously changed sources require explicit recovery;
+        // the CLI leaves inspection to the planner.
         let (info, problem) = if cli || changed.is_some() {
             (None, None)
         } else {
@@ -176,6 +199,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             }
         };
         let mut record = Source::new(path, info, problem);
+        // Restore the replacement latch and original clock without inspecting
+        // the potentially different file now at this path.
         if let Some(clock) = changed {
             record.mark_changed();
             if let Some(clock) = clock {
@@ -208,6 +233,9 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
         edit.sequence.clips.push(clip);
     }
     if !cli {
+        // Resolve a clone so a failed check cannot partially migrate the
+        // saved sequence. Unavailable sources retain their exact cuts;
+        // saved recovery mode also permits reopening a failed resolution.
         let mut resolved = edit.sequence.clone();
         match resolved.resolve(&edit.sources) {
             Ok(()) => edit.sequence = resolved,
@@ -221,10 +249,12 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     Ok(edit)
 }
 
+/// Writes a new project file without replacing an existing destination.
 pub fn save(path: &Path, edit: &Edit) -> Result<()> {
     write(path, edit, false)
 }
 
+/// Explicitly replaces a project file after staging the complete new document.
 pub fn replace(path: &Path, edit: &Edit) -> Result<()> {
     write(path, edit, true)
 }
@@ -244,6 +274,8 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
         .sources
         .iter()
         .map(|(id, source)| {
+            // Paths below the project directory remain portable; other paths
+            // keep their original location rather than inventing relative paths.
             let path = source.path.strip_prefix(&parent).unwrap_or(&source.path);
             (id.clone(), path.to_owned())
         })
@@ -291,9 +323,13 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
                 })
             })
             .collect(),
+        // Preserve recovery on disk even when a new absence was detected
+        // after the last sequence resolution.
         recovering: edit.sequence.recovering || edit.unavailable_timeline_source().is_some(),
         clips,
     };
+    // Stage beside the destination and sync before publishing, so an error
+    // during serialization does not truncate the existing project.
     let mut stage = tempfile::Builder::new()
         .prefix(".spoolcut-project-")
         .tempfile_in(parent)
@@ -546,6 +582,7 @@ mod tests {
         assert_eq!(edit.sequence.clips, original);
     }
 
+    // PTS values above the exact integer range of f64 must round-trip unchanged.
     #[test]
     fn exact_project_roundtrip_with_missing_source_and_no_overwrite() {
         let dir = tempfile::tempdir().unwrap();

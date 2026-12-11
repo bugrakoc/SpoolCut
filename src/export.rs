@@ -1,4 +1,7 @@
 //! Stream copy followed by independent verification before publication.
+//!
+//! Select compressed packets or exact PCM sample bytes, stage ISO segments,
+//! join them, then probe the final output. Muxer success alone is not proof.
 use crate::{
     edit::Edit,
     media::{self, Index, Packet},
@@ -24,11 +27,13 @@ use std::{
 
 const MICROS: i64 = 1_000_000;
 
+/// Successful publication summary and any codec declaration promotion.
 pub struct Export {
     pub message: String,
     pub promotion: Option<serde_json::Value>,
 }
 
+/// Exports using the container implied by the requested extension.
 pub fn export(edit: &Edit, target: &Path, cancel: &AtomicBool) -> Result<Export> {
     media::check_cancel(cancel)?;
     let format =
@@ -36,6 +41,8 @@ pub fn export(edit: &Edit, target: &Path, cancel: &AtomicBool) -> Result<Export>
     export_as(edit, format, target, cancel)
 }
 
+/// Replans and verifies packet/sample identity, timing and configuration
+/// before no-overwrite publication of the selected container.
 pub fn export_as(
     edit: &Edit,
     format: Container,
@@ -49,6 +56,8 @@ pub fn export_as(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.to_string()),
     }
+    // Replan with hashes: settings feasibility does not authorize copying
+    // a potentially changed source.
     let mut plan = plan::prepare(edit, true, cancel)?;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     let reference = &plan.sources[&plan.clips[0].clip.source];
@@ -57,6 +66,8 @@ pub fn export_as(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // Stage on the target filesystem for no-clobber publication; temporary
+    // segments and failed outputs are owned by the temp directory.
     let stage = tempfile::Builder::new()
         .prefix(".spoolcut-")
         .tempdir_in(parent)
@@ -74,6 +85,7 @@ pub fn export_as(
     let mut opts = Command::new(process::tool("ffmpeg"));
     opts.args(["-hide_banner", "-h", "bsf=setts"]);
     let help = media::execute(opts, cancel, 30_000)?;
+    // Detect setts option support in the installed FFmpeg build.
     let prescale = String::from_utf8_lossy(&help).contains("-prescale ");
     let delay = video_delay(&plan, cancel)?;
     let mut pcm_hash = Sha256::new();
@@ -102,6 +114,8 @@ pub fn export_as(
         if let Some(declaration) = plan.declaration {
             video::patch(&part, index, declaration)?;
         }
+        // Windows uses quoted absolute URLs; other platforms use relative
+        // names controlled by the staging directory.
         #[cfg(windows)]
         let name = {
             let absolute = part.to_str().ok_or("Staged path is not valid UTF-8")?;
@@ -120,6 +134,8 @@ pub fn export_as(
     let output = parent.join(format!("output.{}", format.extension()));
     let pcm_hash = pcm_hash.finalize();
     join(&plan, &manifest, &output, muxer, false, cancel)?;
+    // Only a duration mismatch permits an audio-bearing tail retry;
+    // structural or payload errors fail immediately.
     if let Some(error) = verify(&plan, &output, muxer, delay, &pcm_hash, cancel)? {
         if reference.audio.is_none() {
             return Err(error);
@@ -130,6 +146,7 @@ pub fn export_as(
             return Err(error);
         }
     }
+    // Recheck source identity after copying and before publication.
     for (id, source) in &plan.sources {
         source.check_source(&edit.sources[id].path)?;
     }
@@ -146,12 +163,14 @@ pub fn export_as(
     })
 }
 
+/// Publishes via a same-filesystem hard link that fails if the name exists.
 #[cfg(not(windows))]
 fn publish(staged: &Path, target: &Path) -> Result<()> {
     fs::hard_link(staged, target)
         .map_err(|error| format!("Publishing {}: {error}", target.display()))
 }
 
+/// Publishes using a move without replacement or cross-volume flags.
 #[cfg(windows)]
 fn publish(staged: &Path, target: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -178,6 +197,7 @@ fn publish(staged: &Path, target: &Path) -> Result<()> {
     let from = path(staged);
     let to = path(&destination);
     // Both buffers are NUL-terminated and remain alive for the call. No replace or cross-volume flags.
+    // SAFETY: Both pointers refer to live NUL-terminated UTF-16 buffers.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
         return Err(format!(
             "Publishing {}: {}",
@@ -197,10 +217,12 @@ fn hex(bytes: &[u8]) -> String {
     encoded
 }
 
+/// Selects a half-open packet range by ordinal, not approximate seeking.
 fn select(range: &Range<usize>) -> String {
     format!("noise=drop=lt(n\\,{})+gte(n\\,{})", range.start, range.end)
 }
 
+/// Formats integer microseconds without floating-point rounding.
 fn ffmpeg_time(micros: i64) -> String {
     let (sign, magnitude) = (if micros < 0 { "-" } else { "" }, micros.unsigned_abs());
     format!(
@@ -210,6 +232,8 @@ fn ffmpeg_time(micros: i64) -> String {
     )
 }
 
+/// Common stream-copy options omit unrelated metadata and chapters and
+/// prevent automatic negative timestamp shifting.
 fn output_options(command: &mut Command, format: &str, path: &Path) {
     command
         .args([
@@ -233,6 +257,8 @@ fn copy_output(mut command: Command, format: &str, path: &Path, cancel: &AtomicB
     Ok(())
 }
 
+/// Refuses unexpected copy warnings; narrow exceptions require timing
+/// or cover-art evidence.
 fn copy_source(
     mut command: Command,
     format: &str,
@@ -273,6 +299,7 @@ fn copy_source(
     Ok(())
 }
 
+/// Finds a shared decode lead sufficient to keep video-only DTS before PTS.
 fn video_delay(plan: &Plan, cancel: &AtomicBool) -> Result<i64> {
     let mut delay = 0i64;
     for clip in &plan.clips {
@@ -293,6 +320,8 @@ fn video_delay(plan: &Plan, cancel: &AtomicBool) -> Result<i64> {
     Ok(delay)
 }
 
+/// Selects packets and rewrites only video-only timestamps/durations.
+/// CFR uses a picture grid; VFR scales native intervals.
 fn video_filter(source: &Index, clip: &PlannedClip, delay: i64, prescale: bool) -> Result<String> {
     let mut filter = select(&clip.video);
     if source.audio.is_some() {
@@ -322,6 +351,8 @@ fn video_filter(source: &Index, clip: &PlannedClip, delay: i64, prescale: bool) 
     Ok(filter)
 }
 
+/// Selects complete AAC frames and reconstructs their sample clock,
+/// preserving verified gaps rather than inserting new samples.
 fn audio_filter(source: &Index, clip: &PlannedClip, prescale: bool) -> Result<String> {
     let mut filter = select(&clip.audio);
     let origin = media::sample_at(source.info.base, clip.clip.start, source.audio_rate)?;
@@ -353,6 +384,7 @@ fn tag(source: &Index) -> &'static str {
     }
 }
 
+/// Copies one clip into an ISO segment; PCM uses extracted sample bytes.
 #[allow(clippy::too_many_arguments)]
 fn write_clip(
     source: &Index,
@@ -447,6 +479,8 @@ fn write_clip(
     )
 }
 
+/// Verifies extracted PCM packet hashes, slices exact samples and hashes
+/// the retained byte stream for final verification.
 fn write_pcm(
     source: &Index,
     clip: &PlannedClip,
@@ -486,6 +520,7 @@ fn write_pcm(
         let mut payload = vec![0; size];
         file.read_exact(&mut payload)
             .map_err(|error| error.to_string())?;
+        // Verify before slicing so changed data cannot become expected output.
         let actual = format!("SHA256:{}", hex(&Sha256::digest(&payload)));
         if packet.data_hash.as_deref() != Some(&actual) {
             return Err("Extracted PCM packet payload changed".into());
@@ -506,6 +541,7 @@ fn write_pcm(
     Ok(())
 }
 
+/// Concatenates staged segments without automatic codec conversion.
 fn join(
     plan: &Plan,
     manifest: &Path,
@@ -534,6 +570,8 @@ fn join(
     if reference.audio.is_some() {
         command.args(["-map", "0:a:0", "-disposition:a:0", "default"]);
     }
+    // Video-only output always sets the tail; audio-bearing output uses
+    // this correction only after a duration mismatch.
     if reference.audio.is_none() || correct_tail {
         command.args(["-bsf:v", &final_video_filter(plan)?]);
     }
@@ -572,6 +610,8 @@ fn join(
     copy_output(command, muxer, output, cancel)
 }
 
+/// Constrains presentation and decode-order tails without changing payloads.
+/// The last presented picture need not be the last decoded picture.
 fn final_video_filter(plan: &Plan) -> Result<String> {
     let last = plan.clips.last().unwrap();
     let source = &plan.sources[&last.clip.source];
@@ -606,6 +646,8 @@ fn final_video_filter(plan: &Plan) -> Result<String> {
     ))
 }
 
+/// Probes output independently. Ok(Some(reason)) is a duration mismatch;
+/// Err is a non-retryable verification failure.
 fn verify(
     plan: &Plan,
     path: &Path,
@@ -708,6 +750,7 @@ fn verify(
         .map(media::Stream::base)
         .transpose()?
         .unwrap_or(Time::ONE);
+    // Clock tolerances account for quantization, not payload/count changes.
     let video_tolerance = if matroska {
         1001
     } else {
@@ -787,6 +830,8 @@ fn verify(
             }
         }
     }
+    // Exhaust both sequences to detect extras. PCM may be repacketized,
+    // so verify its samples and aggregate hash separately.
     if vi != video_packets.len() || (reference.pcm_block == 0 && ai != audio_packets.len()) {
         return Err("Output contains extra packets".into());
     }
@@ -841,6 +886,8 @@ fn verify(
     Ok(None)
 }
 
+/// Requires matching payload hash, size and key flag, usable framing and
+/// a presentation timestamp within the allowed clock tolerance.
 fn verify_packet(
     original: &Packet,
     actual: &Packet,
@@ -866,6 +913,8 @@ fn verify_packet(
     Ok(pts)
 }
 
+/// Verifies PCM by sample count, contiguous clock and aggregate SHA-256,
+/// allowing packet boundaries to change without altering audio bytes.
 #[allow(clippy::too_many_arguments)]
 fn verify_pcm(
     plan: &Plan,

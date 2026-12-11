@@ -93,6 +93,8 @@ def selected(items, bounds):
     return items[bounds["start"]:bounds["end"]]
 
 
+# Compare decoded pictures as well as compressed packet hashes and clocks.
+# The expected selection is independently assembled from source fixtures.
 def verify_output(output, plan, source_packets, expected_frames, aligned):
     frame_hashes = frames(output)
     assert frame_hashes == expected_frames, output
@@ -128,6 +130,7 @@ def verify_output(output, plan, source_packets, expected_frames, aligned):
                 assert abs(delta) <= Decimal("0.001001"), (output, entry, before, after)
             offsets[stream] += count
 
+    # Reject unselected trailing packets, not just mismatches in the prefix.
     assert offsets == list(map(len, actual))
     info = probe(output, "-show_entries", "format=duration:stream=profile:stream_disposition=default")
     assert len(info["streams"]) == 2
@@ -797,6 +800,8 @@ def native_video_timing(root, cli):
     run(cli, "plan", project, failure="nominal FPS is ambiguous")
 
 
+# Independent rational-clock oracle for video-only retiming; do not derive
+# expected PTS/DTS from the exporter's own output plan.
 def verify_scaled_video(output, order, sources, frames_expected, *, camera=False):
     # Compute every timestamp directly from the source ticks and speed.
     # The only allowance is one muxer tick plus microsecond staging.
@@ -1209,6 +1214,8 @@ def interrupt(root, cli):
     # launched with its own console. Enable delivery before each spawn.
     if kernel is not None and not kernel.SetConsoleCtrlHandler(None, False):
         raise ctypes.WinError(ctypes.get_last_error())
+    # Interrupt after staging begins so the test exercises cancellation of
+    # real export work and verifies that no partial output is published.
     with subprocess.Popen([cli, "export", project, output], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, creationflags=flags) as child:
         try:

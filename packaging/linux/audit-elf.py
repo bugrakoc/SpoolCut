@@ -25,11 +25,14 @@ def main(image, app):
     if image not in binaries or app / "bin/spoolcut" not in binaries:
         raise ValueError("expected an AppImage runtime and an extracted AppDir")
 
+    # Static ELF requirements establish a lower bound on compatibility;
+    # libraries opened at runtime and the host graphics stack need live tests.
     bundled = {file.name for file in binaries}
     all_versions = set()
     all_external = set()
     for file in sorted(binaries):
         sections = readelf(file, "--version-info", "--wide")
+        # Inspect imported symbol versions, not versions the file defines.
         needs = sections.partition("Version needs section")[2]
         required = set(re.findall(r"\bName: GLIBC_(\d+(?:\.\d+)+)\b", needs))
         if "Name: GLIBC_PRIVATE" in needs:

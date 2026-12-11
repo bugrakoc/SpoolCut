@@ -1,3 +1,4 @@
+//! Desktop process entry, CLI dispatch and renderer startup fallback.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(feature = "allocation-profile")]
@@ -38,6 +39,7 @@ impl std::fmt::Display for SystemGlError {
 #[cfg(windows)]
 impl std::error::Error for SystemGlError {}
 
+/// Window rendering policy, separate from the libmpv video renderer mode.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gui {
     Auto,
@@ -69,6 +71,8 @@ fn video() -> Result<Mode> {
     }
 }
 
+/// Starts Mesa software GL in a separate process, avoiding driver selection
+/// changes after the parent has initialized graphics libraries.
 fn start_software(args: &[OsString], fallback: bool) -> Result<()> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(windows)]
@@ -131,6 +135,7 @@ fn bundled_software() -> Result<bool> {
     Ok(directory.join("opengl32.dll").is_file() && directory.join("libgallium_wgl.dll").is_file())
 }
 
+/// Resolves startup options and retries only classified graphics failures.
 fn entry(args: &[OsString]) -> Result<()> {
     let path = |index| {
         args.get(index)
@@ -149,6 +154,7 @@ fn entry(args: &[OsString]) -> Result<()> {
     } else {
         gui
     };
+    // The child marker prevents recursive relaunch in software mode.
     if gui == Gui::Software && std::env::var_os("SPOOLCUT_EGUI_SOFTWARE_CHILD").is_none() {
         return start_software(args, false);
     }
@@ -174,6 +180,7 @@ fn entry(args: &[OsString]) -> Result<()> {
     }
 }
 
+/// Restricts automatic software fallback to graphics initialization errors.
 fn graphics_startup_failed(error: &eframe::Error) -> bool {
     #[cfg(windows)]
     if matches!(error, eframe::Error::AppCreation(reason) if reason.is::<SystemGlError>()) {
@@ -198,6 +205,7 @@ fn duration(args: &[OsString], index: usize, default: u64) -> Result<std::time::
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // Console commands bypass renderer startup entirely, including fallback.
     if let Some(action) = args
         .first()
         .and_then(|arg| arg.to_str())
@@ -243,6 +251,7 @@ mod windows_console {
 
     pub fn attach() {
         // Explorer has no parent console. A CLI launch can reuse the shell's.
+        // SAFETY: ATTACH_PARENT_PROCESS is the documented sentinel; no pointers.
         unsafe { AttachConsole(u32::MAX) };
     }
 }

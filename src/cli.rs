@@ -9,10 +9,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+// Signal handlers only request cancellation; normal execution performs cleanup.
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
 const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut plan PROJECT.json\n  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov}";
 
+/// Recognizes console actions that must bypass desktop renderer startup.
 pub fn is_action(action: &str) -> bool {
     matches!(
         action,
@@ -34,6 +36,8 @@ fn install_interrupt_handler() -> Result<()> {
         CANCELLED.store(true, Ordering::Relaxed);
     }
     // The handler only writes a lock-free atomic and stays registered until process exit.
+    // SAFETY: The handler has the platform C ABI and process-long lifetime;
+    // it performs only an atomic store.
     let previous =
         unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) };
     if previous == libc::SIG_ERR {
@@ -58,12 +62,16 @@ fn install_interrupt_handler() -> Result<()> {
         }
     }
     // The handler stays registered until process exit and only writes a lock-free atomic.
+    // SAFETY: The registered function has the required system ABI and does
+    // not borrow stack data or other resources with shorter lifetimes.
     if unsafe { SetConsoleCtrlHandler(interrupt, 1) } == 0 {
         return Err(io::Error::last_os_error().to_string());
     }
     Ok(())
 }
 
+/// Dispatches a console action and maps errors to process exit status.
+/// Interrupted operations return the conventional status 130.
 pub fn run(args: &[OsString]) -> ExitCode {
     let result = dispatch(args);
     match result {
@@ -90,6 +98,8 @@ fn print_json(value: &serde_json::Value) -> Result<()> {
     print(&serde_json::to_string_pretty(value).map_err(|error| error.to_string())?)
 }
 
+/// Keeps machine-readable commands and legacy editor flags on the same
+/// inspection, planning and export implementation.
 fn dispatch(args: &[OsString]) -> Result<()> {
     let path = |index| {
         args.get(index)

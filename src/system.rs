@@ -1,5 +1,8 @@
+//! Local build provenance and environment diagnostics for support reports.
 use std::sync::OnceLock;
 
+/// Reads and caches the packaged source revision when it is a 40-digit
+/// hexadecimal commit identifier.
 pub fn build_revision() -> Option<&'static str> {
     static REVISION: OnceLock<Option<String>> = OnceLock::new();
     REVISION
@@ -14,6 +17,7 @@ pub fn build_revision() -> Option<&'static str> {
         .as_deref()
 }
 
+/// Returns a cached summary of virtualization and available logical processors.
 pub fn describe() -> &'static str {
     static DESCRIPTION: OnceLock<String> = OnceLock::new();
     DESCRIPTION.get_or_init(|| {
@@ -28,6 +32,8 @@ pub fn describe() -> &'static str {
     })
 }
 
+/// Combines firmware hints with CPU evidence; KVM evidence takes precedence
+/// over Hyper-V-style firmware identification.
 fn hypervisor(manufacturer: &str, product: &str, kvm: bool) -> &'static str {
     let maker = manufacturer.trim().to_ascii_lowercase();
     let model = product.trim().to_ascii_lowercase();
@@ -94,6 +100,8 @@ fn firmware() -> (String, String) {
         let mut bytes = std::mem::size_of_val(&data) as u32;
         // The registry API writes at most the supplied byte count and
         // returns a NUL-terminated string for REG_SZ.
+        // SAFETY: The input strings are NUL-terminated UTF-16 buffers and the
+        // writable data buffer and byte count remain valid for the call.
         let status = unsafe {
             RegGetValueW(
                 HKEY_LOCAL_MACHINE,

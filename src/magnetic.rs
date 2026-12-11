@@ -8,6 +8,8 @@ use spoolcut::{
 
 const RANGE_ERROR: &str = "The time cannot be represented exactly";
 
+/// A tentative gesture outcome, expressed in committed clip indices and
+/// exact spans. Creating a proposal does not mutate the edit or its history.
 #[derive(Clone, Copy, Debug)]
 pub enum Proposal {
     Move {
@@ -28,6 +30,8 @@ pub enum Proposal {
     },
 }
 
+/// Finds the insertion slot by clip midpoints, with ties moving right.
+/// Falls back to approximate geometry only if the midpoint cannot be represented.
 pub fn insertion(spans: &[Span], position: Time) -> usize {
     spans.partition_point(|span| {
         midpoint(*span).map_or_else(
@@ -37,6 +41,7 @@ pub fn insertion(spans: &[Span], position: Time) -> usize {
     })
 }
 
+/// Computes the center in exact timeline time when representable.
 pub fn midpoint(span: Span) -> Option<Time> {
     span.end
         .checked_sub(span.start)?
@@ -44,11 +49,14 @@ pub fn midpoint(span: Span) -> Option<Time> {
         .checked_add(span.start)
 }
 
+/// Converts a pre-removal insertion slot to a post-removal move index.
 pub fn move_target(spans: &[Span], from: usize, center: Time) -> usize {
     let slot = insertion(spans, center);
     slot - usize::from(slot > from)
 }
 
+/// Computes a snapped trim from the original gesture baseline. The changed
+/// duration ripples later clips; the guide marks the selected source cut.
 pub fn trim(
     clip: &Clip,
     media: &Media,
@@ -66,6 +74,8 @@ pub fn trim(
     let (trimmed, length) = edit::trim_at(clip, media, span.speed, left, target)?;
     let point = if left { trimmed.start } else { trimmed.end };
     let guide = edit::timeline_at(clip, span, media, point).ok_or(RANGE_ERROR)?;
+    // Anchor the clip at its committed start even for a left trim: the
+    // magnetic sequence closes the gap and shifts downstream clips instead.
     let end = span.start.checked_add(length).ok_or(RANGE_ERROR)?;
     let ripple = end.checked_sub(span.end).ok_or(RANGE_ERROR)?;
     duration.checked_add(ripple).ok_or(RANGE_ERROR)?;
@@ -79,20 +89,25 @@ pub fn trim(
     })
 }
 
+/// Returns the last exclusive timeline endpoint, or zero for no clips.
 pub fn duration(spans: &[Span]) -> Time {
     spans.last().map_or(Time::ZERO, |span| span.end)
 }
 
+/// Lazy view of baseline spans with one tentative edit applied. Slot mapping
+/// avoids allocating or rebuilding the entire sequence on every pointer move.
 pub struct Layout<'a> {
     pub baseline: &'a [Span],
     pub proposal: Option<Proposal>,
 }
 
 impl Layout<'_> {
+    /// Counts visible layout slots, including a proposed insertion.
     pub fn len(&self) -> usize {
         self.baseline.len() + usize::from(matches!(self.proposal, Some(Proposal::Insert { .. })))
     }
 
+    /// Maps a committed clip index to its proposed layout slot.
     pub fn slot_of(&self, index: usize) -> usize {
         match self.proposal {
             Some(Proposal::Move { from, to }) if index == from => to,
@@ -109,6 +124,8 @@ impl Layout<'_> {
     // proposed span. Slots remain sorted and can be searched by time.
     pub fn slot(&self, slot: usize) -> Option<(Option<usize>, Span)> {
         let (index, delta) = match self.proposal {
+            // The moved clip takes its new position; intervening clips shift
+            // by its duration in the opposite direction.
             Some(Proposal::Move { from, to }) if slot == to => {
                 let span = self.baseline[from];
                 let start = if to <= from {
@@ -145,6 +162,8 @@ impl Layout<'_> {
         Some((Some(index), shift(*self.baseline.get(index)?, delta)?))
     }
 
+    /// Finds the first span whose exclusive end is beyond the visible start.
+    /// Binary search relies on the proposed slots retaining sorted geometry.
     pub fn first_visible(&self, time: Time) -> usize {
         let (mut low, mut high) = (0, self.len());
         while low < high {
@@ -160,9 +179,12 @@ impl Layout<'_> {
 }
 
 impl Proposal {
+    /// Applies the proposal through the ordinary validated editing API.
+    /// Returns false for a no-op, leaving undo/redo history untouched.
     pub fn commit(self, edit: &mut Edit, source: Option<&str>) -> Result<bool, String> {
         match self {
             Self::Move { from, to } if from != to => {
+                // Edit::reorder expects the pre-removal insertion index.
                 edit.reorder(from, to + usize::from(to > from))?
             }
             Self::Trim {
@@ -208,6 +230,7 @@ mod tests {
         edit
     }
 
+    // Compare lazy geometry with actual transactions for every legal slot.
     #[test]
     fn all_move_and_insert_slots_match_committed_spans() {
         let mut edit = fixture();

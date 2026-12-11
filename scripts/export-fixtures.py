@@ -7,6 +7,8 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1] / "tests" / "media"
 ffmpeg = os.environ.get("SPOOLCUT_EGUI_FFMPEG", "ffmpeg")
+# Shared codec configuration and one-second closed GOPs, but distinct
+# picture payloads, make repeated-instance packet order observable.
 for name, transform in (("export-a.mp4", "null"), ("export-b.mp4", "hflip")):
     subprocess.run([
         ffmpeg, "-v", "error", "-y", "-filter_threads", "1", "-f", "lavfi", "-i",

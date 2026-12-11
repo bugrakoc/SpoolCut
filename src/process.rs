@@ -1,3 +1,7 @@
+//! Media-tool discovery, local input restrictions and bounded subprocess I/O.
+//!
+//! Shared by inspection and export so both paths enforce cancellation and
+//! explicit demuxer selection rather than relying on arbitrary input probing.
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -6,6 +10,7 @@ use std::time::{Duration, Instant};
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// Resolves a media executable using overrides, bundled locations, then PATH.
 pub fn tool(name: &str) -> PathBuf {
     if let Some(path) = std::env::var_os(format!("SPOOLCUT_EGUI_{}", name.to_ascii_uppercase())) {
         return path.into();
@@ -29,6 +34,8 @@ pub fn tool(name: &str) -> PathBuf {
     filename.into()
 }
 
+/// Canonicalizes a local file path for media tools, rejecting non-UTF-8 paths
+/// and Windows network shares outside the supported input scope.
 pub fn local_input(path: &Path) -> Result<String> {
     let path = path
         .canonicalize()
@@ -52,6 +59,8 @@ pub fn local_input(path: &Path) -> Result<String> {
     Ok(path.into())
 }
 
+/// Runs a media command with cancellation, a timeout and an output size limit.
+/// Returns its standard output only after successful completion.
 pub fn run(
     command: Command,
     cancel: &AtomicBool,
@@ -61,6 +70,7 @@ pub fn run(
     run_capture(command, cancel, timeout, max_output, false)
 }
 
+/// Captures stderr on success for tools that emit inspection data there.
 pub(crate) fn diagnostics(
     command: Command,
     cancel: &AtomicBool,
@@ -88,7 +98,10 @@ fn run_capture(
         .stdin(Stdio::null())
         .stdout(output.try_clone().map_err(|e| e.to_string())?)
         .stderr(errors.try_clone().map_err(|e| e.to_string())?);
+    // Successful diagnostic commands can produce substantial stderr output;
+    // ordinary commands need only a bounded error report.
     let error_limit = if diagnostics { max_output } else { 1_000_000 };
+    // CREATE_NO_WINDOW avoids opening an auxiliary console for each tool.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -98,6 +111,8 @@ fn run_capture(
         .spawn()
         .map_err(|e| format!("{:?}: {e}", command.get_program()))?;
     let start = Instant::now();
+    // Poll both the child and the capture files so cancellation and resource
+    // limits remain enforceable even when the tool produces no output.
     let status = loop {
         let checked = child.try_wait();
         if let Ok(Some(status)) = checked {
@@ -134,6 +149,7 @@ fn run_capture(
             String::from_utf8_lossy(&message).trim()
         ));
     }
+    // Cancellation may arrive just as the child exits successfully.
     if cancel.load(Ordering::Relaxed) {
         return Err("Operation cancelled".into());
     }

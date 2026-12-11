@@ -42,6 +42,7 @@ use std::{
 
 const SOURCE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Selects ordinary editor startup or an explicit native validation workload.
 pub enum Run {
     Editor(Vec<PathBuf>),
     Startup,
@@ -49,6 +50,7 @@ pub enum Run {
     Benchmark(PathBuf, Duration, Duration),
 }
 
+/// Creates the root Glow window and initializes the player before the editor.
 pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
     let start = Instant::now();
     let diagnostic = !matches!(run, Run::Editor(_));
@@ -156,8 +158,10 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
     Ok(())
 }
 
+/// UI-thread result shared with the native runner for diagnostic exit status.
 pub type Outcome = Rc<RefCell<Option<Result<()>>>>;
 
+/// Native picker intent, kept with its result for UI-thread dispatch.
 enum Dialog {
     Import,
     Open,
@@ -165,6 +169,7 @@ enum Dialog {
     Relink(String),
 }
 
+/// Worker results contain data and snapshots, never live UI/GL resources.
 enum Response {
     Imported(Vec<Result<Source>>),
     Opened(Box<Edit>, PathBuf),
@@ -176,6 +181,7 @@ enum Response {
     ExportPath(Container, Arc<Edit>, Option<PathBuf>),
 }
 
+/// Single outstanding worker with cancellation and completion ownership.
 struct Task {
     cancel: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<Response>>,
@@ -183,12 +189,14 @@ struct Task {
     dialog: bool,
 }
 
+/// Pending rate proposal and user-visible comparison; not an applied edit.
 struct RateChange {
     rate: Option<Time>,
     summary: String,
     clips: Vec<String>,
 }
 
+/// Desktop controller owning playback, timeline interaction and task state.
 pub struct Editor {
     pub session: Session,
     pub preview: Preview,
@@ -271,6 +279,8 @@ impl Editor {
         self.task.is_some()
     }
 
+    /// Runs a potentially blocking operation off the UI thread. A single
+    /// outstanding task serializes access to project operations.
     fn start_task(
         &mut self,
         label: &str,
@@ -312,6 +322,8 @@ impl Editor {
         }
     }
 
+    /// Polls without blocking until the result is ready, reaps the worker,
+    /// then installs its result or starts the next dialog/workflow stage.
     fn complete_task(&mut self) {
         let Some(task) = self.task.as_ref() else {
             return;
@@ -396,6 +408,7 @@ impl Editor {
         }
     }
 
+    /// Treats a single JSON path as a project; other paths are media imports.
     pub fn import(&mut self, paths: Vec<PathBuf>) {
         if paths.len() == 1
             && paths[0]
@@ -408,6 +421,8 @@ impl Editor {
         self.import_media(paths, false);
     }
 
+    /// Inspects each path before installation. Atomic batches reject the
+    /// entire request on inspection failure; ordinary imports report each.
     fn import_media(&mut self, paths: Vec<PathBuf>, atomic: bool) {
         if paths.is_empty() {
             return;
@@ -435,6 +450,8 @@ impl Editor {
         });
     }
 
+    /// Copies only sources and the sequence for save/export; no undo history
+    /// or live UI state crosses the worker boundary.
     fn snapshot(&self) -> Edit {
         let mut snapshot = Edit::default();
         snapshot.sources = self.session.edit.sources.clone();
@@ -464,6 +481,8 @@ impl Editor {
         }
     }
 
+    /// Explicit Save replaces the associated project; otherwise request a
+    /// new destination via the no-clobber Save Copy path.
     fn save_project(&mut self) {
         let Some(path) = self.project_path.clone() else {
             self.dialog(Dialog::Save);
@@ -509,6 +528,8 @@ impl Editor {
         !self.session.missing_media && !self.session.spans.is_empty()
     }
 
+    /// Captures one edit snapshot for both the settings probe and later
+    /// export. The exporter still rechecks the actual source identities.
     fn open_export_settings(&mut self) {
         if !self.can_export() || self.busy() || self.dialog_active() {
             return;
@@ -525,6 +546,8 @@ impl Editor {
         }
     }
 
+    /// Cancels the pending probe or advances an eligible container to its
+    /// native Save As picker while retaining the original snapshot.
     fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
         let Some(action) = self
             .export_settings
@@ -560,6 +583,7 @@ impl Editor {
         }
     }
 
+    /// Validates the extension and runs verified export on the worker.
     fn export_to_path(&mut self, format: Container, edit: Arc<Edit>, path: Option<PathBuf>) {
         let Some(path) = path else {
             self.session.status = "Export cancelled".into();
@@ -578,6 +602,8 @@ impl Editor {
             || self.task.as_ref().is_some_and(|task| task.dialog)
     }
 
+    /// Clears transient gesture state before applying the edit result to
+    /// playback geometry and the rate display.
     pub fn edit_result(&mut self, result: Result<()>) {
         self.timeline.cancel();
         egui::DragAndDrop::clear_payload(&self.ctx);
@@ -647,6 +673,8 @@ impl Editor {
         }
     }
 
+    /// Computes the exact proposal and presents duration/ratio changes
+    /// before applying a rate that changes a populated timeline.
     fn rate(&mut self, rate: Result<Option<Time>>) {
         let result = rate.and_then(|rate| {
             let edit = &self.session.edit;
@@ -685,6 +713,7 @@ impl Editor {
         }
     }
 
+    /// Apply through the normal edit transaction only on confirmation.
     fn confirm_rate(&mut self, ctx: &egui::Context) {
         let Some(change) = &self.rate_change else {
             return;
@@ -719,6 +748,8 @@ impl Editor {
         }
     }
 
+    /// Dispatches clip shortcuts only outside modal/gesture ownership;
+    /// focused text fields keep their native text clipboard semantics.
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.dialog_active()
             || self.timeline.interacting()
@@ -1178,6 +1209,8 @@ impl eframe::App for Editor {
         }
     }
 
+    // Poll work and source identity independently of painting; callbacks
+    // schedule UI passes rather than performing editor mutations themselves.
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
         #[cfg(target_os = "linux")]
@@ -1307,6 +1340,8 @@ impl eframe::App for Editor {
         }
     }
 
+    // Join thumbnail and media work before GL teardown; native dialogs
+    // may remain blocked, so do not synchronously join a picker on exit.
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.timeline.shutdown();
         #[cfg(target_os = "linux")]

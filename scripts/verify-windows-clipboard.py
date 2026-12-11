@@ -16,6 +16,8 @@ import time
 class Desktop:
     def __init__(self):
         self.user = c.WinDLL("user32", use_last_error=True)
+        # Use per-monitor DPI awareness so native client and screen positions
+        # are interpreted consistently when clicking the timeline.
         self.user.SetProcessDpiAwarenessContext.argtypes = [w.HANDLE]
         self.user.SetProcessDpiAwarenessContext(w.HANDLE(-4))
         self.user.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]

@@ -31,6 +31,7 @@ collect_alpine_source() (
     fetch "$recipe/APKBUILD" APKBUILD
     grep -Fx "pkgver=${3%-r*}" APKBUILD
     grep -Fx "pkgrel=${3##*-r}" APKBUILD
+    # Use checksums from the pinned recipe for both archives and patches.
     awk '/^sha512sums="/ {sums=1; next} sums && /^"/ {exit} sums {print}' APKBUILD > SHA512SUMS
     while read -r digest filename; do
         case "$filename" in

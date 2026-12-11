@@ -18,6 +18,9 @@ use std::{
     time::Duration,
 };
 
+/// Lightweight inspection record used by editing and preview. Frame and cut
+/// coordinates are source PTS ticks; end is exclusive. A preview-only reason
+/// means inspection could not establish the supported stream-copy envelope.
 #[derive(Clone, Debug)]
 pub struct Media {
     pub width: u32,
@@ -37,6 +40,7 @@ pub struct Media {
 }
 
 impl Media {
+    /// Exposes the inspected file identity and stream index for thumbnail work.
     pub fn indexed_video(&self) -> Option<(&SourceIdentity, usize)> {
         let details = self.details.as_ref()?;
         Some((self.identity.as_ref()?, details.video.index))
@@ -57,16 +61,22 @@ impl Media {
         Ok(())
     }
 
+    /// Returns the native source duration, before timeline conformance.
     pub fn duration(&self) -> Option<Time> {
         self.delta(self.start, self.end)
     }
+    /// Converts a signed source-tick difference into exact elapsed seconds.
     pub fn delta(&self, start: i64, end: i64) -> Option<Time> {
         self.base
             .checked_mul(Time::integer(end.checked_sub(start)?))
     }
+    /// Maps PTS to seconds relative to the first presentation timestamp.
     pub fn source_clock(&self, pts: i64) -> Option<Time> {
         self.delta(self.start, pts)
     }
+    /// Maps a source PTS to a timeline offset relative to the retained start.
+    /// Video-only CFR uses picture ordinal and fractional frame position;
+    /// other sources preserve their original timestamp intervals.
     pub(crate) fn timeline_offset(&self, start: i64, pts: i64, speed: Time) -> Option<Time> {
         let Some(nominal) = self.conformed_nominal() else {
             return self.delta(start, pts)?.checked_div(speed);
@@ -82,6 +92,9 @@ impl Media {
             .checked_add(Time::new(pts.checked_sub(left)?, right.checked_sub(left)?)?)?
             .checked_div(nominal.checked_mul(speed)?)
     }
+    /// Inverts timeline_offset without rounding to an integer source tick.
+    /// Interpolating within the actual PTS interval makes conformed CFR
+    /// geometry agree with the exact output picture grid.
     pub(crate) fn ticks_at_offset(&self, start: i64, offset: Time, speed: Time) -> Option<Time> {
         let elapsed = offset.checked_mul(speed)?;
         let Some(nominal) = self.conformed_nominal() else {
@@ -112,6 +125,7 @@ impl Media {
             self.frames.get(index + 1).copied().unwrap_or(self.end),
         )
     }
+    /// Formats descriptive bin metadata; this label is not compatibility proof.
     pub fn label(&self) -> String {
         let audio = self.audio.as_deref().unwrap_or("video only");
         let rate = self.nominal.map_or("unknown rate".into(), |rate| {
@@ -134,6 +148,8 @@ impl Media {
     }
 }
 
+/// FFprobe packet evidence in demux/decode order. Optional fields remain
+/// absent until a validated recovery path can establish them.
 #[derive(Deserialize)]
 pub(crate) struct Packet {
     pub stream_index: usize,
@@ -149,10 +165,12 @@ pub(crate) struct Packet {
 }
 
 impl Packet {
+    /// A demuxer key flag nominates a candidate, not a verified closed cut.
     pub fn key(&self) -> bool {
         self.flags.contains('K')
     }
 
+    /// Rejects discard/corruption flags and packet side data for cut proof.
     pub fn usable(&self) -> bool {
         !self.flags.contains(['C', 'D']) && self.side_data_list.is_empty()
     }
@@ -166,6 +184,8 @@ impl Packet {
     }
 }
 
+/// Selected FFprobe metadata and decoder configuration, retaining the
+/// individual fields needed for stream compatibility comparisons.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Stream {
     pub index: usize,
@@ -191,6 +211,7 @@ impl Stream {
         self.fields.get(name).unwrap_or(&Value::Null)
     }
 
+    /// Validates the positive, bounded rational stream time base.
     pub fn base(&self) -> Result<Time> {
         self.time_base
             .parse::<Time>()
@@ -202,6 +223,7 @@ impl Stream {
             .ok_or_else(|| "Invalid stream time base".into())
     }
 
+    /// Decodes FFprobe's extradata dump into the original configuration bytes.
     pub fn configuration(&self) -> Result<Vec<u8>> {
         self.extradata
             .as_deref()
@@ -236,6 +258,8 @@ struct Packets {
     packets: Vec<Packet>,
 }
 
+/// Restricts media tools to a recognized local demuxer and file protocol.
+/// Canonical paths are passed as arguments, not interpolated shell commands.
 pub(crate) fn input(command: &mut Command, path: &Path) -> Result<()> {
     command.args([
         "-protocol_whitelist",
@@ -251,6 +275,7 @@ pub(crate) fn input(command: &mut Command, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Probes stream and container metadata without decoding pictures.
 pub(crate) fn metadata(path: &Path, cancel: &AtomicBool) -> Result<Probed> {
     let mut command = Command::new(process::tool("ffprobe"));
     command.args(["-v", "error", "-show_entries",
@@ -261,6 +286,7 @@ pub(crate) fn metadata(path: &Path, cancel: &AtomicBool) -> Result<Probed> {
     serde_json::from_slice(&data).map_err(|error| error.to_string())
 }
 
+/// Indexes demuxed packets, optionally hashing their compressed payloads.
 pub(crate) fn packets(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Vec<Packet>> {
     probe_packets(path, hash, false, cancel)
 }
@@ -293,6 +319,8 @@ fn probe_packets(
         .map_err(|error| error.to_string())
 }
 
+/// Cadence classification separates exact-grid CFR, sparse jitter and
+/// variable intervals from sources with insufficient nominal-rate evidence.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Timing {
     Unknown,
@@ -301,6 +329,9 @@ enum Timing {
     Variable,
 }
 
+/// Full packet-level inspection retained during planning and verification.
+/// Cuts map presentation timestamps to packet indices in decode order;
+/// audio_samples stores packet starts and a final exclusive sample position.
 pub(crate) struct Index {
     pub info: Media,
     timing: Timing,
@@ -319,6 +350,7 @@ pub(crate) struct Index {
     matroska: bool,
 }
 
+/// Shared editing-time evidence extracted from the full packet index.
 #[derive(Debug)]
 pub(crate) struct Details {
     pub video: Stream,
@@ -328,6 +360,9 @@ pub(crate) struct Details {
     pub edit_cuts: Option<crate::plan::EditCuts>,
 }
 
+/// Filesystem identity of the inspected regular file, including size and
+/// modification time. This detects ordinary replacement/change; it is not
+/// a cryptographic content digest or a lock against concurrent writers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SourceIdentity {
     len: u64,
@@ -341,6 +376,7 @@ pub struct SourceIdentity {
 }
 
 impl SourceIdentity {
+    /// Reopens the path and compares identity on the resulting handle.
     pub fn matches(&self, path: &Path) -> bool {
         open_source(path)
             .map_err(|error| error.to_string())
@@ -348,6 +384,7 @@ impl SourceIdentity {
             .is_ok_and(|actual| actual == *self)
     }
 
+    /// Captures metadata from the open handle rather than a separate path lookup.
     fn read(file: &File) -> Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -405,11 +442,15 @@ fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
     let mut result = [0u64; 3];
     let handle = file.as_raw_handle();
     // The borrowed handle stays open and each buffer has the layout and size of the requested information.
+    // SAFETY: The borrowed handle is live and result is a writable 24-byte
+    // buffer matching the FileIdInfo layout requested by the API.
     if unsafe { GetFileInformationByHandleEx(handle, 18, result.as_mut_ptr().cast(), 24) } != 0 {
         return Ok((result, true));
     }
     // BY_HANDLE_FILE_INFORMATION has thirteen DWORDs, including three pairs for FILETIME.
     let mut legacy = [0u32; 13];
+    // SAFETY: The live handle and thirteen-DWORD output buffer satisfy the
+    // legacy information API's pointer and size requirements.
     if unsafe { GetFileInformationByHandle(handle, legacy.as_mut_ptr()) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
@@ -418,6 +459,7 @@ fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
 }
 
 impl Index {
+    /// Fails if the current file no longer matches the indexed identity.
     pub fn check_source(&self, path: &Path) -> Result<()> {
         let file = open_source(path).map_err(|error| error.to_string())?;
         if SourceIdentity::read(&file)? != self.identity {
@@ -429,6 +471,7 @@ impl Index {
         Ok(())
     }
 
+    /// Serializes the public inspection schema with exact rational clocks.
     pub fn json(&self) -> Value {
         let mut value = json!({
             "video_codec": self.info.codec, "audio_codec": self.info.audio.as_deref().unwrap_or(""),
@@ -453,6 +496,8 @@ pub(crate) fn rational(time: Time) -> Value {
     json!({"numerator": numerator, "denominator": denominator})
 }
 
+/// Inspects local media and caches compatible selected-interval evidence.
+/// Unsupported stream-copy combinations may remain available for preview.
 pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
     let mut index = read(path, false, cancel)?;
     index.inspect_details(path, cancel, true)?;
@@ -460,6 +505,9 @@ pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Media> {
 }
 
 impl Index {
+    /// Supplements a usable index with retiming header evidence and optional
+    /// cached edit-cut checks. Failed retiming proof is recorded separately
+    /// from ordinary native-rate stream-copy eligibility.
     pub fn inspect_details(
         &mut self,
         path: &Path,
@@ -495,6 +543,9 @@ impl Index {
     }
 }
 
+/// Builds a packet index and establishes the supported media envelope.
+/// Preliminary metadata errors fail inspection; later eligibility failures
+/// become preview-only reasons unless cancellation or identity checks fail.
 pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index> {
     let mut file = open_source(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let identity = SourceIdentity::read(&file)?;
@@ -534,6 +585,8 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
             audio_packets.push(packet);
         }
     }
+    // Keep the packet index in decode order, but sort PTS for presentation
+    // geometry and cadence analysis.
     let mut frames: Vec<_> = video_packets
         .iter()
         .filter_map(|packet| packet.pts)
@@ -547,6 +600,8 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         .and_then(|packet| packet.duration)
         .filter(|duration| *duration > 0)
         .and_then(|duration| last.checked_add(duration));
+    // Prefer explicit ISO video-only stream duration when it extends past
+    // the final picture; otherwise use that picture's observed duration.
     let end = (!matroska && audio.is_none())
         .then(|| {
             video
@@ -624,6 +679,8 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         if tail.is_none() || end <= last {
             return Err("The final video frame has no duration".into());
         }
+        // Missing ISO DTS requires independent matching sample-clock evidence;
+        // do not synthesize a decode schedule from presentation order.
         if !matroska && index.audio.is_none() && index.video_packets.iter().any(|p| p.dts.is_none())
         {
             let raw = probe_packets(path, false, true, cancel)?;
@@ -660,6 +717,8 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         {
             return Err("Video has in-band parameter sets".into());
         }
+        // Demux key payloads into a temporary stream for Matroska, where
+        // container offsets need not point directly to the packet bytes.
         let mut keys = if matroska {
             let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
             let keys = dir.path().join("keys.bin");
@@ -691,6 +750,8 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
             keys.as_mut().map(|(_, keys)| keys),
             cancel,
         )?;
+        // The exclusive end can terminate an interval but is not a packet
+        // start in the cut map.
         index.info.boundaries = index.cuts.keys().copied().chain([end]).collect();
         if let Some(audio) = &index.audio {
             (index.audio_rate, index.pcm_block, index.audio_samples) = audio_clock(
@@ -736,6 +797,7 @@ pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
+/// Creates the common noninteractive, fail-on-error, no-overwrite command.
 pub(crate) fn ffmpeg() -> Command {
     let mut command = Command::new(process::tool("ffmpeg"));
     command.args(["-hide_banner", "-v", "error", "-nostdin", "-xerror", "-n"]);
@@ -746,6 +808,8 @@ pub(crate) fn execute(command: Command, cancel: &AtomicBool, max: u64) -> Result
     process::run(command, cancel, Duration::from_secs(300), max)
 }
 
+/// Requires unique PTS and increasing known DTS, with DTS no later than PTS.
+/// Only leading video DTS omissions in Matroska are tolerated here.
 fn validate_timestamps(packets: &[Packet], matroska: bool, audio: bool) -> Result<()> {
     let mut last = None;
     let mut points = std::collections::HashSet::new();
@@ -769,6 +833,9 @@ fn validate_timestamps(packets: &[Packet], matroska: bool, audio: bool) -> Resul
     Ok(())
 }
 
+/// Recovers missing DTS only after every raw ISO sample matches the ordinary
+/// index by position, size and a common PTS shift. Validate the whole clock
+/// before mutating any packet so a failed recovery leaves the index intact.
 fn recover_iso_decode_clock(packets: &mut [Packet], raw: &[&Packet]) -> Result<()> {
     const ERROR: &str =
         "Missing video DTS and the ISO sample clock does not match the packet index";
@@ -812,6 +879,7 @@ fn parse_rate(text: &str) -> Option<Time> {
     text.parse::<Time>().ok().filter(|rate| *rate > Time::ZERO)
 }
 
+/// Tests cadence within one container tick using integer cross-products.
 fn near_period(rate: Time, base: Time, delta: i128, intervals: i64) -> bool {
     let (rate_num, rate_den) = rate.parts();
     let (base_num, base_den) = base.parts();
@@ -820,6 +888,9 @@ fn near_period(rate: Time, base: Time, delta: i128, intervals: i64) -> bool {
     (delta * tick - expected).abs() <= tick
 }
 
+/// Establishes a nominal cadence from timestamp evidence, not rate labels
+/// alone. Test cumulative CFR timing first, then sparse jitter or variable
+/// cadence, rejecting ambiguous fallback grids rather than guessing.
 fn classify_timing(
     stream: &Stream,
     frames: &[i64],
@@ -856,6 +927,8 @@ fn classify_timing(
     let reported = parse(&stream.r_frame_rate);
     let average = parse(&stream.avg_frame_rate);
     let from_start = |pts: i64| i128::from(pts) - i128::from(frames[0]);
+    // Cumulative offsets and the tail constrain drift as well as individual
+    // frame gaps. A rounded container clock may differ by one tick.
     for rate in reported.into_iter().chain(average).chain(presets) {
         if (frames.len() > 1 || Some(rate) == reported)
             && near_period(rate, base, from_start(end), frames.len() as i64)
@@ -871,6 +944,8 @@ fn classify_timing(
     if frames.len() < 3 {
         return (None, Timing::Unknown);
     }
+    // Require a dominant one-period cadence. A fallback preset must also
+    // establish consistent runs or a common lattice of observed timestamps.
     let variable = |rate: Time, grid: bool| {
         let (rate_num, rate_den) = rate.parts();
         let (base_num, base_den) = base.parts();
@@ -960,6 +1035,8 @@ fn classify_timing(
     }
 }
 
+/// Checks the required out-of-band parameter sets and returns the encoded
+/// NAL length-prefix width for subsequent packet parsing.
 fn video_configuration(config: &[u8], hevc: bool) -> Result<usize> {
     let length_index = if hevc { 21 } else { 4 };
     if config.first() != Some(&1) || config.len() < length_index + 2 {
@@ -997,6 +1074,7 @@ fn video_configuration(config: &[u8], hevc: bool) -> Result<usize> {
     Ok(usize::from(config[length_index] & 3) + 1)
 }
 
+/// Consumes a checked two-byte length and parameter-set payload.
 fn config_nal<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
     let (length, rest) = data
         .split_at_checked(2)
@@ -1011,6 +1089,8 @@ fn config_nal<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
 
 type HevcSets<'a> = (u8, Vec<(u8, &'a [u8])>);
 
+/// Parses HEVC arrays, retaining completeness flags for VPS/SPS/PPS and
+/// sorting payloads to make array order irrelevant to comparison.
 fn hevc_config(config: &[u8]) -> Result<HevcSets<'_>> {
     let (&arrays, mut data) = config
         .get(22..)
@@ -1041,6 +1121,8 @@ fn hevc_config(config: &[u8]) -> Result<HevcSets<'_>> {
     Ok((complete, sets))
 }
 
+/// Compares exact decoder configuration bytes, except for normalized HEVC
+/// container header fields and array ordering; NAL payloads must still match.
 pub(crate) fn configuration_matches(codec: &str, a: &[u8], b: &[u8]) -> Result<bool> {
     if a == b {
         return Ok(true);
@@ -1048,6 +1130,8 @@ pub(crate) fn configuration_matches(codec: &str, a: &[u8], b: &[u8]) -> Result<b
     if codec != "hevc" {
         return Ok(false);
     }
+    // Mask the permitted hvcC header differences, not the coded parameter
+    // sets themselves. Level/tier harmonization is handled separately.
     let normalize = |data: &[u8]| {
         let mut header: [u8; 22] = data.get(..22)?.try_into().ok()?;
         for (offset, mask) in [
@@ -1070,7 +1154,12 @@ pub(crate) fn configuration_matches(codec: &str, a: &[u8], b: &[u8]) -> Result<b
     Ok(normalize(a) == normalize(b) && hevc_config(a)?.1 == hevc_config(b)?.1)
 }
 
+/// Checks the shared single-output stream layout against the reference clip.
+/// Verified video headers permit a checked common declaration; otherwise
+/// ordinary stream fields and original decoder configurations must agree.
 pub(crate) fn compatible(reference: &Media, other: &Media) -> Result<()> {
+    // Synthetic or incomplete inspection records without Details cannot
+    // supply this comparison. Export planning performs its own full checks.
     let (Some(a), Some(b)) = (&reference.details, &other.details) else {
         return Ok(());
     };
@@ -1090,6 +1179,8 @@ pub(crate) fn compatible(reference: &Media, other: &Media) -> Result<()> {
     Ok(())
 }
 
+/// Compares codec and relevant video/audio attributes, deferring only the
+/// verified header fields to the stricter configuration comparison.
 fn check_stream(a: &Stream, b: &Stream, video: bool, verified: bool) -> Result<()> {
     let codec = a.codec_name.as_deref().ok_or("Missing stream codec")?;
     if b.codec_name.as_deref() != Some(codec) {
@@ -1143,6 +1234,8 @@ fn check_stream(a: &Stream, b: &Stream, video: bool, verified: bool) -> Result<(
     Ok(())
 }
 
+/// Requires ISO sample entries with complete out-of-band configuration
+/// (hvc1 with complete VPS/SPS/PPS arrays, or avc1).
 pub(crate) fn valid_output_tag(stream: &Stream, codec: &str, config: &[u8]) -> Result<bool> {
     Ok(if codec == "hevc" {
         stream.field("codec_tag_string") == "hvc1" && hevc_config(config)?.0 == 7
@@ -1169,6 +1262,8 @@ fn read_packet(file: &mut File, packet: &Packet) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Proves candidate cut points using both closed-IDR payloads and separation
+/// of presentation times across the packet boundary in decode order.
 fn boundaries(
     file: &mut File,
     packets: &[Packet],
@@ -1177,6 +1272,8 @@ fn boundaries(
     mut keys: Option<&mut File>,
     cancel: &AtomicBool,
 ) -> Result<std::collections::BTreeMap<i64, usize>> {
+    // Suffix minima plus a running prefix maximum detect reordered pictures
+    // that would cross a proposed cut, even when its key flag is set.
     let mut right = vec![i64::MAX; packets.len() + 1];
     for (i, packet) in packets.iter().enumerate().rev() {
         right[i] = right[i + 1].min(packet.pts.unwrap());
@@ -1223,6 +1320,9 @@ fn boundaries(
     Ok(result)
 }
 
+/// Reconstructs integer audio sample positions from packet timestamps and
+/// payload sizes. AAC-LC uses 1024-sample frames; PCM uses exact byte counts.
+/// Accepts quantization in Matroska and narrow AAC gaps at verified video cuts.
 fn audio_clock(
     audio: &Stream,
     packets: &[Packet],
@@ -1265,6 +1365,8 @@ fn audio_clock(
     if !matroska && block == 0 && (1024 * den) % step != 0 {
         return Err("Audio time base does not represent a complete AAC frame".into());
     }
+    // Each timestamp constrains the possible sample origin; only Matroska
+    // receives half-tick rounding allowance in the audio clock.
     let error = if matroska { step / 2 } else { 0 };
     let (video_num, video_den) = video_base.parts();
     let video_error = if matroska {
@@ -1290,6 +1392,8 @@ fn audio_clock(
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .peekable();
+    // Choose one sample origin within the intersection of timestamp bounds
+    // and translate the accumulated sample counts for this continuous run.
     let finish = |samples: &mut [i128], first: i128, lower, upper| {
         let origin = ((first + den / 2).div_euclid(den)).clamp(lower, upper);
         for sample in samples {
@@ -1298,6 +1402,8 @@ fn audio_clock(
     };
     for packet in packets {
         let observed = i128::from(packet.pts.unwrap()) * step;
+        // Laced Matroska packets may share a block offset. Check their
+        // relative elapsed samples against the block's observed timestamp.
         if matroska && packet.pos.is_some() && packet.pos.as_ref() == block_pos {
             let delta: i128 = observed - block_observed - (count - block_samples) * den;
             if delta.abs() > 2 * step {
@@ -1305,6 +1411,8 @@ fn audio_clock(
             }
         } else {
             let (packet_lower, packet_upper) = limits(observed);
+            // A discontinuity may represent a legitimate AAC join only
+            // near a verified video cut; otherwise reject the clock gap.
             if packet_lower - count > upper && block == 0 {
                 let earliest = (lower + count).max(packet_lower - 1024) - video_error;
                 let latest = packet_upper.min(upper + count + 1024) + video_error;
@@ -1364,6 +1472,8 @@ fn audio_clock(
     Ok((rate, block, starts))
 }
 
+/// Recognizes the narrow AAC-LC AudioSpecificConfig when the profile label
+/// is absent, checking rate, channel configuration and supported extension.
 fn lc_config(config: &[u8], rate: i64, channels: u64) -> bool {
     let rates = [
         96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
@@ -1381,6 +1491,7 @@ fn lc_config(config: &[u8], rate: i64, channels: u64) -> bool {
         && matches!(extension, [] | [0x56, 0xe5, 0])
 }
 
+/// Quantizes a video timestamp onto the audio sample clock.
 pub(crate) fn sample_at(base: Time, pts: i64, rate: i64) -> Result<i64> {
     base.checked_mul(Time::integer(pts))
         .and_then(|time| time.scaled(rate))
@@ -1403,6 +1514,9 @@ fn parse_hexdump(value: &str) -> Option<Vec<u8>> {
     Some(result)
 }
 
+/// Walks a length-prefixed packet and requires AVC IDR or HEVC IDR NALs,
+/// rejecting incompatible VCL types and unsupported layer/parameter-set data.
+/// This is a structural cut check, not a complete decoding/conformance test.
 fn closed_idr(mut bytes: &[u8], length: usize, hevc: bool) -> bool {
     let mut idr = false;
     while !bytes.is_empty() {

@@ -23,6 +23,7 @@ def main():
         reference = json.loads(subprocess.run(
             [*command, "inspect", str(media)], check=True, capture_output=True, text=True, timeout=90,
         ).stdout)
+        # Use the packaged inspector's safe cuts to build a nonadjacent join.
         cuts = [*reference["safe_in_pts"], reference["video_end_pts"]]
         assert reference["video_codec"] == "h264" and reference["audio_codec"] == "aac"
         project = paths / "Camera cuts.spoolcut.json"
@@ -45,6 +46,8 @@ def main():
             raise RuntimeError("Packaged export did not publish output")
         with output.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
+        # An existing destination must survive a rejected repeat export
+        # byte-for-byte, not merely remain present.
         retry = subprocess.run(args, capture_output=True, text=True, timeout=45)
         with output.open("rb") as file:
             if retry.returncode == 0 or hashlib.file_digest(file, "sha256").hexdigest() != digest:

@@ -13,6 +13,8 @@ use std::{
 const RANGE_ERROR: &str = "The time cannot be represented exactly";
 const HISTORY_LIMIT: usize = 100;
 
+/// Source path and inspection state shared by all clip instances of that ID.
+/// A replacement latch is shared even across cloned inspection snapshots.
 #[derive(Clone, Debug)]
 pub struct Source {
     pub path: PathBuf,
@@ -33,6 +35,7 @@ enum FileState {
 }
 
 impl Source {
+    /// Creates a source record from fresh inspection results or an error.
     pub fn new(path: PathBuf, media: Option<Arc<Media>>, problem: Option<String>) -> Self {
         let missing = media.is_none() && !path.is_file();
         Self {
@@ -104,14 +107,17 @@ impl Source {
         self.media_at(self.cached_state(self.missing))
     }
 
+    /// Reports cached absence, excluding sources already latched as changed.
     pub fn missing(&self) -> bool {
         self.cached_state(self.missing) == FileState::Missing
     }
 
+    /// Reports whether a replacement has been observed since inspection.
     pub fn changed(&self) -> bool {
         self.changed.load(Ordering::Relaxed)
     }
 
+    /// Updates cached absence and observes replacements at a filesystem boundary.
     pub fn refresh(&mut self) {
         self.missing = self.file_state() == FileState::Missing;
     }
@@ -126,6 +132,8 @@ impl Source {
     }
 }
 
+/// Independent instance of a source with a stable clip ID and half-open
+/// source-tick interval [start, end). Reordering does not rewrite its cuts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
     pub id: u64,
@@ -134,6 +142,8 @@ pub struct Clip {
     pub end: i64,
 }
 
+/// Ordered single-track sequence and its rate assignment, selection and
+/// recovery state. History snapshots store this rather than media payloads.
 #[derive(Clone, Debug, Default)]
 pub struct Sequence {
     pub clips: Vec<Clip>,
@@ -146,6 +156,7 @@ pub struct Sequence {
     pub(crate) recovering: bool,
 }
 
+/// Derived half-open timeline interval in seconds and exact playback ratio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: Time,
@@ -153,6 +164,7 @@ pub struct Span {
     pub speed: Time,
 }
 
+/// Enforces the rational rate representation accepted by the editing model.
 pub(crate) fn validate_rate(rate: Time) -> Result<()> {
     let (num, den) = rate.parts();
     if rate <= Time::ZERO
@@ -166,6 +178,8 @@ pub(crate) fn validate_rate(rate: Time) -> Result<()> {
 }
 
 impl Sequence {
+    /// Migrates old per-clip speed percentages only if every effective rate
+    /// agrees. Otherwise migration would silently change playback speed.
     pub(crate) fn migrate(&mut self, sources: &BTreeMap<String, Source>) -> Result<()> {
         let Some(speeds) = &self.legacy_speeds else {
             return Ok(());
@@ -192,6 +206,8 @@ impl Sequence {
         Ok(())
     }
 
+    /// Manual rate wins over the latched automatic rate. Unmigrated legacy
+    /// sequences cannot yet supply a single timeline rate.
     pub fn rate(&self, sources: &BTreeMap<String, Source>) -> Option<Time> {
         if self.legacy_speeds.is_some() {
             return None;
@@ -205,11 +221,14 @@ impl Sequence {
         })
     }
 
+    /// Derives the playback ratio needed to match source and timeline rates.
     pub fn speed(&self, sources: &BTreeMap<String, Source>, media: &Media) -> Result<Time> {
         let rate = self.rate(sources).ok_or("Timeline rate unavailable")?;
         Self::speed_at_rate(rate, media)
     }
 
+    /// Rejects unsupported ratios, audio retiming and known codec timing
+    /// restrictions before deriving geometry or accepting an edit.
     fn speed_at_rate(rate: Time, media: &Media) -> Result<Time> {
         let speed = rate
             .checked_div(media.nominal.ok_or("Source nominal FPS is ambiguous")?)
@@ -232,6 +251,9 @@ impl Sequence {
         Ok(speed)
     }
 
+    /// Derives contiguous timeline spans from source cuts, validating source
+    /// compatibility and each selected interval using cached inspection data.
+    /// This is not a fresh filesystem identity check.
     pub fn spans(&self, sources: &BTreeMap<String, Source>) -> Result<Vec<Span>> {
         let mut cursor = Time::ZERO;
         let mut reference = None;
@@ -307,6 +329,8 @@ impl Sequence {
         media: &Media,
         sources: &BTreeMap<String, Source>,
     ) -> Result<()> {
+        // In recovery a legacy clip can be validated at its own effective
+        // rate without requiring all other clips to be available for migration.
         let rate = if let Some(speeds) = &self.legacy_speeds {
             media.nominal.and_then(|nominal| {
                 nominal.checked_mul(Time::new(i64::from(speeds[&clip.id]), 100)?)
@@ -324,6 +348,8 @@ impl Sequence {
     }
 }
 
+/// Editing model owning the source bin, current sequence and bounded undo
+/// history. Media inspection is shared rather than duplicated per snapshot.
 #[derive(Default)]
 pub struct Edit {
     pub sources: BTreeMap<String, Source>,
@@ -355,11 +381,14 @@ impl Edit {
         })
     }
 
+    /// Allocates an identity from the common session-local ID counter.
     pub fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
 
+    /// Reuses an existing bin ID for the same path instead of replacing its
+    /// inspection implicitly. Explicit relinking is a separate operation.
     pub fn import(&mut self, source: Source) -> String {
         if let Some((id, _)) = self
             .sources
@@ -376,11 +405,13 @@ impl Edit {
         id
     }
 
+    /// Keeps selection tied to an existing clip ID, not its mutable position.
     pub fn select(&mut self, id: Option<u64>) {
         self.sequence.selected =
             id.filter(|id| self.sequence.clips.iter().any(|clip| clip.id == *id));
     }
 
+    /// Resolves the selected instance or reports that selection is required.
     pub fn selected(&self) -> Result<&Clip> {
         self.sequence
             .clips
@@ -389,6 +420,8 @@ impl Edit {
             .ok_or("Select a clip first".into())
     }
 
+    // Publish a validated (or deliberately recoverable) snapshot as one undo
+    // step. Only a committed edit discards redo history.
     fn finish(&mut self, next: Sequence) {
         if self.past.len() == HISTORY_LIMIT {
             self.past.remove(0);
@@ -397,6 +430,8 @@ impl Edit {
         self.future.clear();
     }
 
+    /// Checks live source identities and validates complete candidate spans
+    /// before publishing. A rejected candidate leaves sequence/history intact.
     fn commit(&mut self, mut next: Sequence) -> Result<()> {
         next.check_sources(&self.sources)?;
         next.spans(&self.sources)?;
@@ -405,6 +440,7 @@ impl Edit {
         Ok(())
     }
 
+    /// Inserts a new full-source instance after validating the candidate edit.
     pub fn insert(&mut self, source: &str, index: usize) -> Result<()> {
         let (clip, _) = self.preview_insert(source, Time::ZERO)?;
         self.insert_clip(clip, index)
@@ -464,6 +500,8 @@ impl Edit {
         ))
     }
 
+    // Reserve the next ID in the candidate, advancing the counter only after
+    // commit succeeds. The first clip also establishes the automatic rate.
     fn insert_clip(&mut self, mut clip: Clip, index: usize) -> Result<()> {
         self.sources
             .get(&clip.source)
@@ -490,11 +528,14 @@ impl Edit {
         Ok(())
     }
 
+    /// Copies source cuts to the internal clip clipboard without editing.
     pub fn copy(&mut self) -> Result<()> {
         self.clipboard = Some(self.selected()?.clone());
         Ok(())
     }
 
+    /// Removes the selected instance before updating the clipboard; a failed
+    /// removal must not overwrite the previous clipboard contents.
     pub fn cut(&mut self) -> Result<()> {
         let clip = self.selected()?.clone();
         self.remove_selected(true)?;
@@ -502,6 +543,7 @@ impl Edit {
         Ok(())
     }
 
+    /// Removes the selected clip, including from a recoverable sequence.
     pub fn remove(&mut self) -> Result<()> {
         self.remove_selected(false)
     }
@@ -545,11 +587,13 @@ impl Edit {
         Ok(())
     }
 
+    /// Inserts the copied cuts as a new instance with a fresh ID.
     pub fn paste(&mut self, index: usize) -> Result<()> {
         let clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
         self.insert_clip(clip, index)
     }
 
+    /// Moves an instance to a pre-removal insertion slot, preserving its cuts.
     pub fn reorder(&mut self, index: usize, insertion: usize) -> Result<()> {
         let mut next = self.sequence.clone();
         if index >= next.clips.len() {
@@ -567,6 +611,8 @@ impl Edit {
         Ok(())
     }
 
+    /// Converts a requested source tick to a timeline offset and validates
+    /// the snapped trim through the same logic used by gesture previews.
     pub fn trim(&mut self, index: usize, left: bool, target: i64) -> Result<()> {
         let clip = self
             .sequence
@@ -588,6 +634,8 @@ impl Edit {
         Ok(())
     }
 
+    /// Splits only at an interior verified boundary, with the right-hand
+    /// instance receiving a new identity and selection.
     pub fn split(&mut self, index: usize, target: i64) -> Result<()> {
         let mut next = self.sequence.clone();
         let clip = next.clips.get_mut(index).ok_or("No clip at the playhead")?;
@@ -616,6 +664,8 @@ impl Edit {
         Ok(())
     }
 
+    /// Validates a rate proposal without publishing it or altering history.
+    /// Source cuts remain unchanged; timeline durations are recomputed.
     pub fn prepare_rate(&self, rate: Option<Time>) -> Result<Sequence> {
         if let Some(rate) = rate {
             validate_rate(rate)?;
@@ -634,6 +684,7 @@ impl Edit {
         Ok(next)
     }
 
+    /// Applies a changed manual/automatic rate as one history entry.
     pub fn set_rate(&mut self, rate: Option<Time>) -> Result<()> {
         if self.sequence.manual_rate != rate {
             let next = self.prepare_rate(rate)?;
@@ -642,6 +693,7 @@ impl Edit {
         Ok(())
     }
 
+    /// Restores a sequence snapshot; it does not restore old source files.
     pub fn undo(&mut self) {
         if let Some(past) = self.past.pop() {
             self.future
@@ -649,6 +701,7 @@ impl Edit {
         }
     }
 
+    /// Restores a forward snapshot, leaving source identity checks to use sites.
     pub fn redo(&mut self) {
         if let Some(future) = self.future.pop() {
             self.past
@@ -656,6 +709,9 @@ impl Edit {
         }
     }
 
+    /// Validates a replacement against saved clock units, clipboard cuts and
+    /// every current, undo and redo sequence before publishing the replacement.
+    /// A successful relink changes the source record for all its instances.
     pub fn relink(&mut self, id: &str, mut source: Source) -> Result<()> {
         source.refresh();
         let media = source.cached_media()?;
@@ -670,6 +726,8 @@ impl Edit {
         {
             validate_cut(clip, media)?;
         }
+        // Stage source and history changes together. Checking only the
+        // current sequence could allow undo to resurrect incompatible cuts.
         let mut updated = self.sources.clone();
         for other in updated.values_mut() {
             other.refresh();
@@ -693,12 +751,15 @@ impl Edit {
     }
 }
 
+/// Selects the closest source boundary; equal distances favor the earlier tick.
 pub fn nearest(points: impl IntoIterator<Item = i64>, target: i64) -> Option<i64> {
     points
         .into_iter()
         .min_by_key(|point| (point.abs_diff(target), *point))
 }
 
+/// Requires a nonempty interval bounded by verified closed-IDR starts or
+/// the exclusive source end. Preview-only media cannot become a timeline cut.
 pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
     if let Some(reason) = &media.preview_only {
         return Err(reason.clone());
@@ -715,6 +776,8 @@ pub fn validate_cut(clip: &Clip, media: &Media) -> Result<()> {
     Ok(())
 }
 
+/// Computes exact duration after checking cut boundaries, export clock
+/// granularity and available selected-interval audio/timing evidence.
 fn validated_duration(clip: &Clip, media: &Media, speed: Time) -> Result<Time> {
     validate_cut(clip, media)?;
     let duration = media
@@ -741,6 +804,8 @@ pub fn trim_at(
     left: bool,
     target: Time,
 ) -> Result<(Clip, Time)> {
+    // Exclude the opposite edge and any crossing points so the result
+    // always retains a nonempty interval.
     let points = if left {
         &media.boundaries[..media.boundaries.partition_point(|&pts| pts < clip.end)]
     } else {
@@ -778,10 +843,12 @@ pub fn trim_at(
     Ok((trimmed, duration))
 }
 
+/// Maps a timeline position to an exact source-tick coordinate.
 pub fn source_ticks_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<Time> {
     media.ticks_at_offset(clip.start, position.checked_sub(span.start)?, span.speed)
 }
 
+/// Maps to a rounded source tick for interfaces requiring integer PTS.
 pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<i64> {
     source_ticks_at(clip, span, media, position)?
         .checked_sub(Time::integer(clip.start))?
@@ -789,11 +856,13 @@ pub fn pts_at(clip: &Clip, span: Span, media: &Media, position: Time) -> Option<
         .checked_add(clip.start)
 }
 
+/// Maps a source cut to its exact absolute timeline position.
 pub fn timeline_at(clip: &Clip, span: Span, media: &Media, pts: i64) -> Option<Time> {
     span.start
         .checked_add(media.timeline_offset(clip.start, pts, span.speed)?)
 }
 
+/// Floating-point viewport transform, separate from committed rational cuts.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub scale: f64,
@@ -816,6 +885,7 @@ impl View {
         time.seconds() * self.scale - self.scroll
     }
 
+    /// Quantizes pointer geometry to microseconds before exact edit snapping.
     pub fn time(self, x: f64) -> Time {
         Time::new(
             (((x + self.scroll) / self.scale) * 1_000_000.0).round() as i64,
@@ -830,6 +900,7 @@ impl View {
             .clamp(0.0, (self.scale * duration.seconds() - self.width).max(0.0));
     }
 
+    /// Preserves the time under the pointer unless scroll bounds clamp it.
     pub fn zoom(&mut self, factor: f64, anchor: f64, duration: Time) {
         let time = (self.scroll + anchor) / self.scale;
         self.scale = (self.scale * factor).clamp(0.05, 8000.0);
@@ -842,6 +913,7 @@ impl View {
         self.scale = (self.width / duration.seconds().max(0.01)).clamp(0.05, 8000.0);
     }
 
+    /// Scrolls an off-screen playhead into view without changing zoom.
     pub fn follow(&mut self, position: Time, duration: Time) {
         let x = self.x(position);
         if x < 0.0 || x >= self.width {

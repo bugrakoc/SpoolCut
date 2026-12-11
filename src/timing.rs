@@ -2,6 +2,8 @@
 
 use std::{cmp::Ordering, fmt, str::FromStr};
 
+/// Reduced signed rational with a positive denominator. Canonical form makes
+/// derived equality and hashing agree with exact numerical equality.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Time(i64, i64);
 
@@ -15,6 +17,7 @@ impl Time {
     pub const ZERO: Self = Self(0, 1);
     pub const ONE: Self = Self(1, 1);
 
+    /// Constructs a rational, rejecting nonpositive denominators and overflow.
     pub fn new(num: i64, den: i64) -> Option<Self> {
         Self::reduced(num.into(), den.into())
     }
@@ -23,6 +26,8 @@ impl Time {
         Self(num, 1)
     }
 
+    // Reduce in wide precision before narrowing; an intermediate product may
+    // exceed i64 even when its reduced result is representable.
     fn reduced(num: i128, den: i128) -> Option<Self> {
         if den <= 0 {
             return None;
@@ -38,6 +43,7 @@ impl Time {
         ))
     }
 
+    /// Adds two rationals exactly, returning None on representational overflow.
     pub fn checked_add(self, other: Self) -> Option<Self> {
         let (a, b, c, d) = (
             self.0 as i128,
@@ -48,6 +54,7 @@ impl Time {
         Self::reduced((a * d).checked_add(c * b)?, b * d)
     }
 
+    /// Subtracts exactly, returning None on representational overflow.
     pub fn checked_sub(self, other: Self) -> Option<Self> {
         let (a, b, c, d) = (
             self.0 as i128,
@@ -58,6 +65,7 @@ impl Time {
         Self::reduced((a * d).checked_sub(c * b)?, b * d)
     }
 
+    /// Multiplies exactly, reducing before the final range check.
     pub fn checked_mul(self, other: Self) -> Option<Self> {
         Self::reduced(
             self.0 as i128 * other.0 as i128,
@@ -65,6 +73,8 @@ impl Time {
         )
     }
 
+    /// Divides exactly within the positive-denominator representation.
+    /// Zero or negative divisors are rejected by the denominator check.
     pub fn checked_div(self, other: Self) -> Option<Self> {
         Self::reduced(
             self.0 as i128 * other.1 as i128,
@@ -72,28 +82,34 @@ impl Time {
         )
     }
 
+    /// Rounds to the nearest integer, with exact half ties away from zero.
     pub fn round(self) -> i64 {
         ((self.0 as i128 + (self.0.signum() as i128 * self.1 as i128) / 2) / self.1 as i128) as i64
     }
 
+    /// Returns the integer only if no fractional part would be lost.
     pub fn whole(self) -> Option<i64> {
         (self.1 == 1).then_some(self.0)
     }
+    /// Returns the canonical numerator and positive denominator.
     pub fn parts(self) -> (i64, i64) {
         (self.0, self.1)
     }
 
+    /// Quantizes seconds to integer ticks at the requested clock frequency.
     pub fn scaled(self, ticks_per_second: i64) -> Option<i64> {
         self.checked_mul(Self::integer(ticks_per_second))
             .map(Self::round)
     }
 
+    /// Converts to floating point for display and playback interfaces only.
     pub fn seconds(self) -> f64 {
         self.0 as f64 / self.1 as f64
     }
 }
 
 impl Ord for Time {
+    // Cross multiplication fits in i128 for two i64 components; no rounding.
     fn cmp(&self, other: &Self) -> Ordering {
         (self.0 as i128 * other.1 as i128).cmp(&(other.0 as i128 * self.1 as i128))
     }
