@@ -116,6 +116,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     let data = std::fs::read(&path).map_err(|error| error.to_string())?;
     let project: Document = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
     let explicit_fps = project.timeline_fps.is_some();
+    // A recovery record must refer to a declared source, never create a new
+    // implicit ID that could alter the meaning of a saved cut.
     let mut edit = Edit::default();
     if project
         .changed_sources
@@ -197,6 +199,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
             }
         };
         let mut record = Source::new(path, info, problem);
+        // Restore the replacement latch and original clock without inspecting
+        // the potentially different file now at this path.
         if let Some(clock) = changed {
             record.mark_changed();
             if let Some(clock) = clock {
@@ -319,6 +323,8 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
                 })
             })
             .collect(),
+        // Preserve recovery on disk even when a new absence was detected
+        // after the last sequence resolution.
         recovering: edit.sequence.recovering || edit.unavailable_timeline_source().is_some(),
         clips,
     };
