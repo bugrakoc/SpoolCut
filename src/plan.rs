@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Packet-level planning for the editor and command line.
+//!
+//! Resolve source cuts into packet and sample ranges without writing media,
+//! retaining the evidence needed to verify the eventual output.
 use crate::{
     edit::{Clip, Edit, Source},
     media::{self, Index},
@@ -18,12 +21,16 @@ const MICROS: i64 = 1_000_000;
 const CLOCK_ERROR: &str = "Timeline timestamp overflows";
 const DECODE_OVERLAP: &str = "video decode timestamps overlap the next clip";
 
+/// PCM selection in sample frames: source-relative start, retained count,
+/// and skip within the first selected packet.
 pub(crate) struct Pcm {
     pub start: i64,
     pub count: i64,
     pub skip: i64,
 }
 
+/// Output placement in microseconds and half-open decode-order packet ranges.
+/// grid is present only for video-only CFR conformance.
 pub(crate) struct PlannedClip {
     pub clip: Clip,
     pub start: i64,
@@ -35,6 +42,7 @@ pub(crate) struct PlannedClip {
     pub grid: Option<Time>,
 }
 
+/// Whole-timeline packet plan with one fresh index per referenced source.
 pub(crate) struct Plan {
     pub rate: Time,
     pub duration: i64,
@@ -43,6 +51,7 @@ pub(crate) struct Plan {
     pub sources: BTreeMap<String, Index>,
 }
 
+/// Produces the CLI inspection schema, rejecting preview-only media.
 pub fn inspect(path: &std::path::Path, cancel: &AtomicBool) -> Result<Value> {
     let source = media::read(path, false, cancel)
         .map_err(|error| format!("inspecting {}: {error}", path.display()))?;
@@ -52,6 +61,8 @@ pub fn inspect(path: &std::path::Path, cancel: &AtomicBool) -> Result<Value> {
     Ok(source.json())
 }
 
+/// Builds a machine-readable plan without writing output. Container-specific
+/// feasibility is checked separately during export.
 pub fn plan(edit: &Edit, cancel: &AtomicBool) -> Result<Value> {
     let mut plan = prepare(edit, false, cancel)?;
     plan.declaration = video::select_declaration(&plan, 0, cancel)?;
@@ -84,6 +95,7 @@ pub fn plan(edit: &Edit, cancel: &AtomicBool) -> Result<Value> {
 }
 
 impl Plan {
+    /// Reports original declarations that differ from the selected output.
     pub fn promotion(&self) -> Option<Value> {
         let target = self.declaration?;
         let reference = self.sources[&self.clips[0].clip.source]
@@ -105,6 +117,8 @@ impl Plan {
     }
 }
 
+/// Reinspects referenced sources and validates a fresh selection plan.
+/// Payload hashes are requested for export verification, not ordinary planning.
 pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<Plan> {
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
@@ -121,6 +135,8 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
             .sources
             .get(&clip.source)
             .ok_or_else(|| format!("unknown source {}", clip.source))?;
+        // Honor sticky replacement state before probing. CLI records without
+        // cached inspection are probed here.
         if source.media.is_some() || source.changed() {
             source.available()?;
         }
@@ -161,6 +177,8 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
         clips: Vec::new(),
         sources,
     };
+    // Accumulate exact time independently of integer muxer positions.
+    // PCM additionally tracks a continuous sample clock across joins.
     let (mut timeline_clock, mut pcm_samples) = (Time::ZERO, 0i64);
     for (i, clip) in sequence.clips.iter().enumerate() {
         media::check_cancel(cancel)?;
@@ -198,6 +216,8 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
     Ok(plan)
 }
 
+/// Translates PTS cuts to decode-order ranges and selects audio. The
+/// exclusive source end maps to packet count, not a packet index.
 #[allow(clippy::too_many_arguments)]
 fn plan_clip(
     source: &Index,
@@ -244,6 +264,8 @@ fn plan_clip(
         .ok_or(CLOCK_ERROR)?;
     let end = clock.checked_add(exact_duration).ok_or(CLOCK_ERROR)?;
     let duration_us = exact_duration.scaled(MICROS).ok_or(CLOCK_ERROR)?;
+    // Video-only clips round cumulative endpoints to avoid drift; audio
+    // clips retain native interval duration rounding.
     let duration = if audio {
         duration_us
     } else {
@@ -282,6 +304,7 @@ fn plan_clip(
     Ok((planned, end))
 }
 
+/// Confirms the presentation endpoint, permitting one Matroska tick.
 fn video_ends_at(packet: &media::Packet, stop: i64, matroska: bool) -> bool {
     packet
         .duration
@@ -290,6 +313,8 @@ fn video_ends_at(packet: &media::Packet, stop: i64, matroska: bool) -> bool {
         .is_some_and(|end| end.abs_diff(stop) <= u64::from(matroska))
 }
 
+/// Retains complete AAC frames inside the selected interval, rejecting
+/// selections leaving more than one frame of uncovered edge audio.
 fn aac_range(samples: &[i64], rate: i64, clip: &Clip, video_base: Time) -> Result<Range<usize>> {
     let samples = &samples[..samples.len() - 1];
     let start = video_base
@@ -310,6 +335,7 @@ fn aac_range(samples: &[i64], rate: i64, clip: &Clip, video_base: Time) -> Resul
     Ok(first..last)
 }
 
+/// Checks payload usability and ISO AAC duration evidence.
 fn aac_packet_problem(source: &Index, index: usize, matroska: bool) -> Option<&'static str> {
     let packet = &source.audio_packets[index];
     if !packet.usable() {
@@ -359,6 +385,8 @@ fn add_samples(sample: i64, offset: i64, rate: i64) -> Result<Time> {
         .ok_or_else(|| CLOCK_ERROR.into())
 }
 
+/// Locates packets covering the rounded audio sample endpoints. PCM can
+/// be sliced inside packet boundaries, unlike AAC.
 fn pcm_range(
     samples: &[i64],
     rate: i64,
@@ -375,6 +403,7 @@ fn pcm_range(
     Ok((first..last, start, end))
 }
 
+/// Converts covered PCM packets to an exact sample slice.
 fn plan_pcm(source: &Index, clip: &Clip) -> Result<(Range<usize>, Pcm)> {
     let samples = &source.audio_samples;
     let (range, start, end) = pcm_range(samples, source.audio_rate, clip, source.info.base)?;
@@ -403,12 +432,14 @@ pub(crate) struct EditCuts {
     vfr_decode: Option<DecodeCuts>,
 }
 
+/// Cached DTS at safe cut starts and their preceding ends.
 #[derive(Debug)]
 struct DecodeCuts {
     starts: Vec<(i64, Option<i64>)>,
     ends: Vec<(i64, Option<i64>)>,
 }
 
+/// Compact audio coverage and packet-rejection evidence for pointer edits.
 #[derive(Debug)]
 struct AudioCuts {
     samples: Vec<i64>,
@@ -418,6 +449,7 @@ struct AudioCuts {
 }
 
 impl EditCuts {
+    /// Precomputes sorted failure coordinates for repeated interval checks.
     pub fn new(source: &Index, matroska: bool) -> Self {
         let mut bad_video: Vec<_> = source
             .video_packets
@@ -493,6 +525,8 @@ impl EditCuts {
         }
     }
 
+    /// Applies cached selection constraints without retaining packet metadata.
+    /// Fresh export inspection remains mandatory.
     pub fn validate(&self, clip: &Clip, media: &media::Media, speed: Time) -> Result<()> {
         if self.bad_ends.binary_search(&clip.end).is_ok() {
             return Err("The final video frame does not end at out_pts".into());
@@ -547,6 +581,7 @@ fn frame_time(frames: i64, rate: Time) -> Result<i64> {
 }
 
 impl PlannedClip {
+    /// Clip-relative PTS in microseconds; audio-bearing video keeps its clock.
     pub fn presentation(&self, source: &Index, pts: i64) -> Result<i64> {
         if source.audio.is_some() {
             return ticks_us(source.info.base, pts)?
@@ -556,6 +591,7 @@ impl PlannedClip {
         scaled_us(&source.info, self.clip.start, pts, self.speed)
     }
 
+    /// Clip-relative DTS from picture ordinal for CFR or scaled native DTS.
     pub fn decode(&self, source: &Index, ordinal: usize) -> Result<i64> {
         if let Some(grid) = self.grid {
             return frame_time(ordinal as i64, grid);
@@ -590,6 +626,7 @@ fn check_decode_end(last_dts: i64, duration: Time) -> Result<()> {
     Ok(())
 }
 
+/// Converts source ticks to rounded microseconds with checked arithmetic.
 pub(crate) fn ticks_us(base: Time, pts: i64) -> Result<i64> {
     base.checked_mul(Time::integer(pts))
         .and_then(|time| time.scaled(MICROS))

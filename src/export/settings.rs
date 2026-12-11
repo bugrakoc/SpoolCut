@@ -14,6 +14,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+/// Supported output containers; enum order matches the capability array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
     Matroska,
@@ -50,6 +51,8 @@ impl Container {
         Self::from_extension(path.extension()?.to_str()?)
     }
 
+    /// Adds a missing suffix; rejects a contradictory suffix instead of
+    /// silently switching the selected muxer.
     pub fn save_path(self, path: &Path) -> Result<PathBuf> {
         if path
             .extension()
@@ -81,6 +84,7 @@ impl Container {
     }
 }
 
+/// Read-only characteristics of selected output, not encoding controls.
 pub struct Summary {
     pub width: u32,
     pub height: u32,
@@ -90,12 +94,14 @@ pub struct Summary {
     pub audio: Option<String>,
 }
 
+/// Planned summary and individual format eligibility results for the dialog.
 pub struct Settings {
     pub summary: Summary,
     formats: [Result<()>; Container::ALL.len()],
 }
 
 impl Settings {
+    /// Reports the reason a format cannot be used, if any.
     pub fn unavailable(&self, format: Container) -> Option<&str> {
         self.formats[format as usize]
             .as_ref()
@@ -103,6 +109,8 @@ impl Settings {
             .map(String::as_str)
     }
 
+    /// Retains the remembered choice only if still eligible; otherwise falls
+    /// back to the first supported format in preference order.
     pub fn preferred_container(&self, remembered: Option<Container>) -> Option<Container> {
         remembered
             .into_iter()
@@ -132,6 +140,7 @@ pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
     })
 }
 
+/// Reads actual FFmpeg muxer availability rather than assuming it.
 pub(super) fn available_muxers(cancel: &AtomicBool) -> Result<HashSet<String>> {
     let mut command = Command::new(process::tool("ffmpeg"));
     command.args(["-hide_banner", "-muxers"]);
@@ -147,6 +156,8 @@ pub(super) fn available_muxers(cancel: &AtomicBool) -> Result<HashSet<String>> {
         .collect())
 }
 
+/// Shared settings/export gate returning the verified output declaration
+/// or a specific reason the selected container cannot be used.
 pub(super) fn check_format(
     plan: &Plan,
     format: Container,
@@ -157,6 +168,7 @@ pub(super) fn check_format(
     if format == Container::Mp4 && pcm {
         return Err("24-bit PCM is supported in Matroska and QuickTime".into());
     }
+    // Both the ISO staging muxer and final muxer must be available.
     let staging = if pcm {
         Container::QuickTime
     } else {
@@ -170,6 +182,7 @@ pub(super) fn check_format(
             ));
         }
     }
+    // Reserve container-specific clock margin in codec budget checks.
     let clock = if format == Container::Matroska {
         1000
     } else {
