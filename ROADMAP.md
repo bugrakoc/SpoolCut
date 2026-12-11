@@ -740,6 +740,10 @@ evidence of a stable-version regression. Preserve approved deferrals
   execution-time verification and safe publication. The comprehensive
   export preflight and dialog overhaul remain scheduled for 0.12.0.
 
+- [ ] Remove the redundant Import button from the top toolbar. Keep the
+  Import button beside the Media bin heading and preserve its existing
+  import behavior. Verify the remaining button works on Linux and Windows.
+
 ## 0.9.0 — Editing productivity
 
 - [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
