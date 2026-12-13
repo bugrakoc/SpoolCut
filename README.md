@@ -8,17 +8,30 @@ recordings, so export avoids re-encoding time and generation loss.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-SpoolCut 0.6.1 is the first release built with Rust and egui. The 0.6.0
-C++ and Qt release is the reference for project files and lossless export,
-preserved on the [`cpp-qt` branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt)
-and under the `v0.6.0` tag. The `main` branch is the active Rust implementation.
-See the [project roadmap](ROADMAP.md#rust-and-egui-development).
+**Latest stable release: [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)** (2026-12-11).
+Available for Linux x86-64 and Windows 11 x86-64.
 
-**SpoolCut 0.7.0** is the current stable release, with a magnetic timeline,
-video thumbnails, broader verified timing compatibility, an Export Settings
-dialog and corrective hardening. See the
-[0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md) and
-[published release](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0).
+## Features
+
+- Magnetic timeline: drag clips to insert or reorder them, ripple-trim
+  clip edges, snap to safe cut boundaries and see live displacement.
+  The timeline stays gapless; Escape cancels a gesture and completed
+  gestures can be undone in one step.
+- Timeline video thumbnails, with optional visibility and decorative animations.
+- Lossless trimming and joining of compatible H.264 and HEVC footage,
+  including supported AAC-LC and 24-bit little-endian PCM audio.
+- Automatic or fixed timeline frame rate, verified CFR/VFR timing and
+  eligible video-only speed changes from 0.4× to 2× without re-encoding.
+- Export Settings with a resolution, frame rate, codec and duration summary,
+  plus compatible MKV, MP4 and MOV choices and reasons for disabled formats.
+- JSON project files, undo/redo, timeline clipboard shortcuts, source
+  relinking and command-line inspection, planning and export.
+- Independent staged-output verification and safe rejection of unsupported
+  media or timing combinations.
+
+See the [0.7.0 release notes](docs/RELEASE_NOTES_0.7.0.md) for changes,
+qualification evidence and known limitations, and the
+[project roadmap](ROADMAP.md) for future development.
 
 > **Help test SpoolCut.** A five-minute run with two short clips helps
 > us check more hardware and recording formats. Successful and partial
@@ -27,19 +40,31 @@ dialog and corrective hardening. See the
 
 ## Download and run
 
-Get a Linux x86-64 AppImage or a Windows 11 x86-64 portable ZIP from the
-[latest SpoolCut release](https://github.com/bugrakoc/SpoolCut/releases/latest).
-Both packages include libmpv, FFmpeg and FFprobe. See the
-[release history](CHANGELOG.md) for version-specific notes.
+| Platform | SpoolCut 0.7.0 | SHA-256 checksum |
+| --- | --- | --- |
+| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.7.0/SpoolCut-0.7.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.7.0/SpoolCut-0.7.0-Linux-x86_64.AppImage.sha256) |
+| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.7.0/SpoolCut-0.7.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.7.0/SpoolCut-0.7.0-Windows-x86_64.zip.sha256) |
 
-The Linux AppImage is built on Debian 13. Starting with 0.5.0, the
-filename is `SpoolCut-<version>-Linux-x86_64.AppImage`. The published
-0.4.0 download retains its original filename. See the
+Both packages include libmpv, FFmpeg and FFprobe. Matching source archives
+and their checksums are available on the
+[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0).
+For future versions, see the [latest release](https://github.com/bugrakoc/SpoolCut/releases/latest).
+
+**Linux:** Make the downloaded AppImage executable and launch it:
+
+```sh
+chmod +x SpoolCut-0.7.0-Linux-x86_64.AppImage
+./SpoolCut-0.7.0-Linux-x86_64.AppImage
+```
+
+If FUSE is unavailable, launch with `--appimage-extract-and-run`.
+The AppImage is built on Debian 13; see the
 [compatibility matrix](docs/COMPATIBILITY.md) for observed host and renderer results.
 
-- **Linux.** Make the AppImage executable and open it. Use
-  `--appimage-extract-and-run` if FUSE is unavailable.
-- **Windows.** Extract the complete ZIP and open `SpoolCut/bin/SpoolCut.exe`.
+**Windows:** Extract the complete ZIP and open `SpoolCut/bin/SpoolCut.exe`.
+No separate installation of libmpv, FFmpeg or FFprobe is required.
+
+See the [changelog](CHANGELOG.md) for release history.
 
 SpoolCut uses libmpv for preview with CPU decoding. On Windows, it can
 fall back to bundled Mesa if system OpenGL is unsupported. To select
@@ -56,19 +81,12 @@ for the available renderer settings.
 
 ## Edit and export
 
-![SpoolCut's editor with two imported sources, a trimmed and rearranged timeline, and an active preview](docs/media/spoolcut-editor.jpg)
-
-[Watch the 13-second workflow](docs/media/spoolcut-workflow.mp4) or
-[view the System Information dialog](docs/media/spoolcut-system-information.png).
-The captures show the Qt application running the 0.4.0 candidate with
-[MDN's flower sample](https://github.com/mdn/interactive-examples/blob/9991b045e1561681d3ffc66215b92f68531ec97b/live-examples/media/cc0-videos/flower.mp4),
-cropped into two compatible test clips.
-
 1. Import MKV, MP4 or MOV files. Drag a bin item to the timeline or double-click
    it to append it. Drag clip bodies to reorder them and drag their edges to
-   trim. Starting with 0.7.0, magnetic insertion and ripple trimming show
-   the proposed arrangement before committing the edit; Escape cancels
-   the gesture. SpoolCut keeps the timeline gapless.
+   trim. Magnetic insertion and ripple trimming show the proposed
+   arrangement before committing the edit; Escape cancels the gesture.
+   SpoolCut keeps the timeline gapless. Timeline thumbnails help identify
+   the footage.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
    frame. Scroll to pan, use **−**, **+**, or Ctrl+scroll to zoom, and click
    **Fit** to show the whole sequence.
@@ -78,12 +96,14 @@ cropped into two compatible test clips.
    the playhead. Use Ctrl+Z to undo and Ctrl+Shift+Z to redo.
 4. Save your sequence as a SpoolCut JSON project. If a source moves, select
    it in the bin and choose **Relink source**. SpoolCut checks the existing
-   cuts against the replacement before restoring playback.
+   cuts against the replacement before restoring playback. Detected source
+   replacements also require explicit relinking, including after reopening
+   a project saved with a source-change marker.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   Starting with 0.7.0, Export Settings shows the output summary and
-   explains disabled formats before **Continue to Save As**. The status bar shows
-   planning, copying, joining and verification. **Cancel operation** stops
-   the active export or media inspection. In 0.4.x, use **Export Matroska**.
+   Export Settings shows the output summary and explains disabled formats
+   before **Continue to Save As**. The status bar shows planning, copying,
+   joining and verification. **Cancel operation** stops the active export
+   or media inspection.
 
 ### Supported footage
 
@@ -137,6 +157,17 @@ Footage with
 audio stays at its original speed and must match the timeline's nominal
 rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
+## Current limitations
+
+SpoolCut is designed for compatible footage, not general-purpose transcoding
+or multitrack editing. Source In/Out selection before insertion is not yet
+available; some sources with safe subintervals may therefore be rejected.
+Audio retiming is not supported. Projects containing new recovery fields may
+not open in older versions. Physical Windows hardware, legacy GPUs, broad
+real-camera VFR and mixed-DPI coverage remain limited.
+See the [compatibility matrix](docs/COMPATIBILITY.md) and
+[release notes](docs/RELEASE_NOTES_0.7.0.md) for details.
+
 ## Command line
 
 Use `target/release/spoolcut` from a root-level Rust build,
@@ -176,9 +207,9 @@ executables.
 
 ## Build and test
 
-Build the active Rust + egui implementation from the repository root.
-Use the pinned Rust toolchain, libmpv client API 2.3+, FFmpeg and FFprobe
-with the required codecs. See the [Rust build guide](docs/BUILD.md)
+The active implementation on `main` uses Rust + egui, libmpv, FFmpeg
+and FFprobe. Build from the repository root using the pinned Rust toolchain,
+libmpv client API 2.3+, FFmpeg and FFprobe with the required codecs. See the [Rust build guide](docs/BUILD.md)
 for platform dependencies, renderer settings and parity tests.
 
 ```sh
@@ -193,7 +224,13 @@ Run `cargo run --release --locked` to start the editor. The built GUI
 is `target/release/spoolcut-desktop` (with `.exe` on Windows). The CLI is
 `target/release/spoolcut`. `Cargo.toml` is the application version source.
 The shared Python regression suite is `tests/stream_copy.py`.
-For the historical Qt application, use the [cpp-qt branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt#build-and-test).
+The first Rust + egui release was 0.6.1. The C++/Qt 0.6.0 reference
+is preserved on the [cpp-qt branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt)
+and under the `v0.6.0` tag. Historical captures of the Qt 0.4.0 candidate:
+[editor screenshot](docs/media/spoolcut-editor.jpg),
+[13-second workflow](docs/media/spoolcut-workflow.mp4) and
+[System Information](docs/media/spoolcut-system-information.png).
+These do not show the current Rust interface.
 
 ## Reports and privacy
 
