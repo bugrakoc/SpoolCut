@@ -776,9 +776,12 @@ accepted as the stable release.
   development checks on the existing development machine as the
   decision criterion: if redrawing during zoom and resize is responsive,
   retain proper redrawing; if it is too slow, reuse and scale cached
-  waveform geometry instead. No dedicated performance qualification,
-  formal benchmarking or additional legacy-hardware testing is required
-  for this decision. Avoid unnecessary optimization and cache complexity.
+  waveform geometry instead. Measure or profile resize/zoom performance
+  during development and qualification as useful, including longer
+  timelines. Choose the rendering approach during development and ship
+  it consistently; do not add an end-user benchmarking engine, hardware
+  classification or automatic performance-based rendering-mode selection.
+  Avoid unnecessary optimization and cache complexity.
 - [ ] In Export Settings, change the user-facing "Stream copy" wording
   for video-only and audio-only export options to "Lossless copy".
   This is a label change only; preserve existing stream-copy behavior,
