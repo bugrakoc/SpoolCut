@@ -91,25 +91,56 @@ class Desktop:
         self.user.GetWindowThreadProcessId(dialog, c.byref(picker))
         if not owner.value or picker.value != owner.value:
             raise RuntimeError("Unexpected file picker owner")
-        self.user.GetDlgItem.argtypes = [w.HWND, c.c_int]
-        self.user.GetDlgItem.restype = w.HWND
-        self.user.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
-        time.sleep(0.5)
-        field = self.user.GetDlgItem(dialog, 1148)
-        if not field or not self.user.SetWindowTextW(field, str(source)):
-            raise RuntimeError("Could not set the common dialog filename")
-        self.user.PostMessageW(dialog, 0x0111, 1, 0)
+        # The modern picker wraps the filename edit in a combo box.
+        # Typing into the initially focused edit lets the shell process
+        # filename changes and enable Open without control-ID assumptions.
+        class Keyboard(c.Structure):
+            _fields_ = [("key", w.WORD), ("scan", w.WORD), ("flags", w.DWORD),
+                        ("time", w.DWORD), ("extra", w.WPARAM)]
+
+        class InputData(c.Union):
+            # INPUT reserves space for MOUSEINPUT even for keyboard events.
+            _fields_ = [("keyboard", Keyboard), ("mouse", c.c_byte * (32 if c.sizeof(c.c_void_p) == 8 else 24))]
+
+        class Input(c.Structure):
+            _fields_ = [("kind", w.DWORD), ("data", InputData)]
+
+        self.user.SendInput.argtypes = [w.UINT, c.POINTER(Input), c.c_int]
+        time.sleep(0.6)
+        if self.user.GetForegroundWindow() != dialog:
+            raise RuntimeError("Import picker lost focus")
+        self.control_key("a")
+        units = memoryview(str(source).encode("utf-16-le")).cast("H")
+        events = [Input(1, InputData(keyboard=Keyboard(0, unit, flags, 0, 0)))
+                  for unit in units for flags in (4, 6)]
+        batch = (Input * len(events))(*events)
+        if self.user.SendInput(len(batch), batch, c.sizeof(Input)) != len(batch):
+            raise c.WinError(c.get_last_error())
+        time.sleep(0.6)
+        if self.user.GetForegroundWindow() != dialog:
+            raise RuntimeError("Import picker lost focus before confirming")
+        self.user.keybd_event(0x0D, 0, 0, 0)
+        self.user.keybd_event(0x0D, 0, 2, 0)
+        self.user.IsWindowVisible.argtypes = [w.HWND]
+        until = time.monotonic() + 10
+        while self.user.IsWindowVisible(dialog):
+            if time.monotonic() >= until:
+                raise RuntimeError("Native picker did not accept the filename")
+            time.sleep(0.2)
+        self.user.SetForegroundWindow(window)
         until = time.monotonic() + 20
+        actual = document
         while time.monotonic() < until:
             if self.user.GetForegroundWindow() == window:
                 self.control_key("s")
                 actual = json.loads(project.read_text(encoding="utf-8"))
-                if source.name in actual["sources"].values():
+                if any((project.parent / item).resolve() == source.resolve()
+                       for item in actual["sources"].values()):
                     assert actual["clips"] == document["clips"]
                     print("Media Bin Import added the selected source and preserved cuts.")
                     return
             time.sleep(0.5)
-        raise RuntimeError("The imported source did not appear in the saved bin")
+        raise RuntimeError(f"Import not confirmed after dialog closed. Saved project: {actual}")
 
     def control_key(self, character):
         key = ord(character.upper())
