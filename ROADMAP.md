@@ -764,23 +764,21 @@ accepted as the stable release.
   waveform and scale its amplitude to the available height. Preserve
   timeline hit-testing, selection, trim handles, drag behavior and
   horizontal time mapping.
-- [ ] Redraw waveforms from existing cached source peak data at the
-  current viewport width, zoom and waveform height whenever affordable.
-  The rc.1 implementation uses bounded asynchronous 30-second source
-  tiles with 10 ms peak windows; drawing and audio decoding are distinct
-  costs. Reuse the peak data across resize, zoom, split and repeated
-  instances. Aggregate cached peaks when zoomed out where appropriate
-  and preserve accurate source-cut and retimed coordinates. Do not
-  decode audio again solely because the view dimensions or zoom changed;
-  obtain missing data only through the existing bounded asynchronous
-  path. Prefer lightweight visible-area rendering with bounded work
-  and memory. If geometry regeneration or finer-resolution peak
-  computation is demonstrably too expensive on legacy hardware, reuse
-  and scale cached waveform geometry/rendering rather than repeatedly
-  recomputing it; do not introduce an expensive multi-resolution cache
-  without evidence of need. Measure resize/zoom responsiveness and
-  resource usage, including long timelines, and retain stale-result
-  rejection and source invalidation.
+- [ ] Prefer proper waveform redrawing from existing cached source peak
+  data at the current viewport width, zoom and waveform height. Reuse
+  the rc.1 bounded asynchronous peak cache across resize, zoom, split
+  and repeated instances; aggregate cached peaks when zoomed out where
+  appropriate. Preserve accurate source-cut and retimed coordinates,
+  stale-result rejection and source invalidation. Do not decode audio
+  again solely because the view dimensions or zoom changed; obtain
+  missing data through the existing bounded asynchronous path.
+  Keep visible-area drawing lightweight. Use ordinary interactive
+  development checks on the existing development machine as the
+  decision criterion: if redrawing during zoom and resize is responsive,
+  retain proper redrawing; if it is too slow, reuse and scale cached
+  waveform geometry instead. No dedicated performance qualification,
+  formal benchmarking or additional legacy-hardware testing is required
+  for this decision. Avoid unnecessary optimization and cache complexity.
 - [ ] In Export Settings, change the user-facing "Stream copy" wording
   for video-only and audio-only export options to "Lossless copy".
   This is a label change only; preserve existing stream-copy behavior,
@@ -827,7 +825,7 @@ accepted as the stable release.
   theme-aware icon size/stroke and avoid new heavy dependencies,
   emoji or decorative color.
 - [ ] Qualify rc.2 on Linux and Windows: waveform separation, dynamic
-  heights, zoom/resize performance on legacy hardware, trimmed and
+  heights, waveform redraw/scale behavior during zoom and resize, trimmed and
   retimed waveform alignment, native/non-native speed label styling,
   lossless-copy wording, Exit and unsaved changes, button icons and
   import behavior, focus-safe Delete, context-menu targeting, unused
