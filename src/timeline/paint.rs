@@ -385,7 +385,7 @@ impl Timeline {
     }
 
     fn paint_picture(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         paint: &egui::Painter,
         s: &Session,
@@ -456,6 +456,49 @@ impl Timeline {
                         image,
                         Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
+                    );
+                }
+            }
+        }
+        if !unavailable
+            && let Some(span) = span
+            && let Some(media) = source.media.as_ref()
+            && media.audio_channels().is_some()
+        {
+            let y = bounds.bottom() - 11.;
+            let strip = Rect::from_min_max(
+                egui::pos2(visible.left(), y - 10.),
+                egui::pos2(visible.right(), y + 10.),
+            );
+            clipped.rect_filled(strip, 0., Color32::from_black_alpha(165));
+            // Invert the same exact timeline mapping used for scrubbing.
+            // Bounds include proposed trims and animated clip positions.
+            for x in visible.left().ceil() as i32..visible.right().ceil() as i32 {
+                let fraction = ((x as f64 - f64::from(bounds.left())) / f64::from(bounds.width()))
+                    .clamp(0., 1.);
+                let Some(t) = span
+                    .end
+                    .checked_sub(span.start)
+                    .and_then(|d| {
+                        d.checked_mul(Time::new(
+                            (fraction * 1_000_000_000.).round() as i64,
+                            1_000_000_000,
+                        )?)
+                    })
+                    .and_then(|d| span.start.checked_add(d))
+                else {
+                    continue;
+                };
+                if let Some(tick) = edit::source_ticks_at(clip, span, media, t)
+                    && let Some([l, r]) =
+                        self.levels
+                            .peak(ui.ctx(), source, tick.seconds() * media.base.seconds())
+                {
+                    let h = 9. * l.max(r).sqrt();
+                    clipped.vline(
+                        x as f32,
+                        y - h..=y + h,
+                        Stroke::new(1., Color32::LIGHT_GREEN),
                     );
                 }
             }

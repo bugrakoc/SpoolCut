@@ -548,6 +548,20 @@ mod tests {
 
         write(vec![entry("short", 24000)]);
         let mut edit = open(&project, &cancel).unwrap();
+        // Persist the rate and exact source cuts, never encoding consent.
+        edit.set_rate(Some(Time::integer(30))).unwrap();
+        let retimed = project.with_file_name("retimed.json");
+        save(&retimed, &edit).unwrap();
+        let restored = open(&retimed, &cancel).unwrap();
+        assert_eq!(restored.sequence.manual_rate, Some(Time::integer(30)));
+        assert_eq!(restored.sequence.clips, edit.sequence.clips);
+        assert!(
+            crate::export::settings(&restored, &cancel)
+                .err()
+                .unwrap()
+                .contains("Stream copy")
+        );
+        edit.undo();
         let clips = edit.sequence.clips.clone();
         let mut invalid = clips[0].clone();
         invalid.end = 72000;

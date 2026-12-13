@@ -178,7 +178,8 @@ enum Response {
     Message(String),
     Dialog(Dialog, Vec<PathBuf>),
     ExportSettings(Result<export::Settings>),
-    ExportPath(Container, Arc<Edit>, Option<PathBuf>),
+    Replacement(Option<PathBuf>),
+    ExportPath(Container, export::Mode, Arc<Edit>, Option<PathBuf>),
 }
 
 /// Single outstanding worker with cancellation and completion ownership.
@@ -352,7 +353,17 @@ impl Editor {
                     self.session.status.clear();
                 }
             }
-            Ok(Response::ExportPath(format, edit, path)) => self.export_to_path(format, edit, path),
+            Ok(Response::Replacement(path)) => {
+                if let Some(mut settings) = self.export_settings.take() {
+                    if let Some(path) = path {
+                        settings.mode = export::Mode::Replace(path);
+                    }
+                    self.refresh_export(settings);
+                }
+            }
+            Ok(Response::ExportPath(format, mode, edit, path)) => {
+                self.export_to_path(format, mode, edit, path)
+            }
             Ok(Response::Opened(edit, path)) => {
                 self.project_path = Some(path);
                 self.timeline.cancel();
@@ -535,14 +546,22 @@ impl Editor {
             return;
         }
         let edit = Arc::new(self.snapshot());
-        let snapshot = edit.clone();
+        self.refresh_export(ExportSettings::new(edit));
+    }
+
+    /// Re-probe on each policy change before enabling Save As.
+    fn refresh_export(&mut self, settings: ExportSettings) {
+        let mut next = ExportSettings::new(settings.edit);
+        next.mode = settings.mode;
+        let snapshot = next.edit.clone();
+        let mode = next.mode.clone();
         self.start_task("Checking export formats…", false, move |cancel| {
-            Ok(Response::ExportSettings(export::settings(
-                &snapshot, cancel,
+            Ok(Response::ExportSettings(export::settings_for(
+                &snapshot, &mode, cancel,
             )))
         });
         if self.busy() {
-            self.export_settings = Some(ExportSettings::new(edit));
+            self.export_settings = Some(next);
         }
     }
 
@@ -558,6 +577,19 @@ impl Editor {
         };
         let settings = self.export_settings.take().unwrap();
         match action {
+            ExportAction::Refresh => self.refresh_export(settings),
+            ExportAction::Replace => {
+                let picker = rfd::FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Choose exact-length 24-bit PCM")
+                    .add_filter("PCM", &["wav", "mov", "mkv", "mka"]);
+                let mut pending = ExportSettings::new(settings.edit);
+                pending.mode = settings.mode;
+                self.export_settings = Some(pending);
+                self.start_task("Choosing replacement…", true, move |_| {
+                    Ok(Response::Replacement(picker.pick_file()))
+                });
+            }
             ExportAction::Cancel => {
                 if let Some(task) = &self.task {
                     task.cancel.store(true, Ordering::Relaxed);
@@ -575,6 +607,7 @@ impl Editor {
                 self.start_task("Waiting for file dialog…", true, move |_| {
                     Ok(Response::ExportPath(
                         format,
+                        settings.mode,
                         settings.edit,
                         picker.save_file(),
                     ))
@@ -584,14 +617,20 @@ impl Editor {
     }
 
     /// Validates the extension and runs verified export on the worker.
-    fn export_to_path(&mut self, format: Container, edit: Arc<Edit>, path: Option<PathBuf>) {
+    fn export_to_path(
+        &mut self,
+        format: Container,
+        mode: export::Mode,
+        edit: Arc<Edit>,
+        path: Option<PathBuf>,
+    ) {
         let Some(path) = path else {
             self.session.status = "Export cancelled".into();
             return;
         };
-        self.start_task("Verifying stream-copy export…", false, move |cancel| {
+        self.start_task("Verifying export…", false, move |cancel| {
             let target = format.save_path(&path)?;
-            export::export_as(&edit, format, &target, cancel)
+            export::export_selected(&edit, format, &target, &mode, cancel)
                 .map(|value| Response::Message(value.message))
         });
     }
@@ -900,9 +939,6 @@ impl Editor {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Import…").on_hover_text("Ctrl+O").clicked() {
-                self.dialog(Dialog::Import);
-            }
             if ui.button("Open…").on_hover_text("Ctrl+Shift+O").clicked() {
                 self.dialog(Dialog::Open);
             }
@@ -932,7 +968,7 @@ impl Editor {
     fn bin(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("Media Bin");
-            if ui.button("Import…").clicked() {
+            if ui.button("Import…").on_hover_text("Ctrl+O").clicked() {
                 self.dialog(Dialog::Import);
             }
         });
@@ -1099,6 +1135,7 @@ impl Editor {
                 self.session.jump(&self.preview.player, true);
             }
             ui.separator();
+            self.timeline.levels.meter(ui, &self.session);
             let (position, duration) = self.session.preview_clock();
             ui.monospace(format!("{} / {}", clock(position), clock(duration)));
         });

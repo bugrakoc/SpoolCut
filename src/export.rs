@@ -1,4 +1,4 @@
-//! Stream copy followed by independent verification before publication.
+//! Video stream copy and explicit audio handling with verified publication.
 //!
 //! Select compressed packets or exact PCM sample bytes, stage ISO segments,
 //! join them, then probe the final output. Muxer success alone is not proof.
@@ -10,7 +10,10 @@ use crate::{
     timing::Time,
     video,
 };
+pub(crate) mod audio;
 mod settings;
+pub use audio::Mode;
+pub use settings::settings_for;
 
 pub use settings::{Container, Settings, Summary, settings};
 use settings::{available_muxers, check_format};
@@ -49,6 +52,17 @@ pub fn export_as(
     target: &Path,
     cancel: &AtomicBool,
 ) -> Result<Export> {
+    export_selected(edit, format, target, &Mode::Copy, cancel)
+}
+
+/// Publishes only after the selected streams pass independent verification.
+pub fn export_selected(
+    edit: &Edit,
+    format: Container,
+    target: &Path,
+    mode: &Mode,
+    cancel: &AtomicBool,
+) -> Result<Export> {
     media::check_cancel(cancel)?;
     format.check_extension(target)?;
     match target.symlink_metadata() {
@@ -58,7 +72,16 @@ pub fn export_as(
     }
     // Replan with hashes: settings feasibility does not authorize copying
     // a potentially changed source.
-    let mut plan = plan::prepare(edit, true, cancel)?;
+    let replacement = if let Mode::Replace(path) = mode {
+        process::local_input(path)?;
+        Some((
+            path,
+            media::SourceIdentity::read(&File::open(path).map_err(|e| e.to_string())?)?,
+        ))
+    } else {
+        None
+    };
+    let mut plan = plan::prepare_mode(edit, true, cancel, mode)?;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     let reference = &plan.sources[&plan.clips[0].clip.source];
     let muxer = format.muxer();
@@ -133,16 +156,50 @@ pub fn export_as(
 
     let output = parent.join(format!("output.{}", format.extension()));
     let pcm_hash = pcm_hash.finalize();
-    join(&plan, &manifest, &output, muxer, false, cancel)?;
+    let prepared = plan.track.take();
+    let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
+    join(
+        &plan,
+        &manifest,
+        &output,
+        muxer,
+        false,
+        track.as_ref(),
+        cancel,
+    )?;
     // Only a duration mismatch permits an audio-bearing tail retry;
     // structural or payload errors fail immediately.
-    if let Some(error) = verify(&plan, &output, muxer, delay, &pcm_hash, cancel)? {
+    if let Some(error) = verify(
+        &plan,
+        &output,
+        muxer,
+        delay,
+        &pcm_hash,
+        track.as_ref(),
+        cancel,
+    )? {
         if reference.audio.is_none() {
             return Err(error);
         }
         fs::remove_file(&output).map_err(|error| error.to_string())?;
-        join(&plan, &manifest, &output, muxer, true, cancel)?;
-        if let Some(error) = verify(&plan, &output, muxer, delay, &pcm_hash, cancel)? {
+        join(
+            &plan,
+            &manifest,
+            &output,
+            muxer,
+            true,
+            track.as_ref(),
+            cancel,
+        )?;
+        if let Some(error) = verify(
+            &plan,
+            &output,
+            muxer,
+            delay,
+            &pcm_hash,
+            track.as_ref(),
+            cancel,
+        )? {
             return Err(error);
         }
     }
@@ -151,14 +208,35 @@ pub fn export_as(
         source.check_source(&edit.sources[id].path)?;
     }
     media::check_cancel(cancel)?;
+    if let Some((path, identity)) = replacement
+        && !identity.matches(path)
+    {
+        return Err("Replacement audio changed during export".into());
+    }
     publish(&output, target)?;
     let count: usize = plan
         .clips
         .iter()
-        .map(|clip| clip.video.len() + clip.audio.len())
+        .map(|clip| {
+            if *mode == Mode::Audio {
+                clip.audio.len()
+            } else {
+                clip.video.len() + clip.audio.len()
+            }
+        })
         .sum();
     Ok(Export {
-        message: format!("{count} copied packets. Saved {}", target.display()),
+        message: match mode {
+            Mode::Encode { .. } => format!(
+                "{count} video packets copied. Audio encoded to 24-bit PCM. Saved {}",
+                target.display()
+            ),
+            Mode::Replace(_) => format!(
+                "{count} video packets and replacement PCM copied. Saved {}",
+                target.display()
+            ),
+            _ => format!("{count} copied packets. Saved {}", target.display()),
+        },
         promotion: plan.promotion(),
     })
 }
@@ -548,6 +626,7 @@ fn join(
     output: &Path,
     muxer: &str,
     correct_tail: bool,
+    track: Option<&audio::Track>,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let first = &plan.clips[0];
@@ -566,13 +645,27 @@ fn join(
         "-i",
         "timeline.ffconcat",
     ]);
-    command.args(["-map", "0:v:0", "-disposition:v:0", "default"]);
+    if let Some(track) = track {
+        track.input(&mut command);
+        command.args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-disposition:v:0",
+            "default",
+            "-disposition:a:0",
+            "default",
+        ]);
+    } else if plan.mode != Mode::Audio {
+        command.args(["-map", "0:v:0", "-disposition:v:0", "default"]);
+    }
     if reference.audio.is_some() {
         command.args(["-map", "0:a:0", "-disposition:a:0", "default"]);
     }
     // Video-only output always sets the tail; audio-bearing output uses
     // this correction only after a duration mismatch.
-    if reference.audio.is_none() || correct_tail {
+    if plan.mode != Mode::Audio && (reference.audio.is_none() || correct_tail) {
         command.args(["-bsf:v", &final_video_filter(plan)?]);
     }
     if muxer != "matroska" {
@@ -648,27 +741,32 @@ fn final_video_filter(plan: &Plan) -> Result<String> {
 
 /// Probes output independently. Ok(Some(reason)) is a duration mismatch;
 /// Err is a non-retryable verification failure.
+#[allow(clippy::too_many_arguments)]
 fn verify(
     plan: &Plan,
     path: &Path,
     muxer: &str,
     delay: i64,
     pcm_hash: &[u8],
+    track: Option<&audio::Track>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
     let reference = &plan.sources[&plan.clips[0].clip.source];
     let matroska = muxer == "matroska";
     let output = media::metadata(path, cancel)?;
-    if output.streams.len() != 1 + usize::from(reference.audio.is_some()) {
+    let only_audio = plan.mode == Mode::Audio;
+    if output.streams.len()
+        != usize::from(!only_audio) + usize::from(reference.audio.is_some() || track.is_some())
+    {
         return Err("Output has an unexpected stream layout".into());
     }
     let video = &output.streams[0];
-    let audio = output.streams.get(1);
-    for (actual, expected) in output
-        .streams
-        .iter()
-        .zip(std::iter::once(&reference.video).chain(reference.audio.iter()))
-    {
+    let audio = output.streams.get(usize::from(!only_audio));
+    for (actual, expected) in output.streams.iter().zip(
+        std::iter::once(&reference.video)
+            .skip(usize::from(only_audio))
+            .chain(reference.audio.iter()),
+    ) {
         let codec = expected
             .codec_name
             .as_deref()
@@ -737,7 +835,7 @@ fn verify(
     let mut video_packets = Vec::new();
     let mut audio_packets = Vec::new();
     for packet in &packets {
-        if packet.stream_index == video.index {
+        if !only_audio && packet.stream_index == video.index {
             video_packets.push(packet);
         } else if audio.is_some_and(|stream| packet.stream_index == stream.index) {
             audio_packets.push(packet);
@@ -764,48 +862,53 @@ fn verify(
     let (mut vi, mut ai) = (0, 0);
     let (mut last_dts, mut last_pts) = (None, None);
     let mut pts = HashSet::new();
+    let mut presentation = Vec::new();
     for clip in &plan.clips {
         let source = &plan.sources[&clip.clip.source];
         let source_start = ticks_us(source.info.base, clip.clip.start)?;
-        for (ordinal, original) in source.video_packets[clip.video.clone()].iter().enumerate() {
-            media::check_cancel(cancel)?;
-            let actual = *video_packets.get(vi).ok_or("Missing output video packet")?;
-            let relative = clip.presentation(source, original.pts.unwrap())?;
-            let expected = clip
-                .start
-                .checked_add(relative)
-                .ok_or("Video timestamp overflow")?;
-            let actual_pts = verify_packet(
-                original,
-                actual,
-                video_base,
-                expected,
-                video_tolerance,
-                "Video",
-            )?;
-            if !pts.insert(actual.pts.unwrap()) {
-                return Err("Output video presentation timestamps collide".into());
-            }
-            last_pts = Some(last_pts.map_or(actual_pts, |pts: i64| pts.max(actual_pts)));
-            if let Some(dts) = actual.dts {
-                if actual.pts.unwrap() < dts || last_dts.is_some_and(|previous| previous >= dts) {
-                    return Err("Output video decode timestamps are inconsistent".into());
+        if !only_audio {
+            for (ordinal, original) in source.video_packets[clip.video.clone()].iter().enumerate() {
+                media::check_cancel(cancel)?;
+                let actual = *video_packets.get(vi).ok_or("Missing output video packet")?;
+                let relative = clip.presentation(source, original.pts.unwrap())?;
+                let expected = clip
+                    .start
+                    .checked_add(relative)
+                    .ok_or("Video timestamp overflow")?;
+                let actual_pts = verify_packet(
+                    original,
+                    actual,
+                    video_base,
+                    expected,
+                    video_tolerance,
+                    "Video",
+                )?;
+                presentation.push((expected, actual_pts));
+                if !pts.insert(actual.pts.unwrap()) {
+                    return Err("Output video presentation timestamps collide".into());
                 }
-                last_dts = Some(dts);
-                if !matroska && source.audio.is_none() {
-                    let expected = i128::from(clip.start)
-                        + i128::from(clip.decode(source, ordinal)?)
-                        - i128::from(delay);
-                    if (i128::from(ticks_us(video_base, dts)?) - expected).unsigned_abs()
-                        > u128::from(video_tolerance)
+                last_pts = Some(last_pts.map_or(actual_pts, |pts: i64| pts.max(actual_pts)));
+                if let Some(dts) = actual.dts {
+                    if actual.pts.unwrap() < dts || last_dts.is_some_and(|previous| previous >= dts)
                     {
-                        return Err("Output video decode clock changed".into());
+                        return Err("Output video decode timestamps are inconsistent".into());
                     }
+                    last_dts = Some(dts);
+                    if !matroska && source.audio.is_none() {
+                        let expected = i128::from(clip.start)
+                            + i128::from(clip.decode(source, ordinal)?)
+                            - i128::from(delay);
+                        if (i128::from(ticks_us(video_base, dts)?) - expected).unsigned_abs()
+                            > u128::from(video_tolerance)
+                        {
+                            return Err("Output video decode clock changed".into());
+                        }
+                    }
+                } else if !matroska || last_dts.is_some() {
+                    return Err("Output video lost a decode timestamp".into());
                 }
-            } else if !matroska || last_dts.is_some() {
-                return Err("Output video lost a decode timestamp".into());
+                vi += 1;
             }
-            vi += 1;
         }
         if source.pcm_block == 0 {
             for ordinal in clip.audio.clone() {
@@ -823,6 +926,19 @@ fn verify(
                     audio_tolerance,
                     "Audio",
                 )?;
+                if !matroska
+                    && actual.duration.is_some_and(|d| {
+                        audio_base.checked_mul(Time::integer(d))
+                            != Time::new(1024, source.audio_rate)
+                    })
+                    && ai + 1 < audio_packets.len()
+                    && source.audio_samples[ordinal + 1] - source.audio_samples[ordinal] == 1024
+                {
+                    let next = audio_packets[ai + 1].pts.ok_or("Missing audio timestamp")?;
+                    if next.checked_sub(actual.pts.unwrap()) != actual.duration {
+                        return Err("AAC sample duration changed".into());
+                    }
+                }
                 if actual.dts != actual.pts {
                     return Err("Output audio decode clock changed".into());
                 }
@@ -832,6 +948,16 @@ fn verify(
     }
     // Exhaust both sequences to detect extras. PCM may be repacketized,
     // so verify its samples and aggregate hash separately.
+    if let Some(track) = track {
+        track.verify(
+            path,
+            audio.ok_or("Missing PCM")?,
+            &audio_packets,
+            matroska,
+            cancel,
+        )?;
+        ai = audio_packets.len();
+    }
     if vi != video_packets.len() || (reference.pcm_block == 0 && ai != audio_packets.len()) {
         return Err("Output contains extra packets".into());
     }
@@ -860,6 +986,22 @@ fn verify(
             return Err("verifying joined output: output trims the final AAC frame".into());
         }
     }
+    if only_audio {
+        // Whole AAC packets can leave an uncovered edge shorter than one
+        // frame. Verify the actual audio endpoint independently of video.
+        let end = if reference.pcm_block == 0 {
+            let packet = audio_packets.last().ok_or("Empty AAC output")?;
+            ticks_us(audio_base, packet.pts.ok_or("Missing AAC timestamp")?)?
+                .checked_add(ticks_us(Time::new(1, reference.audio_rate).unwrap(), 1024)?)
+                .ok_or("AAC duration overflow")?
+        } else {
+            plan.duration
+        };
+        if actual_duration.abs_diff(end) > if matroska { 2000 } else { 1000 } {
+            return Err("Audio-only duration changed".into());
+        }
+        return Ok(None);
+    }
     let tolerance = if reference.audio.is_some() {
         2000
     } else if matroska {
@@ -874,6 +1016,42 @@ fn verify(
             "Output duration is {actual_duration} µs, expected {} µs",
             plan.duration
         )));
+    }
+    // Decode-order packet duration can describe the decode clock for B
+    // pictures. Compare adjacent presentation boundaries instead, including
+    // the track endpoint when ISO supplies a separate video duration.
+    if !matroska && video_packets.iter().all(|p| p.pts == p.dts) {
+        // With no composition offsets the ISO sample duration and next
+        // presentation boundary must agree in the native track clock.
+        for pair in video_packets.windows(2) {
+            if let Some(duration) = pair[0].duration
+                && pair[1].pts.unwrap().checked_sub(pair[0].pts.unwrap()) != Some(duration)
+            {
+                return Err("ISO sample duration disagrees with the presentation clock".into());
+            }
+        }
+    }
+    presentation.sort_unstable();
+    let end = video
+        .duration_ts
+        .map(|d| ticks_us(video_base, d))
+        .transpose()?
+        .unwrap_or(actual_duration);
+    presentation.push((plan.duration, end));
+    for pair in presentation.windows(2) {
+        let planned = i128::from(pair[1].0) - i128::from(pair[0].0);
+        let actual = i128::from(pair[1].1) - i128::from(pair[0].1);
+        let margin = if pair[1].0 == plan.duration {
+            tolerance + video_tolerance
+        } else {
+            video_tolerance * 2
+        };
+        if actual <= 0 || actual.abs_diff(planned) > u128::from(margin) {
+            return Err(format!(
+                "Video presentation duration changed at {} µs ({planned} to {actual})",
+                pair[0].0
+            ));
+        }
     }
     video::verify_output(
         plan,

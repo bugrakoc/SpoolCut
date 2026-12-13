@@ -13,7 +13,7 @@ Manual presets are 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94,
 nonstandard source rates up to 120 fps.
 
 The project stores exact rates such as `30000/1001`, separately from
-`30/1`. A compatible video-only clip plays at timeline FPS divided by
+`30/1`. A compatible clip plays at timeline FPS divided by
 source FPS. For example, 25 fps on a 30 fps timeline plays at 6/5× and
 60 fps on a 24 fps timeline plays at 2/5×. Timeline labels show rounded
 values for readability. Hover over a retimed clip for the exact values.
@@ -39,15 +39,17 @@ values for readability. Hover over a retimed clip for the exact values.
   exact ratio. Its measured average FPS can differ from the nominal FPS.
   Variable or irregular timing needs a usable decode timestamp at each
   selected cut and a decode clock that fits the clip.
-- A rate change requires video-only footage and an exact playback ratio
+- A rate change requires an exact playback ratio
   from 2/5× through 2×, inclusive. The timeline stores the rational FPS
   and derives the ratio from it when opening the project, inserting a
-  clip, trimming, changing FPS, and planning an export. Audio-backed
-  clips retain their native rate on separate timelines.
+  clip, trimming, changing FPS, and planning an export. Audio stream copy requires
+  native speed. At other speeds explicitly select PCM encoding, supply
+  exact-length replacement PCM or export video only. See the
+  [audio controls](../README.md#audio-and-stream-selection-in-080-rc1).
 
 ## Codec level and tier
 
-For video-only retiming, SpoolCut reads parameter sets with FFmpeg's
+For video retiming, SpoolCut reads parameter sets with FFmpeg's
 `trace_headers` bitstream filter. It obtains profile and compatibility
 signaling, level, HEVC tier, coded dimensions and crop, sample format,
 progressive coding flags, declared reference and reorder budgets, and
@@ -130,7 +132,7 @@ project. Opening or planning a project leaves the original project file
 on disk. An explicit save writes an accepted migration in the new format.
 
 See the [maintainer checks](MAINTAINER_TESTING.md) and [roadmap](../ROADMAP.md)
-for the release gates and future VFR and audio retiming work.
+for release gates and planned compatibility work.
 
 Decoder processing limits use the level tables in [ITU-T H.264 Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.264-202408-I%21%21PDF-E&lang=e&type=items)
 and [ITU-T H.265 Annex A](https://www.itu.int/rec/T-REC-H.265-202108-S/en).

@@ -227,7 +227,7 @@ impl Sequence {
         Self::speed_at_rate(rate, media)
     }
 
-    /// Rejects unsupported ratios, audio retiming and known codec timing
+    /// Rejects unsupported ratios and known codec timing
     /// restrictions before deriving geometry or accepting an edit.
     fn speed_at_rate(rate: Time, media: &Media) -> Result<Time> {
         let speed = rate
@@ -236,17 +236,13 @@ impl Sequence {
         if !(Time::new(2, 5).unwrap()..=Time::integer(2)).contains(&speed) {
             return Err("Playback ratio is outside the validated 0.4× to 2× range".into());
         }
-        if speed != Time::ONE {
-            if media.audio.is_some() {
-                return Err("Speed changes require a video-only source. Audio remains at its original speed.".into());
-            }
-            if let Some(reason) = media
+        if speed != Time::ONE
+            && let Some(reason) = media
                 .details
                 .as_ref()
                 .and_then(|details| details.retime_problem.as_ref())
-            {
-                return Err(reason.clone());
-            }
+        {
+            return Err(reason.clone());
         }
         Ok(speed)
     }
@@ -1084,18 +1080,18 @@ mod tests {
     }
 
     #[test]
-    fn audio_retime_and_missing_relink_fail_without_mutating_cuts() {
+    fn audio_retime_and_failed_relink_preserve_cuts() {
         let (mut edit, id) = example();
         let source = edit.sources.get_mut(&id).unwrap();
         Arc::make_mut(source.media.as_mut().unwrap()).audio = Some("aac".into());
         edit.insert(&id, 0).unwrap();
         let selection = edit.selected().unwrap().clone();
-        assert!(edit.set_rate(Some(Time::integer(30))).is_err());
+        edit.set_rate(Some(Time::integer(30))).unwrap();
         let mut missing = edit.sources[&id].clone();
         missing.path = missing.path.with_file_name("missing-mov-test.mov");
         assert!(edit.relink(&id, missing).is_err());
         assert_eq!(edit.selected().unwrap(), &selection);
-        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(30)));
     }
 
     #[test]

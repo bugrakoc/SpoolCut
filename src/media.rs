@@ -40,6 +40,17 @@ pub struct Media {
 }
 
 impl Media {
+    /// Channel count used for preview-only waveform analysis.
+    pub fn audio_channels(&self) -> Option<usize> {
+        self.details
+            .as_ref()?
+            .audio
+            .as_ref()?
+            .field("channels")
+            .as_u64()
+            .filter(|n| *n > 0)
+            .map(|n| n as usize)
+    }
     /// Exposes the inspected file identity and stream index for thumbnail work.
     pub fn indexed_video(&self) -> Option<(&SourceIdentity, usize)> {
         let details = self.details.as_ref()?;
@@ -75,10 +86,10 @@ impl Media {
         self.delta(self.start, pts)
     }
     /// Maps a source PTS to a timeline offset relative to the retained start.
-    /// Video-only CFR uses picture ordinal and fractional frame position;
+    /// Video-only and retimed CFR use picture ordinal and fractional frame position;
     /// other sources preserve their original timestamp intervals.
     pub(crate) fn timeline_offset(&self, start: i64, pts: i64, speed: Time) -> Option<Time> {
-        let Some(nominal) = self.conformed_nominal() else {
+        let Some(nominal) = self.conformed_nominal(speed) else {
             return self.delta(start, pts)?.checked_div(speed);
         };
         let first = self.frames.binary_search(&start).ok()? as i64;
@@ -97,7 +108,7 @@ impl Media {
     /// geometry agree with the exact output picture grid.
     pub(crate) fn ticks_at_offset(&self, start: i64, offset: Time, speed: Time) -> Option<Time> {
         let elapsed = offset.checked_mul(speed)?;
-        let Some(nominal) = self.conformed_nominal() else {
+        let Some(nominal) = self.conformed_nominal(speed) else {
             return elapsed
                 .checked_div(self.base)?
                 .checked_add(Time::integer(start));
@@ -114,10 +125,11 @@ impl Media {
             .checked_mul(Time::integer(right.checked_sub(left)?))?
             .checked_add(Time::integer(left))
     }
-    fn conformed_nominal(&self) -> Option<Time> {
-        // Video-only CFR export uses one exact timeline period per picture.
+    fn conformed_nominal(&self, speed: Time) -> Option<Time> {
+        // Video-only and retimed CFR exports use one exact timeline period per picture.
         // Interpolate between the actual source PTS for pointer hit testing.
-        self.nominal.filter(|_| self.cfr && self.audio.is_none())
+        self.nominal
+            .filter(|_| self.cfr && (speed != Time::ONE || self.audio.is_none()))
     }
     fn frame_interval(&self, index: usize) -> (i64, i64) {
         (
@@ -195,7 +207,7 @@ pub(crate) struct Stream {
     r_frame_rate: Option<String>,
     avg_frame_rate: Option<String>,
     start_pts: Option<i64>,
-    duration_ts: Option<i64>,
+    pub(crate) duration_ts: Option<i64>,
     width: Option<u32>,
     height: Option<u32>,
     disposition: Option<Disposition>,
@@ -385,7 +397,7 @@ impl SourceIdentity {
     }
 
     /// Captures metadata from the open handle rather than a separate path lookup.
-    fn read(file: &File) -> Result<Self> {
+    pub(crate) fn read(file: &File) -> Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         let m = file.metadata().map_err(|error| error.to_string())?;
@@ -517,7 +529,7 @@ impl Index {
         if self.info.preview_only.is_some() {
             return Ok(());
         }
-        if self.audio.is_none() && self.info.nominal.is_some() {
+        if self.info.nominal.is_some() {
             match crate::video::inspect(self, path, cancel) {
                 Ok(header) => self.video_header = Some(Arc::new(header)),
                 Err(reason) => {

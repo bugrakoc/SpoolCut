@@ -180,6 +180,8 @@ pub fn media_format(path: &Path) -> Result<&'static str> {
         Ok("mov")
     } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         Ok("matroska")
+    } else if header.starts_with(b"RIFF") && &header[8..] == b"WAVE" {
+        Ok("wav")
     } else {
         Err("Only local MP4, MOV and Matroska media with recognized headers are supported".into())
     }

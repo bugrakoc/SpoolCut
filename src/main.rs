@@ -4,6 +4,7 @@
 #[cfg(feature = "allocation-profile")]
 mod alloc_profile;
 mod app;
+mod levels;
 mod magnetic;
 mod preview;
 mod session;

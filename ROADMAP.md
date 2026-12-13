@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
 SpoolCut is a GPLv3 desktop and command-line editor for cutting and joining
-compatible media without re-encoding. The current implementation uses Rust,
+compatible media without video re-encoding. The current implementation uses Rust,
 egui, libmpv and FFmpeg/FFprobe. The C++/Qt 0.6.0 reference is preserved on
 [`cpp-qt`](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt) and `v0.6.0`. Linux x86-64 and Windows 11
 x86-64 are first-class platforms. Keep the shared core portable.
@@ -699,41 +699,45 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.8.0 — Audio capabilities
 
-- [ ] Support explicit audio-only re-encoding for speed changes, with
+**0.8.0-rc.1 is a testing candidate.** See the [qualification report](docs/0.8.0-rc.1-QUALIFICATION.md).
+The toolbar change is implemented and verified on Linux. Windows button
+testing, independent review and maintainer acceptance remain open.
+
+- [x] Support explicit audio-only re-encoding for speed changes, with
   optional pitch preservation. Retain the existing lossless video
   retiming safety envelope. Make audio encoding, output codec and settings
   explicit to the user; never silently re-encode audio. Video remains
   stream-copy-only throughout.
-- [ ] Support external compatible audio replacement for the edited
+- [x] Support external compatible audio replacement for the edited
   sequence, including externally processed WAV within the supported
   PCM scope. Validate stream/container compatibility, alignment, exact
   duration and sample/packet coverage; preserve original compressed
   video. Report mismatches and require an explicit correction rather
   than silently stretching, padding, truncating or transcoding audio.
-- [ ] Support video-only and audio-only exports from the edited timeline.
+- [x] Support video-only and audio-only exports from the edited timeline.
   Determine available containers from the selected streams and verified
   muxer capabilities. Keep existing cut semantics and verify retained
   stream payloads, timing and safe publication. Explain missing audio
   or other unsupported output choices.
-- [ ] Add timeline audio waveforms using asynchronous, bounded generation
+- [x] Add timeline audio waveforms using asynchronous, bounded generation
   and caching; map samples to the visible clip interval and retimed
   coordinates accurately. Reuse data safely and invalidate stale results
   on source replacement/relink. Keep preview and interaction responsive.
-- [ ] Add compact audio level meters to the existing playback UI, with
+- [x] Add compact audio level meters to the existing playback UI, with
   appropriate channel indication and no effect on exported audio.
 - [ ] Qualify supported audio operations with positive and negative
   fixtures, timing/alignment checks, sample and packet identity for
   stream-copy paths, explicit audio encoding checks where authorized,
   playback and project persistence, and full video lossless regressions.
 
-- [ ] L-02: Strengthen independent regression and runtime verification of
+- [x] L-02: Strengthen independent regression and runtime verification of
   per-sample presentation durations in stream-copy exports, respecting
   valid container-specific timing representations and quantization.
   Retain packet identity, PTS/DTS, aggregate duration and safe-publication
   checks. Lightweight duration assertions may be added during 0.7.0-rc.2
   qualification; any demonstrated lossless correctness defect must be
   resolved before stable 0.7.0.
-- [ ] L-03: Improve deterministic export preflight for the supported
+- [x] L-03: Improve deterministic export preflight for the supported
   stream selections, codecs and containers using shared planner and
   muxer capability checks. Report predictable incompatibilities early
   without trial exports or promising successful execution. Retain

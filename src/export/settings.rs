@@ -47,7 +47,7 @@ impl Container {
             .find(|format| extension.eq_ignore_ascii_case(format.extension()))
     }
 
-    pub(super) fn for_path(path: &Path) -> Option<Self> {
+    pub(crate) fn for_path(path: &Path) -> Option<Self> {
         Self::from_extension(path.extension()?.to_str()?)
     }
 
@@ -121,7 +121,11 @@ impl Settings {
 
 /// Plan the selected packets once for the settings summary and format choices.
 pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
-    let plan = plan::prepare(edit, false, cancel)?;
+    settings_for(edit, &super::Mode::Copy, cancel)
+}
+/// Uses the execution planner for the selected streams and processing policy.
+pub fn settings_for(edit: &Edit, mode: &super::Mode, cancel: &AtomicBool) -> Result<Settings> {
+    let plan = plan::prepare_mode(edit, false, cancel, mode)?;
     let muxers = available_muxers(cancel)?;
     let formats =
         Container::ALL.map(|format| check_format(&plan, format, &muxers, cancel).map(|_| ()));
@@ -134,7 +138,11 @@ pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
             rate: plan.rate,
             duration_us: plan.duration,
             video: info.codec.clone(),
-            audio: info.audio.clone(),
+            audio: if mode.processed() {
+                Some("pcm_s24le".into())
+            } else {
+                info.audio.clone()
+            },
         },
         formats,
     })
@@ -164,6 +172,12 @@ pub(super) fn check_format(
     muxers: &HashSet<String>,
     cancel: &AtomicBool,
 ) -> Result<Option<video::Declaration>> {
+    if plan.mode.processed() && (!muxers.contains("s24le") || !muxers.contains("hash")) {
+        return Err("This FFmpeg build needs s24le and hash muxers for verified PCM output".into());
+    }
+    if plan.mode.processed() && format == Container::Mp4 {
+        return Err("Choose MOV or Matroska for 24-bit PCM".into());
+    }
     let pcm = plan.sources[&plan.clips[0].clip.source].pcm_block != 0;
     if format == Container::Mp4 && pcm {
         return Err("24-bit PCM is supported in Matroska and QuickTime".into());
@@ -239,6 +253,12 @@ mod tests {
             Some(Container::Mp4)
         );
 
+        assert!(
+            settings_for(&edit, &super::super::Mode::Audio, &cancel)
+                .err()
+                .unwrap()
+                .contains("No audio")
+        );
         let plan = plan::prepare(&edit, false, &cancel).unwrap();
         let muxers = HashSet::from(["matroska".to_owned(), "mp4".to_owned()]);
         assert!(check_format(&plan, Container::Matroska, &muxers, &cancel).is_ok());
@@ -296,6 +316,24 @@ mod tests {
             .unwrap();
         assert_eq!(settings.unavailable(Container::Mp4), Some(error.as_str()));
         assert!(!denied.exists());
+
+        // Removing PCM unlocks MP4. Keeping only PCM must preserve the
+        // selected samples in a single verified audio stream.
+        let video = settings_for(&edit, &super::super::Mode::Video, &cancel).unwrap();
+        assert!(video.unavailable(Container::Mp4).is_none());
+        assert!(video.summary.audio.is_none());
+        let audio = scratch.path().join("audio.mov");
+        super::super::export_selected(
+            &edit,
+            Container::QuickTime,
+            &audio,
+            &super::super::Mode::Audio,
+            &cancel,
+        )
+        .unwrap();
+        let streams = media::metadata(&audio, &cancel).unwrap().streams;
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].codec_name.as_deref(), Some("pcm_s24le"));
 
         let target = scratch.path().join("output.MOV");
         export_as(&edit, Container::QuickTime, &target, &cancel).unwrap();

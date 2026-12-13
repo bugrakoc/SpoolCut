@@ -95,6 +95,7 @@ pub struct Timeline {
     motion: HashMap<usize, Motion>,
     motion_scale: f64,
     motion_revision: u64,
+    pub levels: crate::levels::Store,
     thumbnail_store: thumbnails::Store,
 }
 
@@ -112,6 +113,7 @@ impl Default for Timeline {
             motion: HashMap::new(),
             motion_scale: 0.0,
             motion_revision: 0,
+            levels: Default::default(),
             thumbnail_store: thumbnails::Store::default(),
         }
     }
@@ -119,6 +121,7 @@ impl Default for Timeline {
 
 impl Timeline {
     pub fn shutdown(&mut self) {
+        self.levels.shutdown();
         self.thumbnail_store.shutdown();
     }
 

@@ -62,6 +62,55 @@ class Desktop:
         if self.user.GetForegroundWindow() != window:
             raise RuntimeError("SpoolCut could not receive Win32 foreground input")
 
+    def import_media(self, window, project, source, document):
+        """Exercise the bin button and verify the saved bin after native selection."""
+        scale = self.user.GetDpiForWindow(window) / 96
+        point = w.POINT(round(125 * scale), round(71 * scale))
+        if not self.user.ClientToScreen(window, c.byref(point)):
+            raise c.WinError(c.get_last_error())
+        if not self.user.SetCursorPos(point.x, point.y):
+            raise c.WinError(c.get_last_error())
+        time.sleep(0.2)
+        self.user.mouse_event(2, 0, 0, 0, 0)
+        self.user.mouse_event(4, 0, 0, 0, 0)
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            dialog = self.user.FindWindowW("#32770", "Import Media")
+            if dialog and self.user.GetForegroundWindow() == dialog:
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Media Bin Import did not open the expected picker")
+
+        # Address the filename field in the editor's own common file dialog.
+        # Avoid changing the system clipboard or sending paths to other apps.
+        self.user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+        owner = w.DWORD()
+        picker = w.DWORD()
+        self.user.GetWindowThreadProcessId(window, c.byref(owner))
+        self.user.GetWindowThreadProcessId(dialog, c.byref(picker))
+        if not owner.value or picker.value != owner.value:
+            raise RuntimeError("Unexpected file picker owner")
+        self.user.GetDlgItem.argtypes = [w.HWND, c.c_int]
+        self.user.GetDlgItem.restype = w.HWND
+        self.user.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
+        time.sleep(0.5)
+        field = self.user.GetDlgItem(dialog, 1148)
+        if not field or not self.user.SetWindowTextW(field, str(source)):
+            raise RuntimeError("Could not set the common dialog filename")
+        self.user.PostMessageW(dialog, 0x0111, 1, 0)
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            if self.user.GetForegroundWindow() == window:
+                self.control_key("s")
+                actual = json.loads(project.read_text(encoding="utf-8"))
+                if source.name in actual["sources"].values():
+                    assert actual["clips"] == document["clips"]
+                    print("Media Bin Import added the selected source and preserved cuts.")
+                    return
+            time.sleep(0.5)
+        raise RuntimeError("The imported source did not appear in the saved bin")
+
     def control_key(self, character):
         key = ord(character.upper())
         self.user.keybd_event(0x11, 0, 0, 0)
@@ -116,6 +165,9 @@ def main():
                 desktop.save(project, duplicate)
                 desktop.control_key("y")
                 desktop.save(project, document)
+                imported = project.with_name("Imported.mp4")
+                shutil.copyfile(fixture, imported)
+                desktop.import_media(window, project, imported, document)
             finally:
                 if window:
                     desktop.user.PostMessageW(window, 0x0010, 0, 0)

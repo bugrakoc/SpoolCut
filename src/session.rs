@@ -84,6 +84,24 @@ impl Session {
         )
     }
 
+    /// Resolve either preview mode to the absolute source audio clock.
+    pub fn audio_position(&self) -> Option<(&edit::Source, f64)> {
+        if let Some(clock) = &self.source_clock {
+            let source = self.edit.sources.get(&clock.id)?;
+            let media = source.media.as_ref()?;
+            return Some((
+                source,
+                clock.position.seconds() + media.base.seconds() * media.start as f64,
+            ));
+        }
+        let (index, _) = self.at(self.position)?;
+        let clip = &self.edit.sequence.clips[index];
+        let source = self.edit.sources.get(&clip.source)?;
+        let media = source.media.as_ref()?;
+        let tick = edit::source_ticks_at(clip, self.spans[index], media, self.position)?;
+        Some((source, tick.seconds() * media.base.seconds()))
+    }
+
     pub fn can_render(&self) -> bool {
         // Give libmpv its target during the initial load. Waiting for
         // PlaybackRestarted before consuming any render work delays the first
