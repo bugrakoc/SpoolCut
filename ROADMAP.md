@@ -748,6 +748,96 @@ testing, independent review and maintainer acceptance remain open.
   Import button beside the Media bin heading and preserve its existing
   import behavior. Verify the remaining button works on Linux and Windows.
 
+
+### 0.8.0-rc.2 — Maintainer feedback and UI corrections
+
+The maintainer tested rc.1 and scheduled the following corrections for
+rc.2. These are pending implementation and qualification; rc.1 is not
+accepted as the stable release.
+
+- [ ] Separate waveforms from thumbnails in timeline clips. Increase the
+  default clip height to provide a dedicated waveform area below the
+  thumbnails; never overlay the thumbnails or clip label. Dynamically
+  adjust clip height when the timeline panel is resized, subject to a
+  usable minimum. Keep thumbnail size unchanged rather than stretching
+  thumbnails to fill taller clips; give the extra vertical space to the
+  waveform and scale its amplitude to the available height. Preserve
+  timeline hit-testing, selection, trim handles, drag behavior and
+  horizontal time mapping.
+- [ ] Redraw waveforms from existing cached source peak data at the
+  current viewport width, zoom and waveform height whenever affordable.
+  The rc.1 implementation uses bounded asynchronous 30-second source
+  tiles with 10 ms peak windows; drawing and audio decoding are distinct
+  costs. Reuse the peak data across resize, zoom, split and repeated
+  instances. Aggregate cached peaks when zoomed out where appropriate
+  and preserve accurate source-cut and retimed coordinates. Do not
+  decode audio again solely because the view dimensions or zoom changed;
+  obtain missing data only through the existing bounded asynchronous
+  path. Prefer lightweight visible-area rendering with bounded work
+  and memory. If geometry regeneration or finer-resolution peak
+  computation is demonstrably too expensive on legacy hardware, reuse
+  and scale cached waveform geometry/rendering rather than repeatedly
+  recomputing it; do not introduce an expensive multi-resolution cache
+  without evidence of need. Measure resize/zoom responsiveness and
+  resource usage, including long timelines, and retain stale-result
+  rejection and source invalidation.
+- [ ] In Export Settings, change the user-facing "Stream copy" wording
+  for video-only and audio-only export options to "Lossless copy".
+  This is a label change only; preserve existing stream-copy behavior,
+  capability checks, explicit audio encoding consent and verification.
+- [ ] Put the clip speed before the filename in timeline clip labels
+  (e.g. "1.25x filename"). Use bold text and a distinct, readable
+  theme-compatible color for the speed alone when it differs from
+  1.00x; retain ordinary styling for 1.00x and the filename. Determine
+  native speed from the actual rate, not rounded display text.
+- [ ] Add "Exit" to the File menu, using the existing window-close
+  lifecycle and unsaved-project safeguards rather than bypassing them.
+- [ ] Add media-bin removal and make Delete target the actively selected
+  editing surface. Clicking a media-bin entry must not leave a prior
+  timeline selection as the Delete target. Delete on a selected bin
+  entry removes that source from the project, subject to the
+  confirmation rule below; Delete on a selected timeline clip removes
+  only that timeline instance. Preserve text-field and modal keyboard
+  behavior. Add a timeline-clip context menu with "Remove", acting on
+  the right-clicked instance rather than an unrelated selection.
+- [ ] For an unused media-bin source, show "Remove from media bin" in
+  its context menu and remove it without a confirmation dialog. For a
+  referenced source, show "Remove 1 instance from Timeline" or
+  "Remove X instances from Timeline", using its actual current count.
+  Both the context-menu action and Delete must require explicit approval
+  before removing a referenced source. Use a clear confirmation such as
+  "Remove this media from the media bin and its X instances from the
+  timeline?" (with singular/plural agreement), with Cancel and Remove
+  buttons. Cancel leaves the project unchanged. Confirm removes every
+  timeline instance of that source and then the bin entry as one atomic,
+  undoable project edit, preserving other sources, exact retained cuts,
+  contiguous timeline geometry and consistent selection/playback state.
+  Revalidate the source identity and count at confirmation; never leave
+  dangling references. Removal affects project entries only, never the
+  original media file on disk.
+- [ ] Highlight every timeline instance of the selected media-bin source,
+  including repeated and trimmed instances, with a visual treatment
+  distinguishable from active timeline selection. Update/clear the
+  highlights when selection or project state changes. Related-instance
+  highlighting must not make timeline clips Delete targets.
+- [ ] Add small, flat monochrome icons to the left of the existing
+  Open..., Save, Undo, Redo, Export... and Import... button labels.
+  Retain text, actions, shortcuts, disabled states and existing toolbar
+  placement (Import remains beside Media Bin only). Use consistent,
+  theme-aware icon size/stroke and avoid new heavy dependencies,
+  emoji or decorative color.
+- [ ] Qualify rc.2 on Linux and Windows: waveform separation, dynamic
+  heights, zoom/resize performance on legacy hardware, trimmed and
+  retimed waveform alignment, native/non-native speed label styling,
+  lossless-copy wording, Exit and unsaved changes, button icons and
+  import behavior, focus-safe Delete, context-menu targeting, unused
+  source removal, singular/plural confirmation counts, cancellation,
+  confirmed removal of repeated instances, highlighting, undo/redo and
+  save/reopen. Test missing/relinked sources and playback state after
+  removal, and retain all rc.1 outstanding qualification requirements
+  and applicable lossless export regressions. Do not publish without
+  explicit maintainer acceptance.
+
 ## 0.9.0 — Editing productivity
 
 - [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
