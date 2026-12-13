@@ -11,8 +11,8 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)** (2026-12-11).
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This branch contains **0.8.0-rc.1** for testing. The audio controls below
-are new in this candidate. See the [test report](docs/0.8.0-rc.1-QUALIFICATION.md).
+This branch contains **0.8.0-rc.2** for testing. See the
+[candidate test report](docs/0.8.0-rc.2-QUALIFICATION.md).
 
 ## Features
 
@@ -158,12 +158,20 @@ pictures and their output timing fit the new limits. Compressed pictures
 stay byte-identical. A promotion can raise playback-device requirements.
 See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
-### Audio and stream selection in 0.8.0-rc.1
+### Audio and stream selection in 0.8.0-rc.2
 
 Use **Import** beside **Media Bin** or press Ctrl+O. The timeline shows
 source peaks at the edited speed. The meters display input levels at the
 playhead in dBFS before monitor gain. The waveform and meters share a
 background cache. Long views can show partial detail while loading.
+Drag the top edge of the timeline to enlarge the waveform below the
+thumbnails. The speed appears first in each clip label.
+
+Click a bin entry to highlight its timeline instances. **Delete** in the
+bin removes the project entry and asks for confirmation if any clips
+refer to it. On the timeline, **Delete** or right-click → **Remove**
+removes only that clip. You can undo either action. Original files stay
+on disk. **File → Exit** and window close prompt before discarding edits.
 
 **Export Settings** starts in copy mode each time. Choose one option per export.
 

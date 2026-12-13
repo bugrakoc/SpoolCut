@@ -1,5 +1,7 @@
 //! Native editor entry point and renderer startup probe.
 
+mod actions;
+use actions::{SavedProject, button};
 mod export_settings;
 
 use crate::{
@@ -173,7 +175,7 @@ enum Dialog {
 enum Response {
     Imported(Vec<Result<Source>>),
     Opened(Box<Edit>, PathBuf),
-    Saved(PathBuf, bool),
+    Saved(PathBuf, bool, SavedProject),
     Relinked(String, Source),
     Message(String),
     Dialog(Dialog, Vec<PathBuf>),
@@ -207,6 +209,10 @@ pub struct Editor {
     ctx: egui::Context,
     task: Option<Task>,
     info: bool,
+    removal: Option<actions::Removal>,
+    saved: SavedProject,
+    closing: bool,
+    discard: bool,
     rate_text: String,
     rate_change: Option<RateChange>,
     export_settings: Option<ExportSettings>,
@@ -254,6 +260,10 @@ impl Editor {
             ctx,
             task: None,
             info: false,
+            removal: None,
+            saved: SavedProject::default(),
+            closing: false,
+            discard: false,
             rate_text: String::new(),
             rate_change: None,
             export_settings: None,
@@ -370,13 +380,15 @@ impl Editor {
                 egui::DragAndDrop::clear_payload(&self.ctx);
                 self.session.status = "Project opened".into();
                 self.session.replace(&self.preview.player, *edit);
+                self.saved = SavedProject::capture(&self.session.edit);
                 self.timeline.fit();
                 self.sync_rate();
             }
-            Ok(Response::Saved(path, remember)) => {
+            Ok(Response::Saved(path, remember, saved)) => {
                 self.session.status = format!("Saved {}", path.display());
                 if remember || self.project_path.is_none() {
                     self.project_path = Some(path);
+                    self.saved = saved;
                 }
             }
             Ok(Response::Relinked(id, source)) => {
@@ -398,6 +410,8 @@ impl Editor {
                     match item {
                         Ok(source) => {
                             self.session.selected_source = Some(self.session.edit.import(source));
+                            self.session.bin_active = true;
+                            self.session.edit.select(None);
                             imported += 1;
                         }
                         Err(error) => errors.push(error),
@@ -481,7 +495,8 @@ impl Editor {
             Dialog::Save => {
                 let edit = self.snapshot();
                 self.start_task("Saving project copy…", false, move |_| {
-                    project::save(&path, &edit).map(|()| Response::Saved(path, false))
+                    project::save(&path, &edit)
+                        .map(|()| Response::Saved(path, false, SavedProject::capture(&edit)))
                 });
             }
             Dialog::Relink(id) => {
@@ -501,7 +516,8 @@ impl Editor {
         };
         let edit = self.snapshot();
         self.start_task("Saving project…", false, move |_| {
-            project::replace(&path, &edit).map(|()| Response::Saved(path, true))
+            project::replace(&path, &edit)
+                .map(|()| Response::Saved(path, true, SavedProject::capture(&edit)))
         });
     }
 
@@ -636,7 +652,9 @@ impl Editor {
     }
 
     fn dialog_active(&self) -> bool {
-        self.rate_change.is_some()
+        self.removal.is_some()
+            || self.closing
+            || self.rate_change.is_some()
             || self.export_settings.is_some()
             || self.task.as_ref().is_some_and(|task| task.dialog)
     }
@@ -791,6 +809,7 @@ impl Editor {
     /// focused text fields keep their native text clipboard semantics.
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.dialog_active()
+            || egui::Popup::is_any_open(ctx)
             || self.timeline.interacting()
             || egui::DragAndDrop::has_payload_of_type::<BinDrag>(ctx)
         {
@@ -834,6 +853,9 @@ impl Editor {
             keys
         });
         for (key, command, shift) in keys {
+            if self.dialog_active() {
+                break;
+            }
             if text {
                 let action = match key {
                     Key::X => egui::ViewportCommand::RequestCut,
@@ -862,6 +884,12 @@ impl Editor {
                     Key::ArrowLeft => self.session.jump(&self.preview.player, false),
                     Key::ArrowRight => self.session.jump(&self.preview.player, true),
                     Key::Delete => {
+                        if self.session.bin_active {
+                            if let Some(id) = self.session.selected_source.clone() {
+                                self.request_removal(id);
+                            }
+                            continue;
+                        }
                         let result = self.session.edit.remove();
                         self.edit_result(result);
                     }
@@ -897,6 +925,11 @@ impl Editor {
                 {
                     ui.close();
                     self.open_export_settings();
+                }
+                ui.separator();
+                if ui.button("Exit").clicked() {
+                    ui.close();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
             ui.menu_button("Edit", |ui| {
@@ -939,25 +972,30 @@ impl Editor {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Open…").on_hover_text("Ctrl+Shift+O").clicked() {
+            if ui
+                .add(button("Open…"))
+                .on_hover_text("Ctrl+Shift+O")
+                .clicked()
+            {
                 self.dialog(Dialog::Open);
             }
-            if ui.button("Save").on_hover_text("Ctrl+S").clicked() {
+            if ui.add(button("Save")).on_hover_text("Ctrl+S").clicked() {
                 self.save_project();
             }
             ui.separator();
-            if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
+            if ui.add(button("Undo")).on_hover_text("Ctrl+Z").clicked() {
                 self.undo(false);
             }
-            if ui.button("Redo").on_hover_text("Ctrl+Shift+Z").clicked() {
+            if ui
+                .add(button("Redo"))
+                .on_hover_text("Ctrl+Shift+Z")
+                .clicked()
+            {
                 self.undo(true);
             }
             ui.separator();
             if ui
-                .add_enabled(
-                    self.can_export() && !self.busy(),
-                    egui::Button::new("Export…"),
-                )
+                .add_enabled(self.can_export() && !self.busy(), button("Export…"))
                 .clicked()
             {
                 self.open_export_settings();
@@ -968,13 +1006,14 @@ impl Editor {
     fn bin(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("Media Bin");
-            if ui.button("Import…").on_hover_text("Ctrl+O").clicked() {
+            if ui.add(button("Import…")).on_hover_text("Ctrl+O").clicked() {
                 self.dialog(Dialog::Import);
             }
         });
         ui.separator();
         let mut selected = None;
         let mut append = false;
+        let mut remove = None;
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 78.0).max(60.0))
             .show(ui, |ui| {
@@ -1007,6 +1046,15 @@ impl Editor {
                             ui.visuals().text_color(),
                         );
                     }
+                    response.context_menu(|ui| {
+                        if ui
+                            .button(actions::removal_label(self.session.edit.instances(id)))
+                            .clicked()
+                        {
+                            remove = Some(id.clone());
+                            ui.close();
+                        }
+                    });
                     if response.clicked() || response.double_clicked() {
                         selected = Some(id.clone());
                         append = response.double_clicked();
@@ -1023,7 +1071,12 @@ impl Editor {
                     ui.label("Drop video files here");
                 }
             });
+        if let Some(id) = remove {
+            self.request_removal(id);
+        }
         if let Some(id) = selected {
+            self.session.bin_active = true;
+            self.session.edit.select(None);
             self.session.selected_source = Some(id);
             if append {
                 self.add_selected(self.session.edit.sequence.clips.len());
@@ -1250,6 +1303,7 @@ impl eframe::App for Editor {
     // schedule UI passes rather than performing editor mutations themselves.
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
+        self.guard_close(ctx);
         #[cfg(target_os = "linux")]
         if let Some(result) = self
             .wayland_drop
@@ -1293,6 +1347,7 @@ impl eframe::App for Editor {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
         let ctx = ui.ctx().clone();
+        self.confirm_close(&ctx);
         self.shortcuts(&ctx);
         let dropped = ctx.input(|i| {
             i.raw
@@ -1308,10 +1363,13 @@ impl eframe::App for Editor {
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("timeline")
             .resizable(true)
-            .default_size(177.0)
-            .min_size(142.0)
+            .default_size(225.0)
+            .min_size(182.0)
             .max_size(370.0)
             .show(ui, |ui| {
+                // Keep the chosen height even when there is no scrollbar.
+                // Otherwise egui shrinks the panel by its unused footer each frame.
+                ui.set_min_height(ui.available_height());
                 self.timeline_controls(ui);
                 let busy = self.busy();
                 let editing = !self.dialog_active() && !self.info;
@@ -1325,6 +1383,7 @@ impl eframe::App for Editor {
             .max_size(460.0)
             .show(ui, |ui| self.bin(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
+        self.confirm_removal(&ctx);
         self.confirm_rate(&ctx);
         self.show_export_settings(&ctx, frame);
 

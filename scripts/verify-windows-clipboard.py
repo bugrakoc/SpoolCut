@@ -142,6 +142,13 @@ class Desktop:
             time.sleep(0.5)
         raise RuntimeError(f"Import not confirmed after dialog closed. Saved project: {actual}")
 
+    def delete(self, window):
+        if self.user.GetForegroundWindow() != window:
+            raise RuntimeError("Editor lost focus before Delete")
+        self.user.keybd_event(0x2E, 0, 1, 0)
+        self.user.keybd_event(0x2E, 0, 3, 0)
+        time.sleep(0.25)
+
     def control_key(self, character):
         key = ord(character.upper())
         self.user.keybd_event(0x11, 0, 0, 0)
@@ -196,9 +203,20 @@ def main():
                 desktop.save(project, duplicate)
                 desktop.control_key("y")
                 desktop.save(project, document)
+                desktop.select_clip(window)
+                desktop.delete(window)
+                desktop.save(project, dict(document, clips=[]))
+                desktop.control_key("z")
+                desktop.save(project, document)
                 imported = project.with_name("Imported.mp4")
                 shutil.copyfile(fixture, imported)
                 desktop.import_media(window, project, imported, document)
+                # The imported bin entry owns Delete even though undo
+                # restored the old timeline selection immediately before.
+                desktop.delete(window)
+                desktop.save(project, document)
+                assert imported.is_file()
+                print("Delete targeted the timeline and unused bin entry independently.")
             finally:
                 if window:
                     desktop.user.PostMessageW(window, 0x0010, 0, 0)

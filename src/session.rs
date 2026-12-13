@@ -53,6 +53,8 @@ pub struct Session {
     pub position: Time,
     pub playing: bool,
     pub spans: Vec<Span>,
+    /// The bin can retain a preview source while the timeline owns Delete.
+    pub bin_active: bool,
     pub selected_source: Option<String>,
     pub status: String,
     pub has_frame: bool,
@@ -123,6 +125,7 @@ impl Session {
     pub fn replace(&mut self, player: &Player, edit: Edit) {
         self.stop(player);
         self.edit = edit;
+        self.bin_active = false;
         self.selected_source = self.edit.sources.keys().next().cloned();
         self.position = Time::ZERO;
         self.changed(player, Ok(()));
@@ -146,6 +149,17 @@ impl Session {
     /// Unresolved sources or incompatible recovery cuts clear geometry rather
     /// than silently skipping clips.
     fn rebuild(&mut self, player: &Player) {
+        if self
+            .selected_source
+            .as_ref()
+            .is_some_and(|id| !self.edit.sources.contains_key(id))
+        {
+            self.selected_source = None;
+            self.bin_active = false;
+        }
+        if self.edit.sequence.selected.is_some() {
+            self.bin_active = false;
+        }
         self.revision = self.revision.wrapping_add(1);
         self.stop(player);
         self.recovery_problem = None;

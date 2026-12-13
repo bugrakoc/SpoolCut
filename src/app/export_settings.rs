@@ -51,8 +51,8 @@ impl ExportSettings {
         ui.add_enabled_ui(self.options.is_some(), |ui| {
             for (mode, label) in [
                 (Mode::Copy, "Copy all timeline streams"),
-                (Mode::Video, "Video only · stream copy"),
-                (Mode::Audio, "Audio only · stream copy"),
+                (Mode::Video, "Video only · Lossless copy"),
+                (Mode::Audio, "Audio only · Lossless copy"),
                 (
                     Mode::Encode {
                         preserve_pitch: false,
@@ -170,16 +170,19 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
                 &format!("{} × {}", summary.width, summary.height),
             );
             row("Timeline FPS", &summary.rate.to_string());
-            row("Video", &format!("{} · Stream copy", codec(&summary.video)));
+            row(
+                "Video",
+                &format!("{} · Lossless copy", codec(&summary.video)),
+            );
         }
         let audio = summary.audio.as_deref().map_or_else(
             || "None (video only)".to_owned(),
-            |audio| format!("{} · Stream copy", codec(audio)),
+            |audio| format!("{} · Lossless copy", codec(audio)),
         );
         row(
             "Audio",
             match mode {
-                Mode::Replace(_) => "PCM 24-bit · stream copy",
+                Mode::Replace(_) => "PCM 24-bit · Lossless copy",
                 Mode::Encode { .. } => "PCM 24-bit · encode",
                 _ => &audio,
             },
@@ -236,9 +239,11 @@ mod tests {
         let (_, ready) = frame(&ctx, &mut modal, vec![]);
         for label in [
             "Export Settings",
+            "Video only · Lossless copy",
+            "Audio only · Lossless copy",
             "128 × 72",
             "30000/1001",
-            "H.264 (AVC) · Stream copy",
+            "H.264 (AVC) · Lossless copy",
             "None (video only)",
             "0.800800 s",
         ] {

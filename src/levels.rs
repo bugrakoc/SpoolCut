@@ -110,6 +110,51 @@ impl Store {
     /// Arc identity belongs to one inspection. A newly relinked source
     /// cannot hit an earlier tile, even at the same filesystem path.
     pub fn peak(&mut self, ctx: &egui::Context, source: &Source, seconds: f64) -> Option<Peak> {
+        self.range(ctx, source, seconds, seconds)
+    }
+
+    /// Combine every 10 ms bucket touched by a pixel, including across
+    /// decode tiles. Point queries (the meter) read exactly one bucket.
+    pub fn range(
+        &mut self,
+        ctx: &egui::Context,
+        source: &Source,
+        from: f64,
+        to: f64,
+    ) -> Option<Peak> {
+        let first = (from * BUCKETS as f64).floor() as i64;
+        let end = ((to * BUCKETS as f64).ceil() as i64).max(first.saturating_add(1));
+        let mut bucket = first;
+        let mut result = None;
+        // No more than the whole cache can contribute to one column.
+        for _ in 0..LIMIT {
+            let next = end.min(
+                bucket.saturating_add(SECONDS * BUCKETS - bucket.rem_euclid(SECONDS * BUCKETS)),
+            );
+            if let Some(tile) = self.tile(ctx, source, bucket) {
+                let offset = bucket.rem_euclid(SECONDS * BUCKETS) as usize;
+                for peak in tile
+                    .peaks
+                    .iter()
+                    .skip(offset)
+                    .take((next - bucket) as usize)
+                {
+                    let max = result.get_or_insert([0f32; 2]);
+                    for channel in 0..2 {
+                        max[channel] = max[channel].max(peak[channel]);
+                    }
+                }
+            }
+            if next >= end {
+                break;
+            }
+            bucket = next;
+        }
+        result
+    }
+
+    /// Share one bounded asynchronous cache across all views and instances.
+    fn tile(&mut self, ctx: &egui::Context, source: &Source, bucket: i64) -> Option<&Tile> {
         let frame = ctx.cumulative_frame_nr();
         if self.job.as_ref().is_some_and(|job| job.is_finished())
             && let Ok(tile) = self.job.take()?.join()
@@ -128,19 +173,14 @@ impl Store {
         if source.changed() || source.missing() || media.audio_channels().is_none() {
             return None;
         }
-        let bucket = (seconds * BUCKETS as f64).floor() as i64;
         let start = bucket.div_euclid(BUCKETS * SECONDS) * SECONDS;
-        if let Some(tile) = self
+        if let Some(index) = self
             .tiles
-            .iter_mut()
-            .rev()
-            .find(|t| t.start == start && t.media.as_ptr() == Arc::as_ptr(media))
+            .iter()
+            .rposition(|t| t.start == start && t.media.as_ptr() == Arc::as_ptr(media))
         {
-            tile.last_frame = frame;
-            return tile
-                .peaks
-                .get(bucket.rem_euclid(SECONDS * BUCKETS) as usize)
-                .copied();
+            self.tiles[index].last_frame = frame;
+            return self.tiles.get(index);
         }
         // A zoomed-out view can span more tiles than the entire cache.
         // Do not continuously regenerate visible tiles to evict one another.

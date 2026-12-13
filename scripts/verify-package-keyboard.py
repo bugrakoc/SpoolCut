@@ -16,7 +16,7 @@ from bench import X11, launch, terminate, wait_for_picture
 def playhead_time(x11, window):
     # The fitted 4-second project fills the ruler of the 1100 x 675 client.
     track_left, track_width = 8, 1084
-    screenshot = x11.x11.XGetImage(x11.display, window, 0, 539, 1100, 1, C.c_ulong(-1), 2)
+    screenshot = x11.x11.XGetImage(x11.display, window, 0, 456, 1100, 1, C.c_ulong(-1), 2)
     if not screenshot:
         raise RuntimeError("Cannot read the timeline playhead")
     try:

@@ -699,7 +699,7 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.8.0 — Audio capabilities
 
-**0.8.0-rc.1 is a testing candidate.** See the [qualification report](docs/0.8.0-rc.1-QUALIFICATION.md).
+**0.8.0-rc.2 is the current testing candidate.** See the [rc.2 checks](docs/0.8.0-rc.2-QUALIFICATION.md) and [rc.1 evidence](docs/0.8.0-rc.1-QUALIFICATION.md).
 The toolbar change is implemented and verified on Linux. Windows button
 testing, independent review and maintainer acceptance remain open.
 
@@ -751,11 +751,11 @@ testing, independent review and maintainer acceptance remain open.
 
 ### 0.8.0-rc.2 — Maintainer feedback and UI corrections
 
-The maintainer tested rc.1 and scheduled the following corrections for
-rc.2. These are pending implementation and qualification; rc.1 is not
-accepted as the stable release.
+The maintainer scheduled these corrections after testing rc.1.
+Implementation is complete for candidate testing. Cross-platform
+qualification and acceptance remain open.
 
-- [ ] Separate waveforms from thumbnails in timeline clips. Increase the
+- [x] Separate waveforms from thumbnails in timeline clips. Increase the
   default clip height to provide a dedicated waveform area below the
   thumbnails; never overlay the thumbnails or clip label. Dynamically
   adjust clip height when the timeline panel is resized, subject to a
@@ -764,7 +764,7 @@ accepted as the stable release.
   waveform and scale its amplitude to the available height. Preserve
   timeline hit-testing, selection, trim handles, drag behavior and
   horizontal time mapping.
-- [ ] Prefer proper waveform redrawing from existing cached source peak
+- [x] Prefer proper waveform redrawing from existing cached source peak
   data at the current viewport width, zoom and waveform height. Reuse
   the rc.1 bounded asynchronous peak cache across resize, zoom, split
   and repeated instances; aggregate cached peaks when zoomed out where
@@ -782,18 +782,18 @@ accepted as the stable release.
   it consistently; do not add an end-user benchmarking engine, hardware
   classification or automatic performance-based rendering-mode selection.
   Avoid unnecessary optimization and cache complexity.
-- [ ] In Export Settings, change the user-facing "Stream copy" wording
+- [x] In Export Settings, change the user-facing "Stream copy" wording
   for video-only and audio-only export options to "Lossless copy".
   This is a label change only; preserve existing stream-copy behavior,
   capability checks, explicit audio encoding consent and verification.
-- [ ] Put the clip speed before the filename in timeline clip labels
+- [x] Put the clip speed before the filename in timeline clip labels
   (e.g. "1.25x filename"). Use bold text and a distinct, readable
   theme-compatible color for the speed alone when it differs from
   1.00x; retain ordinary styling for 1.00x and the filename. Determine
   native speed from the actual rate, not rounded display text.
-- [ ] Add "Exit" to the File menu, using the existing window-close
+- [x] Add "Exit" to the File menu, using the existing window-close
   lifecycle and unsaved-project safeguards rather than bypassing them.
-- [ ] Add media-bin removal and make Delete target the actively selected
+- [x] Add media-bin removal and make Delete target the actively selected
   editing surface. Clicking a media-bin entry must not leave a prior
   timeline selection as the Delete target. Delete on a selected bin
   entry removes that source from the project, subject to the
@@ -801,7 +801,7 @@ accepted as the stable release.
   only that timeline instance. Preserve text-field and modal keyboard
   behavior. Add a timeline-clip context menu with "Remove", acting on
   the right-clicked instance rather than an unrelated selection.
-- [ ] For an unused media-bin source, show "Remove from media bin" in
+- [x] For an unused media-bin source, show "Remove from media bin" in
   its context menu and remove it without a confirmation dialog. For a
   referenced source, show "Remove 1 instance from Timeline" or
   "Remove X instances from Timeline", using its actual current count.
@@ -816,12 +816,12 @@ accepted as the stable release.
   Revalidate the source identity and count at confirmation; never leave
   dangling references. Removal affects project entries only, never the
   original media file on disk.
-- [ ] Highlight every timeline instance of the selected media-bin source,
+- [x] Highlight every timeline instance of the selected media-bin source,
   including repeated and trimmed instances, with a visual treatment
   distinguishable from active timeline selection. Update/clear the
   highlights when selection or project state changes. Related-instance
   highlighting must not make timeline clips Delete targets.
-- [ ] Add small, flat monochrome icons to the left of the existing
+- [x] Add small, flat monochrome icons to the left of the existing
   Open..., Save, Undo, Redo, Export... and Import... button labels.
   Retain text, actions, shortcuts, disabled states and existing toolbar
   placement (Import remains beside Media Bin only). Use consistent,
