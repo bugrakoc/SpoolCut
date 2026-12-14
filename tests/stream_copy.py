@@ -523,7 +523,7 @@ def playback_speed(root, cli):
         total = cli_json(cli, "plan", project)["duration_us"]
         assert abs(total - round(2001 * 24 * 1_000_000 / Fraction(rate))) <= 2
 
-    # A timeline cannot change an audio source's speed or combine audio
+    # Default copy cannot change an audio source's speed or combine audio
     # clips with video-only ones. Unsupported values fail before probing.
     with_audio = root / "avc audible.mp4"
     fixture(with_audio, "avc", 0, 12800)
@@ -827,6 +827,11 @@ def verify_scaled_video(output, order, sources, frames_expected, *, camera=False
     assert len({packet["pts"] for packet in actual}) == len(expected), output
     actual_end = Fraction(probe(output, "-show_entries", "format=duration")["format"]["duration"])
     assert abs(actual_end - clock) <= tolerance, (output, actual_end, clock)
+    # Reconstruct presentation intervals independently of decode-order durations.
+    planned = sorted(pts for _, pts, _ in expected) + [clock]
+    observed = sorted(packet["pts"] * output_base for packet in actual) + [actual_end]
+    for i in range(len(expected)):
+        assert abs((observed[i+1] - observed[i]) - (planned[i+1] - planned[i])) <= 2 * tolerance
     assert frames(output, threads="4", timeout=240) == frames_expected, output
     if camera:
         # Compare a real seek with the already verified linear decode.
@@ -1234,9 +1239,59 @@ def interrupt(root, cli):
     return 0
 
 
+def audio_modes(root, cli):
+    """A 16-frame closed GOP lasts 0.64 s, or 15,360 samples at twice speed."""
+    source = root / "source.mp4"
+    fixture(source, "avc", 0, 12800)
+    cuts = cli_json(cli, "inspect", source)["safe_in_pts"]
+    project = root / "audio.json"
+    sources = {"a": source.name}
+    clips = [clip("a", *cuts[:2])]
+    save_project(project, sources, clips)
+    audio = root / "audio.mp4"
+    run(cli, "export", project, audio, "--audio-only")
+    selected_audio = cli_json(cli, "plan", project)["clips"][0]["audio_packets"]
+    assert [p["data_hash"] for p in packets(audio, "a")] == [
+        p["data_hash"] for p in selected(packets(source, "a"), selected_audio)]
+    assert len(probe(audio, "-show_streams")["streams"]) == 1
+    save_project(project, sources, clips, fps=50)
+    failed = root / "failed.mov"
+    run(cli, "export", project, failed, failure="Stream copy")
+    original = [p["data_hash"] for p in packets(source, "v")[:16]]
+    video = root / "only.mp4"
+    run(cli, "export", project, video, "--video-only")
+    assert len(probe(video, "-show_streams")["streams"]) == 1
+    assert [p["data_hash"] for p in packets(video, "v")] == original
+    for preserve in (False, True):
+        output = root / f"pitch-{preserve}.mov"
+        run(cli, "export", project, output, "--encode-pcm-preserve-pitch" if preserve else "--encode-pcm")
+        assert [p["data_hash"] for p in packets(output, "v")] == original
+        assert probe(output, "-show_streams")["streams"][1]["codec_name"] == "pcm_s24le"
+        samples = pcm_samples(output)
+        assert len(samples) == 15360 * 6
+        # Count rising crossings on the left channel, excluding filter edges.
+        signs = [s < 128 for s in samples[2::6]][2400:12000]
+        cycles = sum(b and not a for a, b in zip(signs, signs[1:]))
+        assert abs(cycles - (88 if preserve else 176)) < 4, cycles
+    for count in (15359, 15361, 15360):
+        wav = root / f"{count}.wav"
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=1",
+            "-af", f"atrim=end_sample={count}", "-c:a", "pcm_s24le", wav)
+        if count != 15360:
+            run(cli, "export", project, failed, "--replace", wav, failure="Correct the audio duration")
+        else:
+            output = root / "replacement.mkv"
+            run(cli, "export", project, output, "--replace", wav)
+            assert pcm_samples(output) == pcm_samples(wav)
+            assert [p["data_hash"] for p in packets(output, "v")] == original
+            run(cli, "export", project, output, "--replace", wav, failure="already exists")
+            run(cli, "export", project, root / "unsupported.mp4", "--replace", wav, failure="24-bit PCM")
+    assert not failed.exists() and not list(root.glob(".spoolcut-*"))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming"))
+    parser.add_argument("case", choices=("audio", "avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, help="use the Qt core helper for the AVC long-path check")
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
@@ -1248,7 +1303,9 @@ def main():
         root = Path(tmp)
         if args.case == "interrupt":
             return interrupt(root, cli)
-        if args.case == "short-tail":
+        if args.case == "audio":
+            audio_modes(root, cli)
+        elif args.case == "short-tail":
             short_tail(root, cli)
         elif args.case == "mixed":
             mixed_containers(root, cli)

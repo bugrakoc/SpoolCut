@@ -171,6 +171,9 @@ impl Validation {
                 {
                     return Err("Trimming changed independent repeated-instance cuts".into());
                 }
+                // Exercise the same AAC cuts at 5/4 speed and require the
+                // source envelope to be available across the instance join.
+                app.session.edit.set_rate(Some(Time::integer(30)))?;
                 app.edit_result(Ok(()));
                 app.session.edit.select(Some(second.id));
                 let base = app.session.edit.sources[&source].available()?.base;
@@ -194,10 +197,19 @@ impl Validation {
                 let player = &app.preview.player;
                 if app.session.transitions > 0
                     && player.number(c"audio-params/samplerate") == Some(48000.0)
+                    && player.number(c"speed") == Some(1.25)
+                    && let Some((source, _)) = app.session.audio_position()
+                    && app
+                        .timeline
+                        .levels
+                        .peak(ctx, source, 0.5)
+                        .is_some_and(|p| p[0] > 0.)
                 {
                     tracing::info!(
                         sample_rate = 48000,
                         transitions = app.session.transitions,
+                        speed = 1.25,
+                        peaks = true,
                         "avc_aac_playback"
                     );
                     app.session.stop(player);

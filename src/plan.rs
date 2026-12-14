@@ -44,6 +44,9 @@ pub(crate) struct PlannedClip {
 
 /// Whole-timeline packet plan with one fresh index per referenced source.
 pub(crate) struct Plan {
+    pub mode: crate::export::Mode,
+    pub exact_duration: Time,
+    pub track: Option<crate::export::audio::Track>,
     pub rate: Time,
     pub duration: i64,
     pub declaration: Option<Declaration>,
@@ -78,7 +81,9 @@ pub fn plan(edit: &Edit, cancel: &AtomicBool) -> Result<Value> {
                 "playback_ratio": clip.speed.to_string(), "video_packets": range(&clip.video),
                 "audio_packets": range(&clip.audio)
             });
-            if let Some(video) = &plan.sources[&clip.clip.source].video_header {
+            if plan.sources[&clip.clip.source].audio.is_none()
+                && let Some(video) = &plan.sources[&clip.clip.source].video_header
+            {
                 result["original_video_declaration"] = json!(video.declaration.label(video.avc));
             }
             if let Some(pcm) = &clip.pcm {
@@ -120,6 +125,18 @@ impl Plan {
 /// Reinspects referenced sources and validates a fresh selection plan.
 /// Payload hashes are requested for export verification, not ordinary planning.
 pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<Plan> {
+    prepare_mode(edit, hashes, cancel, &crate::export::Mode::Copy)
+}
+
+/// Snapshot original stream metadata before excluding audio from the video
+/// packet planner. Only explicit replacement/encoding modes add it back.
+pub(crate) fn prepare_mode(
+    edit: &Edit,
+    hashes: bool,
+    cancel: &AtomicBool,
+    mode: &crate::export::Mode,
+) -> Result<Plan> {
+    use crate::export::Mode;
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
     }
@@ -155,6 +172,11 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
         } else {
             reference = Some(clip.source.as_str());
         }
+        if !matches!(mode, Mode::Copy | Mode::Audio) {
+            index.audio = None;
+            index.pcm_block = 0;
+            index.info.audio = None;
+        }
         inspected.insert(
             clip.source.clone(),
             Source::new(
@@ -171,6 +193,9 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
         .rate(&inspected)
         .ok_or("Source nominal FPS is ambiguous or unavailable")?;
     let mut plan = Plan {
+        mode: mode.clone(),
+        exact_duration: Time::ZERO,
+        track: None,
         rate,
         duration: 0,
         declaration: None,
@@ -184,6 +209,9 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
         media::check_cancel(cancel)?;
         let source = &plan.sources[&clip.source];
         let speed = sequence.speed(&inspected, &source.info)?;
+        if source.audio.is_some() && speed != Time::ONE {
+            return Err("Stream copy at changed speed requires a video-only source. Choose video only, replacement or explicit audio encoding.".into());
+        }
         let (planned, end) = plan_clip(
             source,
             clip,
@@ -213,6 +241,8 @@ pub(crate) fn prepare(edit: &Edit, hashes: bool, cancel: &AtomicBool) -> Result<
             .ok_or(CLOCK_ERROR)?;
         plan.clips.push(planned);
     }
+    plan.exact_duration = timeline_clock;
+    plan.track = crate::export::audio::specification(&plan, cancel)?;
     Ok(plan)
 }
 

@@ -1,9 +1,9 @@
 //! Export settings modal. The worker computes eligibility; this module
-//! only presents the immutable output summary and container choices.
+//! requests a fresh plan whenever the selected audio policy changes.
 use eframe::egui;
 use spoolcut::{
     edit::Edit,
-    export::{Container, Settings, Summary},
+    export::{Container, Mode, Settings, Summary},
     process::Result,
 };
 use std::sync::Arc;
@@ -11,12 +11,15 @@ use std::sync::Arc;
 /// User outcome; continuing requires an eligible selected container.
 pub(super) enum ExportAction {
     Cancel,
+    Refresh,
+    Replace,
     Continue(Container),
 }
 
 /// Retains the snapshot across settings and Save As, including pending or
 /// failed capability checks.
 pub(super) struct ExportSettings {
+    pub mode: Mode,
     pub edit: Arc<Edit>,
     options: Option<Result<Settings>>,
     selected: Option<Container>,
@@ -25,6 +28,7 @@ pub(super) struct ExportSettings {
 impl ExportSettings {
     pub fn new(edit: Arc<Edit>) -> Self {
         Self {
+            mode: Mode::Copy,
             edit,
             options: None,
             selected: None,
@@ -40,14 +44,61 @@ impl ExportSettings {
         self.options = Some(result);
     }
 
+    /// Changing the policy invalidates the previous format decision.
+    fn stream_choices(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
+        let previous = self.mode.clone();
+        let mut replace = false;
+        ui.add_enabled_ui(self.options.is_some(), |ui| {
+            for (mode, label) in [
+                (Mode::Copy, "Copy all timeline streams"),
+                (Mode::Video, "Video only · Lossless copy"),
+                (Mode::Audio, "Audio only · Lossless copy"),
+                (
+                    Mode::Encode {
+                        preserve_pitch: false,
+                    },
+                    "Encode audio · pitch follows speed",
+                ),
+                (
+                    Mode::Encode {
+                        preserve_pitch: true,
+                    },
+                    "Encode audio · preserve pitch",
+                ),
+            ] {
+                ui.radio_value(&mut self.mode, mode, label);
+            }
+            replace = ui.button("Replace audio with 24-bit PCM…").clicked();
+        });
+        if replace {
+            return Some(ExportAction::Replace);
+        }
+        if previous != self.mode {
+            return Some(ExportAction::Refresh);
+        }
+        match &self.mode {
+            Mode::Replace(path) => {
+                ui.label(format!("Copy audio from {}", path.display()));
+            }
+            Mode::Encode { .. } => {
+                ui.label("PCM 24-bit · 48 kHz · source channels. Fit each clip to its sample count by trimming or padding the filter tail.");
+            }
+            _ => {}
+        }
+        None
+    }
+
     /// Displays pending, failed or ready states and emits one modal outcome.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<ExportAction> {
         let modal = egui::Modal::new(egui::Id::unique("export-settings")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.heading("Export Settings");
+            if let Some(action) = self.stream_choices(ui) {
+                return Some(action);
+            }
             ui.separator();
             egui::ScrollArea::vertical()
-                .max_height(ctx.content_rect().height() * 0.70)
+                .max_height((ctx.content_rect().height() - 320.).max(80.))
                 .auto_shrink([false, true])
                 .show(ui, |ui| match &self.options {
                     None => {
@@ -76,7 +127,7 @@ impl ExportSettings {
                             }
                         }
                         ui.separator();
-                        output_summary(ui, &settings.summary);
+                        output_summary(ui, &settings.summary, &self.mode);
                     }
                 });
             ui.separator();
@@ -106,24 +157,36 @@ impl ExportSettings {
 }
 
 /// Presents properties from the planned output, not adjustable encoding knobs.
-fn output_summary(ui: &mut egui::Ui, summary: &Summary) {
+fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
     egui::Grid::new("export-summary").show(ui, |ui| {
         let mut row = |name, value: &str| {
             ui.label(name);
             ui.label(value);
             ui.end_row();
         };
-        row(
-            "Resolution",
-            &format!("{} × {}", summary.width, summary.height),
-        );
-        row("Timeline FPS", &summary.rate.to_string());
-        row("Video", &format!("{} · Stream copy", codec(&summary.video)));
+        if *mode != Mode::Audio {
+            row(
+                "Resolution",
+                &format!("{} × {}", summary.width, summary.height),
+            );
+            row("Timeline FPS", &summary.rate.to_string());
+            row(
+                "Video",
+                &format!("{} · Lossless copy", codec(&summary.video)),
+            );
+        }
         let audio = summary.audio.as_deref().map_or_else(
             || "None (video only)".to_owned(),
-            |audio| format!("{} · Stream copy", codec(audio)),
+            |audio| format!("{} · Lossless copy", codec(audio)),
         );
-        row("Audio", &audio);
+        row(
+            "Audio",
+            match mode {
+                Mode::Replace(_) => "PCM 24-bit · Lossless copy",
+                Mode::Encode { .. } => "PCM 24-bit · encode",
+                _ => &audio,
+            },
+        );
         let seconds = summary.duration_us / 1_000_000;
         let micros = summary.duration_us % 1_000_000;
         row("Duration", &format!("{seconds}.{micros:06} s"));
@@ -176,9 +239,11 @@ mod tests {
         let (_, ready) = frame(&ctx, &mut modal, vec![]);
         for label in [
             "Export Settings",
+            "Video only · Lossless copy",
+            "Audio only · Lossless copy",
             "128 × 72",
             "30000/1001",
-            "H.264 (AVC) · Stream copy",
+            "H.264 (AVC) · Lossless copy",
             "None (video only)",
             "0.800800 s",
         ] {
@@ -213,6 +278,15 @@ mod tests {
         );
         assert!(matches!(action, Some(ExportAction::Cancel)));
         assert_eq!(modal.edit.sequence.clips[0].end, 24_000);
+        let (encode, _) = control(&ready, "Encode audio · preserve pitch");
+        let (action, _) = frame(&ctx, &mut modal, vec![click(encode)]);
+        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert_eq!(
+            modal.mode,
+            Mode::Encode {
+                preserve_pitch: true
+            }
+        );
     }
 
     fn frame(

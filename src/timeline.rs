@@ -19,7 +19,7 @@ use spoolcut::{
 use std::{collections::HashMap, sync::Arc};
 
 const RULER_HEIGHT: f32 = 27.0;
-const CLIP_HEIGHT: f32 = 58.0;
+const MIN_TRACK_HEIGHT: f32 = 86.0;
 const MISSING_WIDTH: f64 = 125.0;
 
 /// Drag payload identifies both the source and the widget owning capture.
@@ -87,6 +87,7 @@ pub struct Timeline {
     pub view: View,
     pub animations: bool,
     pub thumbnails: bool,
+    menu_clip: Option<(u64, u64)>,
     drag: Option<Gesture>,
     bin: Option<BinGesture>,
     fit_requested: bool,
@@ -95,6 +96,7 @@ pub struct Timeline {
     motion: HashMap<usize, Motion>,
     motion_scale: f64,
     motion_revision: u64,
+    pub levels: crate::levels::Store,
     thumbnail_store: thumbnails::Store,
 }
 
@@ -104,6 +106,7 @@ impl Default for Timeline {
             view: View::default(),
             animations: true,
             thumbnails: true,
+            menu_clip: None,
             drag: None,
             bin: None,
             fit_requested: false,
@@ -112,6 +115,7 @@ impl Default for Timeline {
             motion: HashMap::new(),
             motion_scale: 0.0,
             motion_revision: 0,
+            levels: Default::default(),
             thumbnail_store: thumbnails::Store::default(),
         }
     }
@@ -119,6 +123,7 @@ impl Default for Timeline {
 
 impl Timeline {
     pub fn shutdown(&mut self) {
+        self.levels.shutdown();
         self.thumbnail_store.shutdown();
     }
 
@@ -195,7 +200,7 @@ impl Timeline {
         editing: bool,
         busy: bool,
     ) {
-        let height = (ui.available_height() - 28.0).clamp(RULER_HEIGHT + CLIP_HEIGHT, 260.0);
+        let height = (ui.available_height() - 28.0).max(RULER_HEIGHT + MIN_TRACK_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             Sense::click_and_drag(),
@@ -301,7 +306,7 @@ impl Timeline {
         if local_capture == Capture::Held
             && response.drag_started_by(primary)
             && let Some(pos) = ui.input(|i| i.pointer.press_origin())
-            && pos.y <= ruler_y + CLIP_HEIGHT
+            && pos.y <= track.bottom()
             && let Some(kind) = self.drag_kind(s, to_x(pos), pos.y < ruler_y)
         {
             if matches!(kind, Drag::Scrub) {
@@ -327,7 +332,7 @@ impl Timeline {
                 manual_scroll = true;
                 self.view.scroll -= f64::from(if scroll.x != 0.0 { scroll.x } else { scroll.y });
             }
-            if pos.y <= ruler_y + CLIP_HEIGHT
+            if pos.y <= track.bottom()
                 && matches!(
                     self.drag_kind(s, to_x(pos), pos.y < ruler_y),
                     Some(Drag::Trim(..))
@@ -440,12 +445,37 @@ impl Timeline {
                 s.seek(player, self.view.time(x), true);
             } else {
                 let index = self.hit(s, x);
+                s.bin_active = false;
                 s.edit.select(index.map(|i| s.edit.sequence.clips[i].id));
                 if let Some(span) = index.and_then(|i| s.spans.get(i)).copied() {
                     s.pause(player);
                     s.seek(player, span.start, false);
                 }
             }
+        }
+
+        // Capture the instance at the secondary click, before the pointer
+        // moves into the menu or playback scrolls the viewport.
+        if response.secondary_clicked() {
+            self.menu_clip = pointer
+                .filter(|p| eligible && !active && track.contains(*p))
+                .and_then(|p| self.hit(s, to_x(p)))
+                .map(|index| (s.revision, s.edit.sequence.clips[index].id));
+        }
+        if let Some((revision, id)) = self.menu_clip
+            && revision == s.revision
+            && editing
+        {
+            response.context_menu(|ui| {
+                if ui.button("Remove").clicked() {
+                    ui.close();
+                    s.bin_active = false;
+                    s.edit.select(Some(id));
+                    let result = s.edit.remove();
+                    s.status.clear();
+                    s.changed(player, result);
+                }
+            });
         }
 
         let proposal_ref = proposal

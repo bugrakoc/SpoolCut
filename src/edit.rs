@@ -48,6 +48,12 @@ impl Source {
         }
     }
 
+    /// Clones share a replacement latch, even for missing media without
+    /// decoded metadata. Relinking always installs a fresh inspection.
+    pub fn same_inspection(&self, other: &Source) -> bool {
+        Arc::ptr_eq(&self.changed, &other.changed)
+    }
+
     /// Observe and latch a replacement at any operation boundary.
     fn file_state(&self) -> FileState {
         if self.changed() {
@@ -227,7 +233,7 @@ impl Sequence {
         Self::speed_at_rate(rate, media)
     }
 
-    /// Rejects unsupported ratios, audio retiming and known codec timing
+    /// Rejects unsupported ratios and known codec timing
     /// restrictions before deriving geometry or accepting an edit.
     fn speed_at_rate(rate: Time, media: &Media) -> Result<Time> {
         let speed = rate
@@ -236,17 +242,13 @@ impl Sequence {
         if !(Time::new(2, 5).unwrap()..=Time::integer(2)).contains(&speed) {
             return Err("Playback ratio is outside the validated 0.4× to 2× range".into());
         }
-        if speed != Time::ONE {
-            if media.audio.is_some() {
-                return Err("Speed changes require a video-only source. Audio remains at its original speed.".into());
-            }
-            if let Some(reason) = media
+        if speed != Time::ONE
+            && let Some(reason) = media
                 .details
                 .as_ref()
                 .and_then(|details| details.retime_problem.as_ref())
-            {
-                return Err(reason.clone());
-            }
+        {
+            return Err(reason.clone());
         }
         Ok(speed)
     }
@@ -348,6 +350,14 @@ impl Sequence {
     }
 }
 
+/// Only removals change bin membership in history. Independent imports
+/// and explicit relinks must survive ordinary timeline undo.
+#[derive(Clone)]
+struct History {
+    sequence: Sequence,
+    removed: Option<(String, Source)>,
+}
+
 /// Editing model owning the source bin, current sequence and bounded undo
 /// history. Media inspection is shared rather than duplicated per snapshot.
 #[derive(Default)]
@@ -355,8 +365,8 @@ pub struct Edit {
     pub sources: BTreeMap<String, Source>,
     pub sequence: Sequence,
     pub clipboard: Option<Clip>,
-    past: Vec<Sequence>,
-    future: Vec<Sequence>,
+    past: Vec<History>,
+    future: Vec<History>,
     next_id: u64,
 }
 
@@ -398,7 +408,14 @@ impl Edit {
             return id.clone();
         }
         let mut id = format!("source-{}", self.id());
-        while self.sources.contains_key(&id) {
+        while self.sources.contains_key(&id)
+            || self.past.iter().any(|entry| {
+                entry
+                    .removed
+                    .as_ref()
+                    .is_some_and(|(removed, _)| removed == &id)
+            })
+        {
             id = format!("source-{}", self.id());
         }
         self.sources.insert(id.clone(), source);
@@ -426,7 +443,10 @@ impl Edit {
         if self.past.len() == HISTORY_LIMIT {
             self.past.remove(0);
         }
-        self.past.push(std::mem::replace(&mut self.sequence, next));
+        self.past.push(History {
+            sequence: std::mem::replace(&mut self.sequence, next),
+            removed: None,
+        });
         self.future.clear();
     }
 
@@ -559,6 +579,60 @@ impl Edit {
             speeds.remove(&id);
         }
         next.selected = None;
+        self.finish_removal(next, cut)
+    }
+
+    /// Count instances by stable bin identity, including unresolved cuts.
+    pub fn instances(&self, source: &str) -> usize {
+        self.sequence
+            .clips
+            .iter()
+            .filter(|c| c.source == source)
+            .count()
+    }
+
+    /// Commit only the approved set size. Validate the entire remainder
+    /// before touching bin membership, history or the clipboard.
+    pub fn remove_source(&mut self, source: &str, expected: usize) -> Result<()> {
+        if !self.sources.contains_key(source) || self.instances(source) != expected {
+            return Err("Media changed. Review the removal again.".into());
+        }
+        let mut next = self.sequence.clone();
+        next.clips.retain(|clip| {
+            if clip.source != source {
+                return true;
+            }
+            if let Some(speeds) = &mut next.legacy_speeds {
+                speeds.remove(&clip.id);
+            }
+            if next.selected == Some(clip.id) {
+                next.selected = None;
+            }
+            false
+        });
+        if expected == 0 {
+            self.finish(next);
+        } else {
+            self.finish_removal(next, false)?;
+        }
+        self.past.last_mut().unwrap().removed = self.detach(source);
+        Ok(())
+    }
+
+    /// Only detach project records. No filesystem operation is involved.
+    fn detach(&mut self, source: &str) -> Option<(String, Source)> {
+        if self
+            .clipboard
+            .as_ref()
+            .is_some_and(|clip| clip.source == source)
+        {
+            self.clipboard = None;
+        }
+        self.sources.remove_entry(source)
+    }
+
+    /// Apply the same recovery and rate rules to single and bulk removal.
+    fn finish_removal(&mut self, mut next: Sequence, cut: bool) -> Result<()> {
         if next.clips.is_empty() {
             next.automatic_rate = None;
         }
@@ -693,19 +767,25 @@ impl Edit {
         Ok(())
     }
 
-    /// Restores a sequence snapshot; it does not restore old source files.
+    /// Restore deleted bin entries alongside their cuts.
     pub fn undo(&mut self) {
-        if let Some(past) = self.past.pop() {
-            self.future
-                .push(std::mem::replace(&mut self.sequence, past));
+        if let Some(mut entry) = self.past.pop() {
+            if let Some((id, source)) = &entry.removed {
+                self.sources.insert(id.clone(), source.clone());
+            }
+            std::mem::swap(&mut self.sequence, &mut entry.sequence);
+            self.future.push(entry);
         }
     }
 
-    /// Restores a forward snapshot, leaving source identity checks to use sites.
+    /// Capture any relink made since undo for the next restoration.
     pub fn redo(&mut self) {
-        if let Some(future) = self.future.pop() {
-            self.past
-                .push(std::mem::replace(&mut self.sequence, future));
+        if let Some(mut entry) = self.future.pop() {
+            std::mem::swap(&mut self.sequence, &mut entry.sequence);
+            if let Some((id, _)) = entry.removed.take() {
+                entry.removed = self.detach(&id);
+            }
+            self.past.push(entry);
         }
     }
 
@@ -736,11 +816,19 @@ impl Edit {
         let mut sequence = self.sequence.clone();
         let mut past = self.past.clone();
         let mut future = self.future.clone();
-        for candidate in std::iter::once(&mut sequence)
-            .chain(&mut past)
-            .chain(&mut future)
-        {
-            candidate.resolve(&updated)?;
+        sequence.resolve(&updated)?;
+        for entry in &mut future {
+            entry.sequence.resolve(&updated)?;
+        }
+        // Walk backwards, restoring the sources that existed at each edit.
+        let mut historical = updated.clone();
+        for entry in past.iter_mut().rev() {
+            if let Some((key, item)) = &entry.removed {
+                let mut item = item.clone();
+                item.refresh();
+                historical.insert(key.clone(), item);
+            }
+            entry.sequence.resolve(&historical)?;
         }
         updated[id].available()?;
         self.sequence = sequence;
@@ -952,6 +1040,43 @@ mod tests {
         (edit, id)
     }
 
+    /// Removing a repeated source is one transaction, even across
+    /// independent imports, clipboard changes and relinks.
+    #[test]
+    fn remove_bin_history() {
+        let (mut edit, id) = example();
+        let other = "other".to_owned();
+        edit.sources
+            .insert(other.clone(), edit.sources[&id].clone());
+        for key in [&id, &other, &id, &other] {
+            edit.insert(key, edit.sequence.clips.len()).unwrap();
+        }
+        edit.trim(1, true, 24).unwrap();
+        edit.select(Some(edit.sequence.clips[0].id));
+        edit.copy().unwrap();
+        let before = edit.sequence.clips.clone();
+        assert!(edit.remove_source(&id, 1).is_err());
+        assert_eq!(edit.sequence.clips, before);
+        edit.remove_source(&id, 2).unwrap();
+        assert_eq!(edit.sequence.clips, [before[1].clone(), before[3].clone()]);
+        assert!(edit.clipboard.is_none() && !edit.sources.contains_key(&id));
+        let spans = edit.sequence.spans(&edit.sources).unwrap();
+        assert_eq!(spans[0].end, spans[1].start);
+        edit.relink(&other, edit.sources[&other].clone()).unwrap();
+        edit.undo();
+        assert_eq!(edit.sequence.clips, before);
+        edit.copy().unwrap();
+        edit.redo();
+        assert!(edit.clipboard.is_none() && !edit.sources.contains_key(&id));
+        edit.undo();
+        edit.remove_source(&other, 2).unwrap();
+        edit.remove_source(&id, 2).unwrap();
+        assert!(edit.sources.is_empty() && edit.sequence.automatic_rate.is_none());
+        edit.undo();
+        edit.undo();
+        assert_eq!(edit.sequence.clips, before);
+    }
+
     #[test]
     fn earlier_trim_preserves_repeated_instance_markers() {
         let (mut edit, id) = example();
@@ -1084,18 +1209,18 @@ mod tests {
     }
 
     #[test]
-    fn audio_retime_and_missing_relink_fail_without_mutating_cuts() {
+    fn audio_retime_and_failed_relink_preserve_cuts() {
         let (mut edit, id) = example();
         let source = edit.sources.get_mut(&id).unwrap();
         Arc::make_mut(source.media.as_mut().unwrap()).audio = Some("aac".into());
         edit.insert(&id, 0).unwrap();
         let selection = edit.selected().unwrap().clone();
-        assert!(edit.set_rate(Some(Time::integer(30))).is_err());
+        edit.set_rate(Some(Time::integer(30))).unwrap();
         let mut missing = edit.sources[&id].clone();
         missing.path = missing.path.with_file_name("missing-mov-test.mov");
         assert!(edit.relink(&id, missing).is_err());
         assert_eq!(edit.selected().unwrap(), &selection);
-        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(24)));
+        assert_eq!(edit.sequence.rate(&edit.sources), Some(Time::integer(30)));
     }
 
     #[test]

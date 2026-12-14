@@ -54,11 +54,16 @@ SpoolCut remembers the confirmed container and defaults to an available
 format when that choice is incompatible with the timeline. The save picker
 uses the chosen extension, and export protects existing files.
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
-support mono or stereo 24-bit PCM. Compatible video-only footage can
+support mono or stereo 24-bit PCM. Compatible footage can
 conform to the timeline rate between 0.4× and 2×, with codec level or
 tier promotion when the selected pictures need it. Export checks the
 staged packet hashes, stream configuration, timeline and audio samples
-before creating a new destination.
+before creating a new destination. Audio stream copy requires native
+speed. For changed speeds choose video only, explicit 48 kHz PCM
+encoding or exact replacement audio. See the [audio options](../README.md#audio-and-stream-selection-in-080-rc1).
+
+Run the audio regression with `python3 tests/stream_copy.py audio --cli target/debug/spoolcut`.
+The fixture generator requires an FFmpeg build with libx264.
 
 ## Command line
 

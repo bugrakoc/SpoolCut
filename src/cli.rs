@@ -12,7 +12,7 @@ use std::{
 // Signal handlers only request cancellation; normal execution performs cleanup.
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
-const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut plan PROJECT.json\n  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov}";
+const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut plan PROJECT.json\n  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov} [--video-only | --audio-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
 
 /// Recognizes console actions that must bypass desktop renderer startup.
 pub fn is_action(action: &str) -> bool {
@@ -120,9 +120,26 @@ fn dispatch(args: &[OsString]) -> Result<()> {
             let value = plan::plan(&edit, &CANCELLED)?;
             print_json(&value)
         }
-        Some("export") if args.len() == 3 => {
+        Some("export") if (3..=5).contains(&args.len()) => {
             let edit = project::open_for_cli(&path(1)?, &CANCELLED)?;
-            let result = export::export(&edit, &path(2)?, &CANCELLED)?;
+            use export::Mode;
+            let mode = match (args.len(), args.get(3).and_then(|s| s.to_str())) {
+                (3, _) => Mode::Copy,
+                (4, Some("--video-only")) => Mode::Video,
+                (4, Some("--audio-only")) => Mode::Audio,
+                (5, Some("--replace")) => Mode::Replace(path(4)?),
+                (4, Some("--encode-pcm")) => Mode::Encode {
+                    preserve_pitch: false,
+                },
+                (4, Some("--encode-pcm-preserve-pitch")) => Mode::Encode {
+                    preserve_pitch: true,
+                },
+                _ => return Err(CLI_USAGE.into()),
+            };
+            let target = path(2)?;
+            let format = export::Container::for_path(&target)
+                .ok_or("Output must have a .mkv, .mp4 or .mov extension")?;
+            let result = export::export_selected(&edit, format, &target, &mode, &CANCELLED)?;
             match result.promotion {
                 Some(value) => print_json(&value),
                 None => Ok(()),

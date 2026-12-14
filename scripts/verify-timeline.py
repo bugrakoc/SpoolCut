@@ -103,16 +103,64 @@ def verify(executable, fixtures, xdotool):
             # Observe displacement before button release, independently of
             # the subsequent persisted edit assertions.
             def assert_live(before):
-                assert pixels(8, 568, 1080, 52) != before, "the held edit did not change the timeline"
+                assert pixels(8, 486, 1080, 52) != before, "the held edit did not change the timeline"
 
             command("windowsize", window, 1100, 675)
             command("windowmove", window, 25, 25)
             command("windowfocus", window)
-            eventually(lambda: len(set(pixels(24, 592, 426, 16))) > 100, "visible video thumbnails")
+            eventually(lambda: len(set(pixels(24, 507, 426, 16))) > 100, "visible video thumbnails")
             print("PASS visible video thumbnails", flush=True)
 
+            def click(point, button=1):
+                move(point)
+                command("click", button)
+                time.sleep(0.25)
+
+            def sources():
+                return set(json.loads(project.read_text(encoding="utf-8"))["sources"])
+
+            # Keep a different instance selected before using the context
+            # menu. Verify the right-clicked cut disappeared from disk JSON.
+            click((600, 590))
+            click((220, 550), 3)
+            click((250, 566))
+            check(initial[1:], "context menu removes the targeted instance")
+            undo()
+            click((600, 590))
+            command("key", "Delete")
+            check([initial[0], initial[2]], "timeline Delete removes one clip")
+            undo()
+
+            # A bin selection must supersede the previous timeline target.
+            click((600, 590))
+            click((60, 107))
+            command("key", "Delete")
+            time.sleep(0.35)
+            command("key", "Escape")
+            time.sleep(0.25)
+            check(initial, "cancel referenced media removal")
+            command("key", "Delete")
+            time.sleep(0.35)
+            click((450, 387))
+            check([initial[1]], "confirm removal of repeated media")
+            assert sources() == {"b", "missing", "pcm"} and source_a.is_file()
+            undo()
+            assert "a" in sources()
+            command("key", "ctrl+y")
+            time.sleep(0.25)
+            check([initial[1]], "redo removes bin record and all its cuts")
+            assert "a" not in sources()
+            undo()
+
+            click((60, 166), 3)
+            click((96, 182))
+            check(initial, "unused missing source needs no confirmation")
+            assert "missing" not in sources()
+            undo()
+            assert "missing" in sources()
+
             reordered = initial[1:] + initial[:1]
-            before = pixels(8, 568, 1080, 52)
+            before = pixels(8, 486, 1080, 52)
             begin((230, 594), (1009, 594))
             assert_live(before)
             release()
@@ -127,7 +175,7 @@ def verify(executable, fixtures, xdotool):
                 ((467, 595), (325, 595), {"out_pts": 48000}),
                 ((12, 595), (165, 595), {"in_pts": 24000}),
             ]:
-                before = pixels(8, 568, 1080, 52)
+                before = pixels(8, 486, 1080, 52)
                 begin(origin, target)
                 assert_live(before)
                 release()
@@ -144,7 +192,7 @@ def verify(executable, fixtures, xdotool):
             check(trimmed, "cancelled reorder preserves redo")
             undo()
 
-            before = pixels(8, 568, 1080, 52)
+            before = pixels(8, 486, 1080, 52)
             begin((55, 137), (449, 595))
             assert_live(before)
             release()
@@ -162,7 +210,7 @@ def verify(executable, fixtures, xdotool):
             check(initial, "Escape cancels bin gesture")
 
             begin((230, 594), (465, 594))
-            move((465, 491))
+            move((465, 410))
             release()
             check(initial, "outside release cancels reorder")
 
@@ -177,12 +225,12 @@ def verify(executable, fixtures, xdotool):
             release()
             check(initial, "focus loss cancels held edit")
 
-            move((142, 522))
+            move((142, 439))
             command("click", 1)
             time.sleep(0.25)
-            ruler = pixels(10, 541, 490, 16)
+            ruler = pixels(10, 456, 490, 16)
             begin((330, 594), (1088, 594))
-            eventually(lambda: pixels(10, 541, 490, 16) != ruler, "edge scroll moves the ruler")
+            eventually(lambda: pixels(10, 456, 490, 16) != ruler, "edge scroll moves the ruler")
             time.sleep(0.8)
             release()
             check(reordered, "edge autoscroll tracks the pointer at fixed zoom")
@@ -190,7 +238,8 @@ def verify(executable, fixtures, xdotool):
             # Replace a timeline source without making the path disappear.
             # A native play request must no longer display cached media.
             def blank_preview():
-                return all(pixel & 0xFFFFFF == 0 for pixel in pixels(330, 105, 240, 140))
+                # Stay above the centered recovery text in the shorter preview.
+                return all(pixel & 0xFFFFFF == 0 for pixel in pixels(395, 105, 240, 90))
 
             eventually(lambda: not blank_preview(), "preview visible before replacement")
             original = scratch / "original.mp4"

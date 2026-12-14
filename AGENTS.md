@@ -11,8 +11,10 @@
   passed. See the [stable release notes](docs/RELEASE_NOTES_0.7.0.md).
   Preserve accepted deferrals and historical qualification limits.
   The 0.7.0 milestone is closed; 0.7.1 is conditional on stabilization
-  needs, and 0.8.0 is the next planned feature milestone.
-  Do not start either without maintainer authorization.
+  needs. The maintainer authorized stable 0.8.0 release preparation on
+  2026-12-14. See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md).
+  Do not claim publication before verification or start 0.9.0 without
+  separate maintainer authorization.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active

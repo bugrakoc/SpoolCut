@@ -3,13 +3,18 @@
 <img src="assets/io.github.bugrakoc.SpoolCut.png" alt="SpoolCut icon" width="96" height="96">
 
 SpoolCut is a free, open-source desktop editor for trimming and joining
-compatible video. It copies the compressed video and audio from your
-recordings, so export avoids re-encoding time and generation loss.
+compatible video. SpoolCut copies compressed video throughout export.
+It copies audio by default and offers explicit audio encoding for speed changes.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
 **Latest stable release: [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)** (2026-12-11).
 Available for Linux x86-64 and Windows 11 x86-64.
+
+This checkout contains the **0.8.0 release preparation**, based on rc.2.
+See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md) and
+[candidate test report](docs/0.8.0-rc.2-QUALIFICATION.md).
+The download links below remain on the published stable release until 0.8.0 is published.
 
 ## Features
 
@@ -21,7 +26,7 @@ Available for Linux x86-64 and Windows 11 x86-64.
 - Lossless trimming and joining of compatible H.264 and HEVC footage,
   including supported AAC-LC and 24-bit little-endian PCM audio.
 - Automatic or fixed timeline frame rate, verified CFR/VFR timing and
-  eligible video-only speed changes from 0.4× to 2× without re-encoding.
+  eligible speed changes from 0.4× to 2× with original video packets.
 - Export Settings with a resolution, frame rate, codec and duration summary,
   plus compatible MKV, MP4 and MOV choices and reasons for disabled formats.
 - JSON project files, undo/redo, timeline clipboard shortcuts, source
@@ -145,7 +150,7 @@ timeline resets automatic selection and keeps a manual selection.
 Changing the rate of a populated timeline requires confirmation and can
 be undone. The original source cuts are preserved.
 
-Compatible video-only footage can conform to the timeline at an exact
+Compatible footage can conform to the timeline at an exact
 speed from 0.4× to 2×, inclusive. A 60 fps clip plays at 0.4× on a 24 fps
 timeline, and a 25 fps clip plays at 1.2× on a 30 fps timeline.
 Retimed clips show both nominal rates and their speed. The tooltip gives
@@ -153,16 +158,54 @@ the exact fractions. Compatible VFR and short boundary intervals scale
 with the playback speed and produce variable-timing output. Export can raise the codec level or HEVC tier when the selected
 pictures and their output timing fit the new limits. Compressed pictures
 stay byte-identical. A promotion can raise playback-device requirements.
-Footage with
-audio stays at its original speed and must match the timeline's nominal
-rate. See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
+See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
+
+### Audio and stream selection in 0.8.0
+
+Use **Import** beside **Media Bin** or press Ctrl+O. The timeline shows
+source peaks at the edited speed. The meters display input levels at the
+playhead in dBFS before monitor gain. The waveform and meters share a
+background cache. Long views can show partial detail while loading.
+Drag the top edge of the timeline to enlarge the waveform below the
+thumbnails. The speed appears first in each clip label.
+
+Click a bin entry to highlight its timeline instances. **Delete** in the
+bin removes the project entry and asks for confirmation if any clips
+refer to it. On the timeline, **Delete** or right-click → **Remove**
+removes only that clip. You can undo either action. Original files stay
+on disk. **File → Exit** and window close prompt before discarding edits.
+
+**Export Settings** starts in copy mode each time. Choose one option per export.
+
+| Selection | CLI option | Output |
+| --- | --- | --- |
+| Copy timeline streams | Default | Native-speed audio or video without audio |
+| Video only | `--video-only` | Original pictures in MKV, MOV or MP4 |
+| Audio only | `--audio-only` | Native-speed AAC-LC in MKV, MOV or MP4, or PCM in MKV or MOV |
+| Encode audio, pitch follows speed | `--encode-pcm` | Video and 48 kHz 24-bit PCM in MKV or MOV |
+| Encode audio, preserve pitch | `--encode-pcm-preserve-pitch` | Same format with tempo processing |
+| Replace audio | `--replace PATH` | Video and exact-length 24-bit PCM in MKV or MOV |
+
+To change speed with source audio, select an encoding option. SpoolCut
+retains mono or stereo channels and fits each filter tail to the clip sample
+count by trimming or padding. Pitch preservation uses FFmpeg's atempo filter.
+The other mode resamples at the playback ratio. Project files store the
+timeline rate and original cuts. Export choices apply only to the current
+export. Preview continues to use the original source audio.
+
+For replacement, supply one audio-only file such as a WAV with signed
+24-bit little-endian PCM, mono or stereo, at 8–192 kHz. Its first sample
+must be at zero and its sample count must equal the edited duration times
+the sample rate exactly. Correct any mismatch in your audio editor.
+SpoolCut verifies sample bytes and does not stretch or fit replacement audio.
+Allow extra temporary disk space for uncompressed audio.
 
 ## Current limitations
 
 SpoolCut is designed for compatible footage, not general-purpose transcoding
 or multitrack editing. Source In/Out selection before insertion is not yet
 available; some sources with safe subintervals may therefore be rejected.
-Audio retiming is not supported. Projects containing new recovery fields may
+Projects containing new recovery fields may
 not open in older versions. Physical Windows hardware, legacy GPUs, broad
 real-camera VFR and mixed-DPI coverage remain limited.
 See the [compatibility matrix](docs/COMPATIBILITY.md) and
@@ -179,6 +222,8 @@ spoolcut inspect camera-a.mp4
 spoolcut inspect camera-b.mkv
 spoolcut plan timeline.spoolcut.json
 spoolcut export timeline.spoolcut.json output.mkv
+spoolcut export timeline.spoolcut.json retimed.mov --encode-pcm-preserve-pitch
+spoolcut export timeline.spoolcut.json mastered.mkv --replace mix.wav
 ```
 
 A project stores the timeline rate as a rational value and each clip's

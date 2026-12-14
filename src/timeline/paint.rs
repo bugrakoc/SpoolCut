@@ -1,6 +1,6 @@
 //! Timeline painting of committed or proposed geometry. Pixel animation and
 //! thumbnails are presentation-only; exact cuts stay in the editing model.
-use super::{CLIP_HEIGHT, MISSING_WIDTH, RULER_HEIGHT, Timeline, handle_width};
+use super::{MISSING_WIDTH, RULER_HEIGHT, Timeline, handle_width};
 use crate::{
     app::filename,
     magnetic::{Layout, Proposal},
@@ -14,6 +14,9 @@ use spoolcut::{
     timing::Time,
 };
 use std::{borrow::Cow, ops::Range};
+
+// rc.1 used a 53-point clip with 21 points for text and 2 for padding.
+const THUMB_BOTTOM: f32 = 51.;
 
 const MOTION_SECONDS: f64 = 0.12;
 
@@ -284,15 +287,11 @@ impl Timeline {
             let x = track.left() + self.view.x(edge) as f32;
             let guide_x = track.left() + self.view.x(guide) as f32;
             let snap = Color32::from_rgb(109, 211, 170);
-            paint.vline(
-                x,
-                track.top()..=(track.top() + CLIP_HEIGHT + 2.0),
-                Stroke::new(2.0, snap),
-            );
+            paint.vline(x, track.top()..=track.bottom(), Stroke::new(2.0, snap));
             if left && (guide_x - x).abs() > 2.0 {
                 paint.vline(
                     guide_x,
-                    track.top()..=(track.top() + CLIP_HEIGHT + 2.0),
+                    track.top()..=track.bottom(),
                     Stroke::new(1.0, snap),
                 );
             }
@@ -370,7 +369,7 @@ impl Timeline {
                     ),
                     egui::pos2(
                         track.left() + (left + (tile + 1) as f64 * width) as f32,
-                        bounds.bottom() - 2.0,
+                        bounds.top() + THUMB_BOTTOM,
                     ),
                 );
                 out.push(Tile {
@@ -385,7 +384,7 @@ impl Timeline {
     }
 
     fn paint_picture(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         paint: &egui::Painter,
         s: &Session,
@@ -438,7 +437,7 @@ impl Timeline {
         if !unavailable && self.thumbnails {
             let strip = Rect::from_min_max(
                 bounds.left_top() + egui::vec2(1.0, 21.0),
-                bounds.right_bottom() - egui::vec2(1.0, 2.0),
+                bounds.right_top() + egui::vec2(-1.0, THUMB_BOTTOM),
             );
             for tile in tiles.iter().filter(|tile| tile.rect.intersects(visible)) {
                 let tile_paint = clipped
@@ -460,26 +459,99 @@ impl Timeline {
                 }
             }
         }
+        if !unavailable
+            && let Some(span) = span
+            && let Some(media) = source.media.as_ref()
+            && media.audio_channels().is_some()
+        {
+            let strip = Rect::from_min_max(
+                egui::pos2(
+                    visible.left(),
+                    bounds.top()
+                        + if self.thumbnails {
+                            THUMB_BOTTOM + 2.
+                        } else {
+                            21.
+                        },
+                ),
+                egui::pos2(visible.right(), bounds.bottom() - 2.),
+            );
+            let y = strip.center().y;
+            clipped.rect_filled(strip, 0., Color32::from_black_alpha(165));
+            // Use world-space doubles even when a zoomed clip is much
+            // wider than the viewport. The cut clock includes CFR retiming.
+            let left = self.view.x(span.start) + offset;
+            let at = |x: i32| {
+                let seconds =
+                    (f64::from(x) - f64::from(paint.clip_rect().left()) - left) / self.view.scale;
+                waveform_time(clip, span, media, seconds)
+            };
+            let first = visible.left().floor() as i32;
+            let mut from = at(first);
+            for x in first..visible.right().ceil() as i32 {
+                let to = at(x + 1);
+                if let (Some(start), Some(end)) = (from, to)
+                    && let Some([l, r]) = self.levels.range(ui.ctx(), source, start, end)
+                {
+                    let h = (strip.height() * 0.5 - 1.) * l.max(r).min(1.).sqrt();
+                    clipped.vline(
+                        x as f32 + 0.5,
+                        y - h..=y + h,
+                        Stroke::new(1., Color32::LIGHT_GREEN),
+                    );
+                }
+                from = to;
+            }
+        }
+        if s.bin_active && s.selected_source.as_ref() == Some(&clip.source) {
+            let related = if ui.visuals().dark_mode {
+                Color32::from_rgb(255, 203, 92)
+            } else {
+                Color32::from_rgb(139, 74, 0)
+            };
+            clipped.hline(
+                visible.x_range(),
+                bounds.top() + 1.5,
+                Stroke::new(3., related),
+            );
+        }
         if visible.width() > 30.0 {
             let name = filename(&source.path);
             let label = if source.changed() {
                 format!("{name}  [Changed]")
             } else if unavailable {
                 format!("{name}  [Missing]")
-            } else if let Some(span) = span {
-                format!("{name}   {:.2}×", span.speed.seconds())
             } else {
                 name
             };
-            clipped
-                .with_clip_rect(visible.shrink2(egui::vec2(4.0, 0.0)))
-                .text(
-                    visible.left_top() + egui::vec2(8.0, 4.0),
-                    Align2::LEFT_TOP,
-                    label,
-                    FontId::proportional(13.0),
-                    ui.visuals().text_color(),
+            let text = clipped.with_clip_rect(visible.shrink2(egui::vec2(4.0, 0.0)));
+            let mut pos = visible.left_top() + egui::vec2(8.0, 4.0);
+            let font = FontId::proportional(13.);
+            let normal = ui.visuals().text_color();
+            if let Some(span) = span {
+                let changed = span.speed != Time::ONE;
+                let tint = if !changed {
+                    normal
+                } else if ui.visuals().dark_mode {
+                    Color32::from_rgb(255, 226, 122)
+                } else {
+                    Color32::from_rgb(100, 38, 0)
+                };
+                let speed = text.layout_no_wrap(
+                    format!("{:.2}x", span.speed.seconds()),
+                    font.clone(),
+                    tint,
                 );
+                // egui's default proportional family has no bold face.
+                // Overstrike just the speed, keeping filename weight unchanged.
+                if changed {
+                    text.galley(pos + egui::vec2(0.65, 0.), speed.clone(), tint);
+                }
+                let width = speed.size().x;
+                text.galley(pos, speed, tint);
+                pos.x += width + 5.;
+            }
+            text.text(pos, Align2::LEFT_TOP, label, font, normal);
         }
         if let (Some(span), Ok(media)) = (span, source.cached_media()) {
             let mut view = self.view;
@@ -577,6 +649,21 @@ pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
     }
 }
 
+/// Map visible pixel edges through the same rational clock as seeking.
+/// Clamp to exact cuts before rounding interior offsets to microseconds.
+fn waveform_time(clip: &Clip, span: Span, media: &Media, seconds: f64) -> Option<f64> {
+    let tick = if seconds <= 0. {
+        Time::integer(clip.start)
+    } else if seconds >= span.end.checked_sub(span.start)?.seconds() {
+        Time::integer(clip.end)
+    } else {
+        let offset = Time::new((seconds * 1_000_000.).round() as i64, 1_000_000)?;
+        edit::source_ticks_at(clip, span, media, span.start.checked_add(offset)?)?
+            .clamp(Time::integer(clip.start), Time::integer(clip.end))
+    };
+    Some(tick.seconds() * media.base.seconds())
+}
+
 /// Converts a span into unscrolled world pixel bounds.
 fn world_bounds(view: View, span: Span) -> [f64; 2] {
     [
@@ -593,7 +680,7 @@ fn clip_rect(track: Rect, view: View, world: [f64; 2]) -> Rect {
         ),
         egui::pos2(
             track.left() + (world[1] - view.scroll) as f32,
-            track.top() + CLIP_HEIGHT,
+            track.bottom() - 2.,
         ),
     )
 }
@@ -676,6 +763,12 @@ mod tests {
             scroll: 500.0,
             width: 120.0,
         };
+        // An interior pixel of this 2x trimmed clip must map to source
+        // time, independent of its nonzero position on the timeline.
+        for (offset, tick) in [(-1., 4000.), (0.25, 16000.), (1., 48000.)] {
+            let seconds = waveform_time(&clip, span, &media, offset).unwrap();
+            assert!((seconds - tick / 24000.).abs() < 1e-9);
+        }
         let marks: Vec<_> = boundary_marks(&clip, span, &media, view).collect();
         let expected =
             [12000, 24000].map(|pts| view.x(edit::timeline_at(&clip, span, &media, pts).unwrap()));

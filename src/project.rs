@@ -548,6 +548,20 @@ mod tests {
 
         write(vec![entry("short", 24000)]);
         let mut edit = open(&project, &cancel).unwrap();
+        // Persist the rate and exact source cuts, never encoding consent.
+        edit.set_rate(Some(Time::integer(30))).unwrap();
+        let retimed = project.with_file_name("retimed.json");
+        save(&retimed, &edit).unwrap();
+        let restored = open(&retimed, &cancel).unwrap();
+        assert_eq!(restored.sequence.manual_rate, Some(Time::integer(30)));
+        assert_eq!(restored.sequence.clips, edit.sequence.clips);
+        assert!(
+            crate::export::settings(&restored, &cancel)
+                .err()
+                .unwrap()
+                .contains("Stream copy")
+        );
+        edit.undo();
         let clips = edit.sequence.clips.clone();
         let mut invalid = clips[0].clone();
         invalid.end = 72000;
@@ -604,6 +618,33 @@ mod tests {
                 .contains("\"missing clip.mp4\"")
         );
         assert_eq!(std::fs::read_to_string(original).unwrap(), json);
+    }
+
+    /// A missing source has no inspection. Removing it must still release
+    /// every reference and preserve IDs if imports occur before undo.
+    #[test]
+    fn missing_source_removal_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("missing.json");
+        let cancel = AtomicBool::new(false);
+        std::fs::write(&file, r#"{"timeline_fps":{"mode":"manual","rate":"24/1"},"sources":{"source-3":"missing.mp4","other":"other.mp4"},"clips":[{"source":"source-3","in_pts":0,"out_pts":24000},{"source":"source-3","in_pts":24000,"out_pts":48000}]}"#).unwrap();
+        let mut edit = open(&file, &cancel).unwrap();
+        let before = edit.sequence.clips.clone();
+        edit.remove_source("source-3", 2).unwrap();
+        let new = edit.import(Source::new(dir.path().join("new.mp4"), None, None));
+        assert_ne!(new, "source-3");
+        edit.undo();
+        assert!(edit.sources.contains_key(&new));
+        assert_eq!(edit.sequence.clips, before);
+        edit.redo();
+        edit.remove_source("other", 0).unwrap();
+        replace(&file, &edit).unwrap();
+        let reopened = open(&file, &cancel).unwrap();
+        assert_eq!(reopened.sources.len(), 1);
+        assert!(reopened.sources.contains_key(&new));
+        assert!(reopened.sequence.clips.is_empty());
+        edit.undo();
+        assert!(edit.sources.contains_key("other"));
     }
 
     #[test]

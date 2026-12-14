@@ -53,6 +53,8 @@ pub struct Session {
     pub position: Time,
     pub playing: bool,
     pub spans: Vec<Span>,
+    /// The bin can retain a preview source while the timeline owns Delete.
+    pub bin_active: bool,
     pub selected_source: Option<String>,
     pub status: String,
     pub has_frame: bool,
@@ -84,6 +86,24 @@ impl Session {
         )
     }
 
+    /// Resolve either preview mode to the absolute source audio clock.
+    pub fn audio_position(&self) -> Option<(&edit::Source, f64)> {
+        if let Some(clock) = &self.source_clock {
+            let source = self.edit.sources.get(&clock.id)?;
+            let media = source.media.as_ref()?;
+            return Some((
+                source,
+                clock.position.seconds() + media.base.seconds() * media.start as f64,
+            ));
+        }
+        let (index, _) = self.at(self.position)?;
+        let clip = &self.edit.sequence.clips[index];
+        let source = self.edit.sources.get(&clip.source)?;
+        let media = source.media.as_ref()?;
+        let tick = edit::source_ticks_at(clip, self.spans[index], media, self.position)?;
+        Some((source, tick.seconds() * media.base.seconds()))
+    }
+
     pub fn can_render(&self) -> bool {
         // Give libmpv its target during the initial load. Waiting for
         // PlaybackRestarted before consuming any render work delays the first
@@ -105,6 +125,7 @@ impl Session {
     pub fn replace(&mut self, player: &Player, edit: Edit) {
         self.stop(player);
         self.edit = edit;
+        self.bin_active = false;
         self.selected_source = self.edit.sources.keys().next().cloned();
         self.position = Time::ZERO;
         self.changed(player, Ok(()));
@@ -128,6 +149,17 @@ impl Session {
     /// Unresolved sources or incompatible recovery cuts clear geometry rather
     /// than silently skipping clips.
     fn rebuild(&mut self, player: &Player) {
+        if self
+            .selected_source
+            .as_ref()
+            .is_some_and(|id| !self.edit.sources.contains_key(id))
+        {
+            self.selected_source = None;
+            self.bin_active = false;
+        }
+        if self.edit.sequence.selected.is_some() {
+            self.bin_active = false;
+        }
         self.revision = self.revision.wrapping_add(1);
         self.stop(player);
         self.recovery_problem = None;

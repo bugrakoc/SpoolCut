@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
 SpoolCut is a GPLv3 desktop and command-line editor for cutting and joining
-compatible media without re-encoding. The current implementation uses Rust,
+compatible media without video re-encoding. The current implementation uses Rust,
 egui, libmpv and FFmpeg/FFprobe. The C++/Qt 0.6.0 reference is preserved on
 [`cpp-qt`](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt) and `v0.6.0`. Linux x86-64 and Windows 11
 x86-64 are first-class platforms. Keep the shared core portable.
@@ -699,50 +699,164 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.8.0 — Audio capabilities
 
-- [ ] Support explicit audio-only re-encoding for speed changes, with
+**Status: Stable release preparation authorized on 2026-12-14; not yet published.**
+The release is based on rc.2 at `948e7a9aef4e0c59092c0837c50c4f5f432909f4`.
+See the [release notes and qualification limits](docs/RELEASE_NOTES_0.8.0.md),
+[rc.2 checks](docs/0.8.0-rc.2-QUALIFICATION.md) and [rc.1 evidence](docs/0.8.0-rc.1-QUALIFICATION.md).
+Hosted Linux and Windows qualification passed for rc.2; the separate
+Windows clipboard/Import/Delete probe passed. Retain unchecked native
+coverage and the independent review as outstanding; do not infer passage
+from authorization to release. The four maintainer UI findings are deferred to 0.9.0.
+
+- [x] Support explicit audio-only re-encoding for speed changes, with
   optional pitch preservation. Retain the existing lossless video
   retiming safety envelope. Make audio encoding, output codec and settings
   explicit to the user; never silently re-encode audio. Video remains
   stream-copy-only throughout.
-- [ ] Support external compatible audio replacement for the edited
+- [x] Support external compatible audio replacement for the edited
   sequence, including externally processed WAV within the supported
   PCM scope. Validate stream/container compatibility, alignment, exact
   duration and sample/packet coverage; preserve original compressed
   video. Report mismatches and require an explicit correction rather
   than silently stretching, padding, truncating or transcoding audio.
-- [ ] Support video-only and audio-only exports from the edited timeline.
+- [x] Support video-only and audio-only exports from the edited timeline.
   Determine available containers from the selected streams and verified
   muxer capabilities. Keep existing cut semantics and verify retained
   stream payloads, timing and safe publication. Explain missing audio
   or other unsupported output choices.
-- [ ] Add timeline audio waveforms using asynchronous, bounded generation
+- [x] Add timeline audio waveforms using asynchronous, bounded generation
   and caching; map samples to the visible clip interval and retimed
   coordinates accurately. Reuse data safely and invalidate stale results
   on source replacement/relink. Keep preview and interaction responsive.
-- [ ] Add compact audio level meters to the existing playback UI, with
+- [x] Add compact audio level meters to the existing playback UI, with
   appropriate channel indication and no effect on exported audio.
 - [ ] Qualify supported audio operations with positive and negative
   fixtures, timing/alignment checks, sample and packet identity for
   stream-copy paths, explicit audio encoding checks where authorized,
   playback and project persistence, and full video lossless regressions.
 
-- [ ] L-02: Strengthen independent regression and runtime verification of
+- [x] L-02: Strengthen independent regression and runtime verification of
   per-sample presentation durations in stream-copy exports, respecting
   valid container-specific timing representations and quantization.
   Retain packet identity, PTS/DTS, aggregate duration and safe-publication
   checks. Lightweight duration assertions may be added during 0.7.0-rc.2
   qualification; any demonstrated lossless correctness defect must be
   resolved before stable 0.7.0.
-- [ ] L-03: Improve deterministic export preflight for the supported
+- [x] L-03: Improve deterministic export preflight for the supported
   stream selections, codecs and containers using shared planner and
   muxer capability checks. Report predictable incompatibilities early
   without trial exports or promising successful execution. Retain
   execution-time verification and safe publication. The comprehensive
   export preflight and dialog overhaul remain scheduled for 0.12.0.
 
-- [ ] Remove the redundant Import button from the top toolbar. Keep the
+- [x] Remove the redundant Import button from the top toolbar. Keep the
   Import button beside the Media bin heading and preserve its existing
   import behavior. Verify the remaining button works on Linux and Windows.
+
+
+### 0.8.0-rc.2 — Maintainer feedback and UI corrections
+
+The maintainer scheduled these corrections after testing rc.1.
+Implementation is complete for candidate testing. Hosted qualification
+passed; the maintainer authorized stable release preparation. Remaining
+native coverage and independent review are recorded in the release notes.
+
+- [x] Separate waveforms from thumbnails in timeline clips. Increase the
+  default clip height to provide a dedicated waveform area below the
+  thumbnails; never overlay the thumbnails or clip label. Dynamically
+  adjust clip height when the timeline panel is resized, subject to a
+  usable minimum. Keep thumbnail size unchanged rather than stretching
+  thumbnails to fill taller clips; give the extra vertical space to the
+  waveform and scale its amplitude to the available height. Preserve
+  timeline hit-testing, selection, trim handles, drag behavior and
+  horizontal time mapping.
+- [x] Prefer proper waveform redrawing from existing cached source peak
+  data at the current viewport width, zoom and waveform height. Reuse
+  the rc.1 bounded asynchronous peak cache across resize, zoom, split
+  and repeated instances; aggregate cached peaks when zoomed out where
+  appropriate. Preserve accurate source-cut and retimed coordinates,
+  stale-result rejection and source invalidation. Do not decode audio
+  again solely because the view dimensions or zoom changed; obtain
+  missing data through the existing bounded asynchronous path.
+  Keep visible-area drawing lightweight. Use ordinary interactive
+  development checks on the existing development machine as the
+  decision criterion: if redrawing during zoom and resize is responsive,
+  retain proper redrawing; if it is too slow, reuse and scale cached
+  waveform geometry instead. Measure or profile resize/zoom performance
+  during development and qualification as useful, including longer
+  timelines. Choose the rendering approach during development and ship
+  it consistently; do not add an end-user benchmarking engine, hardware
+  classification or automatic performance-based rendering-mode selection.
+  Avoid unnecessary optimization and cache complexity.
+- [x] In Export Settings, change the user-facing "Stream copy" wording
+  for video-only and audio-only export options to "Lossless copy".
+  This is a label change only; preserve existing stream-copy behavior,
+  capability checks, explicit audio encoding consent and verification.
+- [x] Put the clip speed before the filename in timeline clip labels
+  (e.g. "1.25x filename"). Use bold text and a distinct, readable
+  theme-compatible color for the speed alone when it differs from
+  1.00x; retain ordinary styling for 1.00x and the filename. Determine
+  native speed from the actual rate, not rounded display text.
+- [x] Add "Exit" to the File menu, using the existing window-close
+  lifecycle and unsaved-project safeguards rather than bypassing them.
+- [x] Add media-bin removal and make Delete target the actively selected
+  editing surface. Clicking a media-bin entry must not leave a prior
+  timeline selection as the Delete target. Delete on a selected bin
+  entry removes that source from the project, subject to the
+  confirmation rule below; Delete on a selected timeline clip removes
+  only that timeline instance. Preserve text-field and modal keyboard
+  behavior. Add a timeline-clip context menu with "Remove", acting on
+  the right-clicked instance rather than an unrelated selection.
+- [x] For an unused media-bin source, show "Remove from media bin" in
+  its context menu and remove it without a confirmation dialog. For a
+  referenced source, show "Remove 1 instance from Timeline" or
+  "Remove X instances from Timeline", using its actual current count.
+  Both the context-menu action and Delete must require explicit approval
+  before removing a referenced source. Use a clear confirmation such as
+  "Remove this media from the media bin and its X instances from the
+  timeline?" (with singular/plural agreement), with Cancel and Remove
+  buttons. Cancel leaves the project unchanged. Confirm removes every
+  timeline instance of that source and then the bin entry as one atomic,
+  undoable project edit, preserving other sources, exact retained cuts,
+  contiguous timeline geometry and consistent selection/playback state.
+  Revalidate the source identity and count at confirmation; never leave
+  dangling references. Removal affects project entries only, never the
+  original media file on disk.
+- [x] Highlight every timeline instance of the selected media-bin source,
+  including repeated and trimmed instances, with a visual treatment
+  distinguishable from active timeline selection. Update/clear the
+  highlights when selection or project state changes. Related-instance
+  highlighting must not make timeline clips Delete targets.
+- [x] Add small, flat monochrome icons to the left of the existing
+  Open..., Save, Undo, Redo, Export... and Import... button labels.
+  Retain text, actions, shortcuts, disabled states and existing toolbar
+  placement (Import remains beside Media Bin only). Use consistent,
+  theme-aware icon size/stroke and avoid new heavy dependencies,
+  emoji or decorative color.
+- [ ] Qualify rc.2 on Linux and Windows: waveform separation, dynamic
+  heights, waveform redraw/scale behavior during zoom and resize, trimmed and
+  retimed waveform alignment, native/non-native speed label styling,
+  lossless-copy wording, Exit and unsaved changes, button icons and
+  import behavior, focus-safe Delete, context-menu targeting, unused
+  source removal, singular/plural confirmation counts, cancellation,
+  confirmed removal of repeated instances, highlighting, undo/redo and
+  save/reopen. Test missing/relinked sources and playback state after
+  removal, and retain all rc.1 outstanding qualification requirements
+  and applicable lossless export regressions. Do not publish without
+  explicit maintainer acceptance.
+
+### Stable release preparation
+
+- [x] Record maintainer authorization to release 0.8.0 on 2026-12-14 and
+  defer the four nonblocking UI findings to 0.9.0.
+- [ ] Complete independent review and disposition of remaining qualification
+  limitations before publication.
+- [ ] Set stable version metadata and prepare the integrated release revision;
+  run Linux and Windows builds and packaged regression checks against it.
+- [ ] Verify the four package and corresponding-source checksums, embedded
+  source revisions, and applicable stable-package smoke tests.
+- [ ] Tag and publish the verified 0.8.0 assets and matching source archives;
+  finalize publication records and download links only after publication.
 
 ## 0.9.0 — Editing productivity
 
