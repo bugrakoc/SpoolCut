@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 — release preparation
+## 0.8.0 — 2026-12-15
 
 - Explicit opt-in audio encoding for retiming, with optional pitch preservation;
   video remains stream-copy-only.
@@ -11,8 +11,7 @@
 - Focus-aware Delete, context-menu removal, undoable removal of referenced media
   and related-instance highlighting; original files are never deleted.
 
-Based on 0.8.0-rc.2. Stable publication is pending final qualification and
-verified packages. See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md).
+Published as [v0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0) from the maintainer-approved rc.2 implementation. See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md).
 
 ## 0.7.0 — 2026-12-11
 

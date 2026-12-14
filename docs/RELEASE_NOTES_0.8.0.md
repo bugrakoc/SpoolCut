@@ -1,9 +1,6 @@
-# SpoolCut 0.8.0 — release preparation
+# SpoolCut 0.8.0 — Audio capabilities
 
-Publication is pending. The maintainer authorized release on 2026-12-14
-after testing rc.2. The application implementation is unchanged from
-`948e7a9aef4e0c59092c0837c50c4f5f432909f4`; stable preparation changes
-version metadata and documentation only.
+Published on 2026-12-15 as [v0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0).
 
 ## What's new
 
@@ -21,8 +18,23 @@ version metadata and documentation only.
   for referenced media removal, undo/redo and related-instance highlighting.
   These edit the project, never the original files on disk.
 
+## Download and run
+
+Use the Linux x86-64 AppImage or the Windows 11 x86-64 portable ZIP below.
+Make the AppImage executable. Use `--appimage-extract-and-run` when FUSE
+is unavailable. On Windows, extract the entire ZIP and launch
+`SpoolCut/bin/SpoolCut.exe`. Both platforms include matching source archives
+and SHA-256 checksum files.
+
 ## Qualification evidence
 
+- [Stable hosted run 49374744565](https://github.com/bugrakoc/SpoolCut/actions/runs/49374744565)
+  passed Linux and Windows builds, relocated package smoke checks and shared
+  export regressions for `5ae14ec23a56c2eb39f5572759bca0562d139237`.
+  All four release archives passed SHA-256 and embedded source revision checks.
+- The maintainer explicitly deferred the independent source review and
+  remaining native qualification for publication. The outstanding checks
+  and failed automated HEVC assertion are recorded below.
 - [rc.1 report](0.8.0-rc.1-QUALIFICATION.md) and
   [rc.2 report](0.8.0-rc.2-QUALIFICATION.md) record local fixture,
   audio, timeline, software-preview and regression checks.
@@ -35,12 +47,11 @@ version metadata and documentation only.
   PCM MOV export, and import/removal/undo/redo/save/reopen/relink checks
   passing. The automated HEVC endpoint image assertion failed repeatedly,
   despite captures/native playback showing the expected upright final
-  frame. Do not report that assertion as passed.
+  frame.
 - Native timeline-divider resizing, drag gestures, retiming/relink edge
   cases, physical audio audibility and synchronization, stereo isolation,
   broader physical GPU/mixed-DPI and native Linux coverage, and the
-  independent source review remain outstanding. No new stable-package
-  qualification is implied.
+  independent source review remain outstanding.
 
 ## Known limitations and deferred findings
 
@@ -54,12 +65,3 @@ Only supported source combinations, exact safe cuts and verified timing
 are accepted. Audio encoding outputs mono/stereo 48 kHz 24-bit PCM in MKV
 or MOV; replacement requires exactly matching duration. Long views may
 exceed the bounded waveform cache. See the README for format details.
-
-## Stable publication gates
-
-Complete independent review and disposition of outstanding qualification
-limits. Build and qualify both stable packages at the integrated revision,
-verify the four binary/source SHA-256 checksums and embedded revisions,
-and perform applicable stable-package smoke checks before publishing.
-Record actual results and publication separately. Do not mark untested
-checks as passed.

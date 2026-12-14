@@ -699,14 +699,16 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.8.0 — Audio capabilities
 
-**Status: Stable release preparation authorized on 2026-12-14; not yet published.**
+**Status: [Published as v0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0) on 2026-12-15.**
+Stable revision: `5ae14ec23a56c2eb39f5572759bca0562d139237`.
 The release is based on rc.2 at `948e7a9aef4e0c59092c0837c50c4f5f432909f4`.
 See the [release notes and qualification limits](docs/RELEASE_NOTES_0.8.0.md),
 [rc.2 checks](docs/0.8.0-rc.2-QUALIFICATION.md) and [rc.1 evidence](docs/0.8.0-rc.1-QUALIFICATION.md).
 Hosted Linux and Windows qualification passed for rc.2; the separate
-Windows clipboard/Import/Delete probe passed. Retain unchecked native
-coverage and the independent review as outstanding; do not infer passage
-from authorization to release. The four maintainer UI findings are deferred to 0.9.0.
+Windows clipboard/Import/Delete probe passed. Hosted stable Linux and Windows package checks passed, and all four release
+archives passed SHA-256 and embedded revision checks. The maintainer
+deferred the independent source review and remaining native qualification
+for publication. The four maintainer UI findings are deferred to 0.9.0.
 
 - [x] Support explicit audio-only re-encoding for speed changes, with
   optional pitch preservation. Retain the existing lossless video
@@ -758,8 +760,8 @@ from authorization to release. The four maintainer UI findings are deferred to 0
 
 The maintainer scheduled these corrections after testing rc.1.
 Implementation is complete for candidate testing. Hosted qualification
-passed; the maintainer authorized stable release preparation. Remaining
-native coverage and independent review are recorded in the release notes.
+passed and stable 0.8.0 is published. The release notes record remaining
+native coverage and the deferred independent review.
 
 - [x] Separate waveforms from thumbnails in timeline clips. Increase the
   default clip height to provide a dedicated waveform area below the

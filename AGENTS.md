@@ -3,18 +3,12 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)
-  is the published stable release (2026-12-11), tagged at
-  `5691f94ecb5e5e238719ec4f9a131c215bcf3d17`.
-  The maintainer accepted rc.3 on Linux and Windows; stable hosted
-  qualification and maintainer checksum and embedded-revision checks
-  passed. See the [stable release notes](docs/RELEASE_NOTES_0.7.0.md).
-  Preserve accepted deferrals and historical qualification limits.
-  The 0.7.0 milestone is closed; 0.7.1 is conditional on stabilization
-  needs. The maintainer authorized stable 0.8.0 release preparation on
-  2026-12-14. See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md).
-  Do not claim publication before verification or start 0.9.0 without
-  separate maintainer authorization.
+  roadmap. [SpoolCut 0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0)
+  is the published stable release (2026-12-15), tagged at
+  `5ae14ec23a56c2eb39f5572759bca0562d139237`.
+  See the [stable release notes](docs/RELEASE_NOTES_0.8.0.md) for qualification
+  evidence and maintainer-approved deferrals. Preserve historical qualification
+  limits. Obtain separate maintainer authorization before starting 0.9.0.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use
   the root Cargo project (`src/`, `tests/`, `scripts/`) as the active
