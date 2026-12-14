@@ -798,6 +798,14 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.11.0 — Project management and reliability
 
+- [ ] Adopt `*.spoolcut` as the default project filename extension instead
+  of `*.spoolcut.json`, allowing a dedicated application file association.
+  Keep the existing JSON serialization and schema unchanged. Update project
+  Open/Save As filters, default naming and extension handling; retain loading
+  support for legacy `*.spoolcut.json` files without requiring manual renaming.
+  Verify GUI and CLI project loading/saving on Linux and Windows, including
+  backward compatibility and preservation of exact cuts and timeline timing.
+  OS-level file association registration is outside this extension-only task.
 - [ ] Add periodic autosave to separate recovery files, using safe atomic
   writes and bounded recovery retention. Include unsaved new projects.
 - [ ] Add crash recovery with explicit restore/discard choices; never
