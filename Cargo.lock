@@ -2934,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "spoolcut"
-version = "0.8.0-rc.2"
+version = "0.8.0"
 dependencies = [
  "eframe",
  "libc",

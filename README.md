@@ -11,8 +11,10 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.7.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.7.0)** (2026-12-11).
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This branch contains **0.8.0-rc.2** for testing. See the
+This checkout contains the **0.8.0 release preparation**, based on rc.2.
+See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md) and
 [candidate test report](docs/0.8.0-rc.2-QUALIFICATION.md).
+The download links below remain on the published stable release until 0.8.0 is published.
 
 ## Features
 
@@ -158,7 +160,7 @@ pictures and their output timing fit the new limits. Compressed pictures
 stay byte-identical. A promotion can raise playback-device requirements.
 See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
-### Audio and stream selection in 0.8.0-rc.2
+### Audio and stream selection in 0.8.0
 
 Use **Import** beside **Media Bin** or press Ctrl+O. The timeline shows
 source peaks at the edited speed. The meters display input levels at the

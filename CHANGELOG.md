@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 — release preparation
+
+- Explicit opt-in audio encoding for retiming, with optional pitch preservation;
+  video remains stream-copy-only.
+- Exact-length compatible PCM audio replacement, video-only and audio-only export.
+- Timeline waveforms, resizable waveform area and playback audio level meters.
+- Improved presentation-duration verification and deterministic export preflight.
+- Single Import button, toolbar icons, speed-first timeline labels and File → Exit.
+- Focus-aware Delete, context-menu removal, undoable removal of referenced media
+  and related-instance highlighting; original files are never deleted.
+
+Based on 0.8.0-rc.2. Stable publication is pending final qualification and
+verified packages. See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md).
+
 ## 0.7.0 — 2026-12-11
 
 - Magnetic timeline with live insertion, reorder, ripple trimming, safe-cut

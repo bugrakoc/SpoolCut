@@ -699,9 +699,14 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.8.0 — Audio capabilities
 
-**0.8.0-rc.2 is the current testing candidate.** See the [rc.2 checks](docs/0.8.0-rc.2-QUALIFICATION.md) and [rc.1 evidence](docs/0.8.0-rc.1-QUALIFICATION.md).
-The toolbar change is implemented and verified on Linux. Windows button
-testing, independent review and maintainer acceptance remain open.
+**Status: Stable release preparation authorized on 2026-12-14; not yet published.**
+The release is based on rc.2 at `948e7a9aef4e0c59092c0837c50c4f5f432909f4`.
+See the [release notes and qualification limits](docs/RELEASE_NOTES_0.8.0.md),
+[rc.2 checks](docs/0.8.0-rc.2-QUALIFICATION.md) and [rc.1 evidence](docs/0.8.0-rc.1-QUALIFICATION.md).
+Hosted Linux and Windows qualification passed for rc.2; the separate
+Windows clipboard/Import/Delete probe passed. Retain unchecked native
+coverage and the independent review as outstanding; do not infer passage
+from authorization to release. The four maintainer UI findings are deferred to 0.9.0.
 
 - [x] Support explicit audio-only re-encoding for speed changes, with
   optional pitch preservation. Retain the existing lossless video
@@ -744,7 +749,7 @@ testing, independent review and maintainer acceptance remain open.
   execution-time verification and safe publication. The comprehensive
   export preflight and dialog overhaul remain scheduled for 0.12.0.
 
-- [ ] Remove the redundant Import button from the top toolbar. Keep the
+- [x] Remove the redundant Import button from the top toolbar. Keep the
   Import button beside the Media bin heading and preserve its existing
   import behavior. Verify the remaining button works on Linux and Windows.
 
@@ -752,8 +757,9 @@ testing, independent review and maintainer acceptance remain open.
 ### 0.8.0-rc.2 — Maintainer feedback and UI corrections
 
 The maintainer scheduled these corrections after testing rc.1.
-Implementation is complete for candidate testing. Cross-platform
-qualification and acceptance remain open.
+Implementation is complete for candidate testing. Hosted qualification
+passed; the maintainer authorized stable release preparation. Remaining
+native coverage and independent review are recorded in the release notes.
 
 - [x] Separate waveforms from thumbnails in timeline clips. Increase the
   default clip height to provide a dedicated waveform area below the
@@ -839,7 +845,39 @@ qualification and acceptance remain open.
   and applicable lossless export regressions. Do not publish without
   explicit maintainer acceptance.
 
+### Stable release preparation
+
+- [x] Record maintainer authorization to release 0.8.0 on 2026-12-14 and
+  defer the four nonblocking UI findings to 0.9.0.
+- [ ] Complete independent review and disposition of remaining qualification
+  limitations before publication.
+- [ ] Set stable version metadata and prepare the integrated release revision;
+  run Linux and Windows builds and packaged regression checks against it.
+- [ ] Verify the four package and corresponding-source checksums, embedded
+  source revisions, and applicable stable-package smoke tests.
+- [ ] Tag and publish the verified 0.8.0 assets and matching source archives;
+  finalize publication records and download links only after publication.
+
 ## 0.9.0 — Editing productivity
+
+The following non-release-blocking findings from maintainer testing of
+0.8.0-rc.2 are deferred to 0.9.0. They specify the desired behavior;
+leave visual design and implementation decisions to the implementation agent.
+
+- [ ] Make right-clicking a media-bin item highlight that item and its
+  timeline instances, consistently with left-clicking the item.
+- [ ] Improve the relational highlight linking a media-bin item to its
+  timeline instances. The current yellow bars over the instances do not
+  communicate their relationship to the media-bin item intuitively; make
+  the relationship immediately recognizable.
+- [ ] Make primary click-selection highlights mutually exclusive between
+  the media bin and timeline. Clicking a timeline clip must clear the
+  previous media-bin primary highlight, just as clicking a media-bin item
+  already clears the timeline primary highlight. Distinguish primary
+  selection from the separate relational highlight between a source and
+  its timeline instances.
+- [ ] Tone down the timeline audio waveform color so that the waveform
+  remains readable but is less visually distracting.
 
 - [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
   copy, duplicate and delete. Define predictable ordering for disjoint
@@ -893,6 +931,14 @@ qualification and acceptance remain open.
 
 ## 0.11.0 — Project management and reliability
 
+- [ ] Adopt `*.spoolcut` as the default project filename extension instead
+  of `*.spoolcut.json`, allowing a dedicated application file association.
+  Keep the existing JSON serialization and schema unchanged. Update project
+  Open/Save As filters, default naming and extension handling; retain loading
+  support for legacy `*.spoolcut.json` files without requiring manual renaming.
+  Verify GUI and CLI project loading/saving on Linux and Windows, including
+  backward compatibility and preservation of exact cuts and timeline timing.
+  OS-level file association registration is outside this extension-only task.
 - [ ] Add periodic autosave to separate recovery files, using safe atomic
   writes and bounded recovery retention. Include unsaved new projects.
 - [ ] Add crash recovery with explicit restore/discard choices; never
