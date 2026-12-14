@@ -973,7 +973,7 @@ impl Editor {
                     let selected_item = self.session.bin_active
                         && self.session.selected_source.as_ref() == Some(id);
                     let label = if selected_item {
-                        format!("◆ {label}")
+                        format!("     {label}")
                     } else {
                         label
                     };
@@ -996,6 +996,10 @@ impl Editor {
                         );
                     }
                     if selected_item {
+                        crate::timeline::source_badge(
+                            ui.painter(),
+                            response.rect.left_center() + egui::vec2(11., 0.),
+                        );
                         ui.painter().rect_stroke(
                             response.rect,
                             2.,

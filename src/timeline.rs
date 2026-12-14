@@ -2,8 +2,8 @@
 
 mod paint;
 
-pub use paint::paint_missing;
 use paint::{Motion, TrackFrame};
+pub use paint::{paint_missing, source_badge};
 
 use crate::{
     magnetic::{self, Proposal},

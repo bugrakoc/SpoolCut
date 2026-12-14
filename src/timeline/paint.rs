@@ -67,6 +67,18 @@ struct Picture<'a> {
     tiles: Range<usize>,
 }
 
+/// Paint the same glyph in both views. The bundled font does not include
+/// a filled diamond, so this must not depend on system fallback fonts.
+pub fn source_badge(paint: &egui::Painter, center: Pos2) {
+    let x = egui::vec2(5., 0.);
+    let y = egui::vec2(0., 5.);
+    paint.add(egui::Shape::convex_polygon(
+        vec![center - y, center + x, center + y, center - x],
+        Color32::from_rgb(36, 188, 187),
+        Stroke::NONE,
+    ));
+}
+
 impl Timeline {
     /// Builds only visible or still-animating pictures from the lazy layout.
     /// Recovery uses fixed-width placeholders without inventing timestamps.
@@ -567,10 +579,7 @@ impl Timeline {
             );
         }
         if visible.width() > 30.0 {
-            let mut name = filename(&source.path);
-            if linked {
-                name = format!("◆ {name}");
-            }
+            let name = filename(&source.path);
             let label = if source.changed() {
                 format!("{name}  [Changed]")
             } else if unavailable {
@@ -604,6 +613,10 @@ impl Timeline {
                 let width = speed.size().x;
                 text.galley(pos, speed, tint);
                 pos.x += width + 5.;
+            }
+            if linked {
+                source_badge(&text, pos + egui::vec2(5., 7.));
+                pos.x += 14.;
             }
             text.text(pos, Align2::LEFT_TOP, label, font, normal);
         }

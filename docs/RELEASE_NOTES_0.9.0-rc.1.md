@@ -47,7 +47,14 @@ Local Linux checks covered timeline gestures on an isolated X11 display,
 disjoint movement, duplication, range deletion, undo, shuttle direction,
 marker save and undo, and the Qt 0.6.0 H.264/AAC parity test. The join
 test compared both RGB images with a full sequential decode of the VFR
-H.264 fixture with B pictures. Run it after generating fixtures with
+H.264 fixture with B pictures. The native inspector displayed frames 47
+and 48 at the two-second join. Reverse crossed that join. Reopening the
+editor restored a renamed and recolored marker at 3/2 seconds and a
+custom B binding for Add marker. The settings dialog rejected a conflicting
+L binding. The X11 check also caught a missing diamond glyph, now drawn
+directly in both views.
+
+Run the join check after generating fixtures with
 `cargo test --locked join_images_match_linear_vfr_decode -- --ignored`.
 
 The GitHub Actions candidate workflow exercises Linux and Windows builds,
