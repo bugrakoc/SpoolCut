@@ -36,6 +36,8 @@ struct Document {
     changed_sources: BTreeMap<String, Option<SourceClock>>,
     #[serde(default, skip_serializing_if = "is_false")]
     recovering: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    markers: Vec<crate::edit::Marker>,
     clips: Vec<Entry>,
 }
 
@@ -119,6 +121,8 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     // A recovery record must refer to a declared source, never create a new
     // implicit ID that could alter the meaning of a saved cut.
     let mut edit = Edit::default();
+    edit.sequence.markers = project.markers;
+    edit.sequence.validate_markers()?;
     if project
         .changed_sources
         .keys()
@@ -304,7 +308,9 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
         .into(),
         rate: rate.map(|rate| rate.to_string()),
     });
+    edit.sequence.validate_markers()?;
     let document = Document {
+        markers: edit.sequence.markers.clone(),
         timeline_fps,
         sources,
         changed_sources: edit
@@ -565,7 +571,7 @@ mod tests {
         let clips = edit.sequence.clips.clone();
         let mut invalid = clips[0].clone();
         invalid.end = 72000;
-        edit.clipboard = Some(invalid.clone());
+        edit.clipboard = Some(vec![invalid.clone()]);
         coverage(edit.paste(1).unwrap_err());
         edit.undo();
         assert_eq!(edit.sequence.clips, clips);
@@ -594,6 +600,22 @@ mod tests {
         coverage(edit.relink("missing", replacement).unwrap_err()); // historical interval
         edit.undo();
         assert_eq!(edit.sequence.clips, original);
+    }
+
+    #[test]
+    fn exact_marker_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chapter.json");
+        let mut edit = Edit::default();
+        edit.set_markers(vec![crate::edit::Marker {
+            name: "Ön bölüm".into(),
+            position: Time::new(1001, 30000).unwrap(),
+            color: [255, 0, 7],
+        }])
+        .unwrap();
+        save(&path, &edit).unwrap();
+        let loaded = open(&path, &AtomicBool::new(false)).unwrap();
+        assert_eq!(loaded.sequence.markers, edit.sequence.markers);
     }
 
     // PTS values above the exact integer range of f64 must round-trip unchanged.

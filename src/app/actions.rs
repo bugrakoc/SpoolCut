@@ -7,6 +7,7 @@ use spoolcut::edit::{Edit, Source};
 /// another edit. Ignore transient selection and playback changes.
 #[derive(Default)]
 pub(super) struct SavedProject {
+    markers: Vec<spoolcut::edit::Marker>,
     clips: Vec<spoolcut::edit::Clip>,
     rate: Option<spoolcut::timing::Time>,
     automatic_rate: Option<spoolcut::timing::Time>,
@@ -16,6 +17,7 @@ pub(super) struct SavedProject {
 impl SavedProject {
     pub(super) fn capture(edit: &Edit) -> Self {
         Self {
+            markers: edit.sequence.markers.clone(),
             clips: edit.sequence.clips.clone(),
             rate: edit.sequence.manual_rate,
             automatic_rate: edit.sequence.automatic_rate,
@@ -28,7 +30,8 @@ impl SavedProject {
     }
 
     fn matches(&self, edit: &Edit) -> bool {
-        self.clips == edit.sequence.clips
+        self.markers == edit.sequence.markers
+            && self.clips == edit.sequence.clips
             && self.rate == edit.sequence.manual_rate
             && self.automatic_rate == edit.sequence.automatic_rate
             && self.sources.len() == edit.sources.len()

@@ -119,6 +119,50 @@ def verify(executable, fixtures, xdotool):
             def sources():
                 return set(json.loads(project.read_text(encoding="utf-8"))["sources"])
 
+            # Select disjoint instances right-to-left. Save checks distinguish
+            # timeline order from click order and aggregate undo from per-clip undo.
+            click((905, 590))
+            command("keydown", "ctrl")
+            click((230, 590))
+            command("keyup", "ctrl")
+            command("key", "ctrl+d")
+            check(initial + initial[::2], "duplicate disjoint selection")
+            undo()
+            begin((230, 594), (1009, 594))
+            release()
+            check([initial[1], initial[0], initial[2]], "drag disjoint selection as one group")
+            undo()
+            click((230, 590))
+            command("keydown", "shift")
+            click((600, 590))
+            command("keyup", "shift")
+            command("key", "Delete")
+            check(initial[2:], "delete selected range")
+            undo()
+
+            # Read the paused clock via a saved marker. Reverse starts at
+            # the second join and must move toward the first without an edit.
+            from fractions import Fraction
+            click((905, 590))
+            command("key", "j")
+            time.sleep(0.75)
+            command("key", "k")
+            command("key", "m")
+            check(initial, "reverse and pause preserve source cuts")
+            marker = json.loads(project.read_text(encoding="utf-8"))["markers"][0]
+            reverse = Fraction(marker["position"])
+            assert 0 < reverse < 5, marker
+            undo()
+            assert "markers" not in json.loads(project.read_text(encoding="utf-8"))
+            command("key", "l")
+            time.sleep(0.8)
+            command("key", "k")
+            command("key", "m")
+            check(initial, "forward playback preserves source cuts")
+            marker = json.loads(project.read_text(encoding="utf-8"))["markers"][0]
+            assert Fraction(marker["position"]) > reverse, marker
+            undo()
+
             # Keep a different instance selected before using the context
             # menu. Verify the right-clicked cut disappeared from disk JSON.
             click((600, 590))

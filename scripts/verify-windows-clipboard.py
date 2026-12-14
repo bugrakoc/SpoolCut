@@ -194,6 +194,30 @@ def main():
                 window = desktop.locate(process)
                 time.sleep(2)
                 desktop.select_clip(window)
+                # Duplicate selects the fresh second instance. Ctrl-click
+                # the first, then verify one deletion and two atomic undos.
+                desktop.control_key("d")
+                desktop.save(project, duplicate)
+                desktop.user.keybd_event(0x11, 0, 0, 0)
+                try:
+                    desktop.select_clip(window)
+                finally:
+                    desktop.user.keybd_event(0x11, 0, 2, 0)
+                desktop.delete(window)
+                desktop.save(project, dict(document, clips=[]))
+                desktop.control_key("z")
+                desktop.save(project, duplicate)
+                desktop.control_key("z")
+                desktop.save(project, document)
+                desktop.select_clip(window)
+                desktop.user.keybd_event(ord("M"), 0, 0, 0)
+                desktop.user.keybd_event(ord("M"), 0, 2, 0)
+                time.sleep(0.25)
+                desktop.save(project, dict(document, markers=[
+                    {"name": "Marker 1", "position": "0/1", "color": [255, 179, 71]}
+                ]))
+                desktop.control_key("z")
+                desktop.save(project, document)
                 desktop.control_key("c")
                 desktop.control_key("v")
                 desktop.save(project, duplicate)

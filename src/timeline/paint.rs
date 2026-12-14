@@ -85,9 +85,55 @@ impl Timeline {
             allow_thumbnails,
         } = frame;
         let proposal_value = proposal.ok().flatten();
-        let layout = Layout {
-            baseline: &s.spans,
-            proposal: proposal_value,
+        // Disjoint moves need a permutation: each survivor can shift by
+        // a different duration. Reuse the exact commit order and animate by ID.
+        let group = if let Some(Proposal::Move { from, to }) = proposal_value
+            && from != to
+            && s.edit.sequence.grouped(from)
+        {
+            let order = s
+                .edit
+                .sequence
+                .move_order(from, to + usize::from(to > from));
+            let mut inverse = vec![0; order.len()];
+            let mut spans = Vec::with_capacity(order.len());
+            let mut start = Time::ZERO;
+            for (slot, &i) in order.iter().enumerate() {
+                inverse[i] = slot;
+                let span = s.spans[i];
+                let Some(end) = span
+                    .end
+                    .checked_sub(span.start)
+                    .and_then(|d| start.checked_add(d))
+                else {
+                    return;
+                };
+                spans.push(Span {
+                    start,
+                    end,
+                    speed: span.speed,
+                });
+                start = end;
+            }
+            Some((order, inverse, spans))
+        } else {
+            None
+        };
+        let layout = if let Some((_, _, spans)) = &group {
+            Layout {
+                baseline: spans,
+                proposal: None,
+            }
+        } else {
+            Layout {
+                baseline: &s.spans,
+                proposal: proposal_value,
+            }
+        };
+        let slot_of = |i: usize| {
+            group
+                .as_ref()
+                .map_or_else(|| layout.slot_of(i), |(_, inverse, _)| inverse[i])
         };
         let placeholder = s.spans.is_empty() && !s.edit.sequence.clips.is_empty();
         if layout.len() == 0 && !placeholder {
@@ -133,10 +179,9 @@ impl Timeline {
             };
             let first = baseline.first_visible(self.view.time(-100.0));
             let last = baseline.first_visible(self.view.time(self.view.width + 100.0));
-            slots
-                .extend((first..(last + 1).min(baseline.len())).map(|index| layout.slot_of(index)));
+            slots.extend((first..(last + 1).min(baseline.len())).map(slot_of));
         }
-        slots.extend(prior.keys().map(|&index| layout.slot_of(index)));
+        slots.extend(prior.keys().map(|&index| slot_of(index)));
         slots.sort_unstable();
         slots.dedup();
         let mut pictures = Vec::new();
@@ -152,7 +197,11 @@ impl Timeline {
                     ],
                 )
             } else if let Some((index, span)) = layout.slot(slot) {
-                (index, Some(span), world_bounds(self.view, span))
+                (
+                    index.map(|i| group.as_ref().map_or(i, |(order, _, _)| order[i])),
+                    Some(span),
+                    world_bounds(self.view, span),
+                )
             } else {
                 continue;
             };
@@ -406,7 +455,7 @@ impl Timeline {
         }
         let source = &s.edit.sources[&clip.source];
         let unavailable = source.missing() || source.changed();
-        let selected = s.edit.sequence.selected == Some(clip.id) || floating;
+        let selected = s.edit.sequence.contains_selection(clip.id) || floating;
         let hovered = hover.is_some_and(|pos| bounds.contains(pos));
         let color = ui.visuals().selection.bg_fill;
         if unavailable {
@@ -497,26 +546,31 @@ impl Timeline {
                     clipped.vline(
                         x as f32 + 0.5,
                         y - h..=y + h,
-                        Stroke::new(1., Color32::LIGHT_GREEN),
+                        Stroke::new(1., Color32::from_rgb(101, 153, 139)),
                     );
                 }
                 from = to;
             }
         }
-        if s.bin_active && s.selected_source.as_ref() == Some(&clip.source) {
-            let related = if ui.visuals().dark_mode {
-                Color32::from_rgb(255, 203, 92)
-            } else {
-                Color32::from_rgb(139, 74, 0)
-            };
-            clipped.hline(
-                visible.x_range(),
-                bounds.top() + 1.5,
-                Stroke::new(3., related),
+        let linked = s.bin_active && s.selected_source.as_ref() == Some(&clip.source);
+        if linked {
+            clipped.rect_filled(
+                visible,
+                2.,
+                Color32::from_rgba_unmultiplied(36, 188, 187, 42),
+            );
+            clipped.rect_stroke(
+                visible,
+                2.,
+                Stroke::new(2., Color32::from_rgb(36, 188, 187)),
+                egui::StrokeKind::Inside,
             );
         }
         if visible.width() > 30.0 {
-            let name = filename(&source.path);
+            let mut name = filename(&source.path);
+            if linked {
+                name = format!("◆ {name}");
+            }
             let label = if source.changed() {
                 format!("{name}  [Changed]")
             } else if unavailable {

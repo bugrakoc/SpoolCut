@@ -370,7 +370,7 @@ impl Timeline {
             }
         }
         // Follow playback only when the user is not controlling the view.
-        if s.playing
+        if (s.playing || s.reversing())
             && !placeholder
             && !manual_scroll
             && !self.scrolling
@@ -382,7 +382,7 @@ impl Timeline {
         {
             self.view.follow(s.position, duration);
         }
-        self.last_position = s.playing.then_some(s.position);
+        self.last_position = (s.playing || s.reversing()).then_some(s.position);
 
         let mut floating = None;
         let mut proposal = Ok(None);
@@ -446,7 +446,13 @@ impl Timeline {
             } else {
                 let index = self.hit(s, x);
                 s.bin_active = false;
-                s.edit.select(index.map(|i| s.edit.sequence.clips[i].id));
+                if let Some(i) = index {
+                    let mods = ui.input(|i| i.modifiers);
+                    s.edit
+                        .select_index(i, mods.command || mods.ctrl, mods.shift);
+                } else {
+                    s.edit.select(None);
+                }
                 if let Some(span) = index.and_then(|i| s.spans.get(i)).copied() {
                     s.pause(player);
                     s.seek(player, span.start, false);
@@ -470,7 +476,9 @@ impl Timeline {
                 if ui.button("Remove").clicked() {
                     ui.close();
                     s.bin_active = false;
-                    s.edit.select(Some(id));
+                    if !s.edit.sequence.contains_selection(id) {
+                        s.edit.select(Some(id));
+                    }
                     let result = s.edit.remove();
                     s.status.clear();
                     s.changed(player, result);
@@ -501,10 +509,25 @@ impl Timeline {
                 floating,
                 hover: response.hover_pos(),
                 // Avoid competing decoder work during gestures or playback.
-                allow_thumbnails: !active && !busy && !s.playing,
+                allow_thumbnails: !active && !busy && !s.playing && !s.reversing(),
             },
         );
 
+        for marker in &s.edit.sequence.markers {
+            let x = rect.left() + self.view.x(marker.position) as f32;
+            if rect.x_range().contains(x) {
+                let [r, g, b] = marker.color;
+                let color = Color32::from_rgb(r, g, b);
+                paint.vline(x, rect.y_range(), Stroke::new(1., color));
+                paint.text(
+                    egui::pos2(x + 3., rect.top()),
+                    egui::Align2::LEFT_TOP,
+                    &marker.name,
+                    egui::FontId::proportional(12.),
+                    color,
+                );
+            }
+        }
         let x = rect.left() + self.view.x(s.position) as f32;
         if rect.x_range().contains(x) {
             let red = Color32::from_rgb(245, 134, 111);

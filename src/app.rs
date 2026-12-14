@@ -1,6 +1,7 @@
 //! Native editor entry point and renderer startup probe.
 
 mod actions;
+mod productivity;
 use actions::{SavedProject, button};
 mod export_settings;
 
@@ -142,6 +143,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 },
             );
             if !diagnostic && let Some(storage) = cc.storage {
+                editor.tools.restore(storage);
                 editor.timeline.animations =
                     storage.get_string("timeline_animations").as_deref() != Some("false");
                 editor.timeline.thumbnails =
@@ -201,6 +203,7 @@ struct RateChange {
 
 /// Desktop controller owning playback, timeline interaction and task state.
 pub struct Editor {
+    tools: productivity::Tools,
     pub session: Session,
     pub preview: Preview,
     pub timeline: Timeline,
@@ -252,6 +255,7 @@ impl Editor {
             Run::Editor(paths) => (false, None, Some(paths)),
         };
         Self {
+            tools: Default::default(),
             session,
             preview,
             timeline: Timeline::default(),
@@ -652,7 +656,8 @@ impl Editor {
     }
 
     fn dialog_active(&self) -> bool {
-        self.removal.is_some()
+        self.tools.settings
+            || self.removal.is_some()
             || self.closing
             || self.rate_change.is_some()
             || self.export_settings.is_some()
@@ -726,7 +731,7 @@ impl Editor {
                 .session
                 .edit
                 .copy()
-                .map_or_else(|e| e, |()| "Copied clip".into());
+                .map_or_else(|e| e, |()| "Copied selection".into());
         }
     }
 
@@ -808,95 +813,7 @@ impl Editor {
     /// Dispatches clip shortcuts only outside modal/gesture ownership;
     /// focused text fields keep their native text clipboard semantics.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.dialog_active()
-            || egui::Popup::is_any_open(ctx)
-            || self.timeline.interacting()
-            || egui::DragAndDrop::has_payload_of_type::<BinDrag>(ctx)
-        {
-            return;
-        }
-        let text = ctx.text_edit_focused() || self.info;
-        let keys = ctx.input_mut(|input| {
-            let mut keys = Vec::new();
-            input.events.retain(|event| {
-                let egui::Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    ..
-                } = event
-                else {
-                    return true;
-                };
-                let command = modifiers.matches_exact(Modifiers::COMMAND);
-                let shift = modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT);
-                let plain = modifiers.matches_exact(Modifiers::NONE);
-                let clipboard = command && matches!(key, Key::X | Key::C | Key::V);
-                let handled = clipboard
-                    || !text
-                        && (command && matches!(key, Key::O | Key::S | Key::Z | Key::Y)
-                            || shift && matches!(key, Key::O | Key::S | Key::Z)
-                            || plain
-                                && matches!(
-                                    key,
-                                    Key::S
-                                        | Key::Space
-                                        | Key::ArrowLeft
-                                        | Key::ArrowRight
-                                        | Key::Delete
-                                ));
-                if handled {
-                    keys.push((*key, command, shift));
-                }
-                !handled
-            });
-            keys
-        });
-        for (key, command, shift) in keys {
-            if self.dialog_active() {
-                break;
-            }
-            if text {
-                let action = match key {
-                    Key::X => egui::ViewportCommand::RequestCut,
-                    Key::C => egui::ViewportCommand::RequestCopy,
-                    Key::V => egui::ViewportCommand::RequestPaste,
-                    _ => continue,
-                };
-                ctx.send_viewport_cmd(action);
-                ctx.request_repaint();
-            } else if command || shift {
-                match key {
-                    Key::O => self.dialog(if shift { Dialog::Open } else { Dialog::Import }),
-                    Key::S if shift => self.dialog(Dialog::Save),
-                    Key::S => self.save_project(),
-                    Key::Z => self.undo(shift),
-                    Key::Y => self.undo(true),
-                    Key::X => self.copy(true),
-                    Key::C => self.copy(false),
-                    Key::V => self.paste(),
-                    _ => {}
-                }
-            } else {
-                match key {
-                    Key::S => self.split(),
-                    Key::Space => self.session.toggle(&self.preview.player),
-                    Key::ArrowLeft => self.session.jump(&self.preview.player, false),
-                    Key::ArrowRight => self.session.jump(&self.preview.player, true),
-                    Key::Delete => {
-                        if self.session.bin_active {
-                            if let Some(id) = self.session.selected_source.clone() {
-                                self.request_removal(id);
-                            }
-                            continue;
-                        }
-                        let result = self.session.edit.remove();
-                        self.edit_result(result);
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.dispatch_keys(ctx);
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -954,6 +871,20 @@ impl Editor {
                     self.paste();
                     ui.close();
                 }
+                if ui.button("Duplicate").clicked() {
+                    self.duplicate();
+                    ui.close();
+                }
+                for (label, open) in [
+                    ("Markers…", &mut self.tools.markers),
+                    ("Inspect join…", &mut self.tools.inspect),
+                    ("Keyboard shortcuts…", &mut self.tools.settings),
+                ] {
+                    if ui.button(label).clicked() {
+                        *open = true;
+                        ui.close();
+                    }
+                }
                 if ui.button("Split at Playhead").clicked() {
                     self.split();
                     ui.close();
@@ -974,21 +905,29 @@ impl Editor {
         ui.horizontal(|ui| {
             if ui
                 .add(button("Open…"))
-                .on_hover_text("Ctrl+Shift+O")
+                .on_hover_text(self.tools.hint("Open"))
                 .clicked()
             {
                 self.dialog(Dialog::Open);
             }
-            if ui.add(button("Save")).on_hover_text("Ctrl+S").clicked() {
+            if ui
+                .add(button("Save"))
+                .on_hover_text(self.tools.hint("Save"))
+                .clicked()
+            {
                 self.save_project();
             }
             ui.separator();
-            if ui.add(button("Undo")).on_hover_text("Ctrl+Z").clicked() {
+            if ui
+                .add(button("Undo"))
+                .on_hover_text(self.tools.hint("Undo"))
+                .clicked()
+            {
                 self.undo(false);
             }
             if ui
                 .add(button("Redo"))
-                .on_hover_text("Ctrl+Shift+Z")
+                .on_hover_text(self.tools.hint("Redo"))
                 .clicked()
             {
                 self.undo(true);
@@ -1006,7 +945,11 @@ impl Editor {
     fn bin(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("Media Bin");
-            if ui.add(button("Import…")).on_hover_text("Ctrl+O").clicked() {
+            if ui
+                .add(button("Import…"))
+                .on_hover_text(self.tools.hint("Import"))
+                .clicked()
+            {
                 self.dialog(Dialog::Import);
             }
         });
@@ -1027,7 +970,13 @@ impl Editor {
                     } else {
                         name
                     };
-                    let selected_item = self.session.selected_source.as_ref() == Some(id);
+                    let selected_item = self.session.bin_active
+                        && self.session.selected_source.as_ref() == Some(id);
+                    let label = if selected_item {
+                        format!("◆ {label}")
+                    } else {
+                        label
+                    };
                     let response = ui.add(
                         egui::Button::new(&label)
                             .selected(selected_item && !unavailable)
@@ -1046,6 +995,14 @@ impl Editor {
                             ui.visuals().text_color(),
                         );
                     }
+                    if selected_item {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            2.,
+                            egui::Stroke::new(2., egui::Color32::from_rgb(36, 188, 187)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     response.context_menu(|ui| {
                         if ui
                             .button(actions::removal_label(self.session.edit.instances(id)))
@@ -1055,7 +1012,10 @@ impl Editor {
                             ui.close();
                         }
                     });
-                    if response.clicked() || response.double_clicked() {
+                    if response.clicked()
+                        || response.secondary_clicked()
+                        || response.double_clicked()
+                    {
                         selected = Some(id.clone());
                         append = response.double_clicked();
                     }
@@ -1163,31 +1123,34 @@ impl Editor {
             let playable = self.session.can_play();
             if ui
                 .add_enabled(playable, egui::Button::new("Previous"))
-                .on_hover_text("Left · Previous safe keyframe")
+                .on_hover_text(self.tools.hint("Previous cut"))
                 .clicked()
             {
                 self.session.jump(&self.preview.player, false);
             }
-            let play = if self.session.playing {
+            let play = if self.session.playing || self.session.reversing() {
                 "Pause"
             } else {
                 "Play"
             };
             if ui
                 .add_enabled(playable, egui::Button::new(play))
-                .on_hover_text("Space")
+                .on_hover_text(self.tools.hint("Play / pause"))
                 .clicked()
             {
                 self.session.toggle(&self.preview.player);
             }
             if ui
                 .add_enabled(playable, egui::Button::new("Next"))
-                .on_hover_text("Right · Next safe keyframe")
+                .on_hover_text(self.tools.hint("Next cut"))
                 .clicked()
             {
                 self.session.jump(&self.preview.player, true);
             }
             ui.separator();
+            if self.session.shuttle_rate() != 0 {
+                ui.monospace(format!("{}×", self.session.shuttle_rate()));
+            }
             self.timeline.levels.meter(ui, &self.session);
             let (position, duration) = self.session.preview_clock();
             ui.monospace(format!("{} / {}", clock(position), clock(duration)));
@@ -1211,7 +1174,7 @@ impl Editor {
             }
             if ui
                 .add_enabled(self.can_export(), egui::Button::new("Split"))
-                .on_hover_text("S · Split at nearest safe boundary")
+                .on_hover_text(self.tools.hint("Split"))
                 .clicked()
             {
                 self.split();
@@ -1291,6 +1254,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if !self.diagnostics {
+            self.tools.save(storage);
             storage.set_string("timeline_animations", self.timeline.animations.to_string());
             storage.set_string("timeline_thumbnails", self.timeline.thumbnails.to_string());
             if let Some(format) = self.export_container {
@@ -1338,6 +1302,9 @@ impl eframe::App for Editor {
             &self.preview.player,
             self.validation.as_ref().is_some_and(Validation::counters),
         );
+        if self.session.reversing() {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
         if self.session.playing {
             // Video repaint comes from the mpv callback. This low-frequency
             // clock also handles the interval between audio/video events.
@@ -1383,6 +1350,7 @@ impl eframe::App for Editor {
             .max_size(460.0)
             .show(ui, |ui| self.bin(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
+        self.productivity_windows(&ctx);
         self.confirm_removal(&ctx);
         self.confirm_rate(&ctx);
         self.show_export_settings(&ctx, frame);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-rc.1 — Testing candidate
+
+- Ctrl/Shift group editing, shared bin and timeline highlights and quieter waveforms.
+- Named, colored timeline markers with rational positions and project persistence.
+- Static join inspection, JKL shuttle controls and customizable shortcuts.
+
+See the [candidate testing guide](docs/RELEASE_NOTES_0.9.0-rc.1.md).
+
 ## 0.8.0 — 2026-12-15
 
 - Explicit opt-in audio encoding for retiming, with optional pitch preservation;

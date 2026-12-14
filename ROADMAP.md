@@ -862,44 +862,47 @@ native coverage and the deferred independent review.
 
 ## 0.9.0 — Editing productivity
 
+Implementation candidate [0.9.0-rc.1](docs/RELEASE_NOTES_0.9.0-rc.1.md)
+is ready for qualification. Cross-platform acceptance remains open.
+
 The following non-release-blocking findings from maintainer testing of
 0.8.0-rc.2 are deferred to 0.9.0. They specify the desired behavior;
 leave visual design and implementation decisions to the implementation agent.
 
-- [ ] Make right-clicking a media-bin item highlight that item and its
+- [x] Make right-clicking a media-bin item highlight that item and its
   timeline instances, consistently with left-clicking the item.
-- [ ] Improve the relational highlight linking a media-bin item to its
+- [x] Improve the relational highlight linking a media-bin item to its
   timeline instances. The current yellow bars over the instances do not
   communicate their relationship to the media-bin item intuitively; make
   the relationship immediately recognizable.
-- [ ] Make primary click-selection highlights mutually exclusive between
+- [x] Make primary click-selection highlights mutually exclusive between
   the media bin and timeline. Clicking a timeline clip must clear the
   previous media-bin primary highlight, just as clicking a media-bin item
   already clears the timeline primary highlight. Distinguish primary
   selection from the separate relational highlight between a source and
   its timeline instances.
-- [ ] Tone down the timeline audio waveform color so that the waveform
+- [x] Tone down the timeline audio waveform color so that the waveform
   remains readable but is less visually distracting.
 
-- [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
+- [x] Add multiple clip selection (Ctrl/Shift selection) with group move,
   copy, duplicate and delete. Define predictable ordering for disjoint
   selections and preserve stable clip identities, exact source cuts and
   contiguous timeline geometry. Each committed group edit is one undoable
   operation; reuse the 0.7.0 interaction architecture.
-- [ ] Add named, colored timeline markers. Define and test their behavior
+- [x] Add named, colored timeline markers. Define and test their behavior
   under ripple edits, reorder, retiming, save/reopen and undo/redo;
   preserve deterministic timeline positions and provide the marker model
   needed for chapter export in 0.12.0.
-- [ ] Add cut-point inspection showing static images of the last retained
+- [x] Add cut-point inspection showing static images of the last retained
   presentation frame before a join and the first retained presentation
   frame after it. Reuse thumbnail infrastructure where appropriate,
   resolve exact frame timestamps, handle VFR and reordered pictures, and
   keep asynchronous extraction bounded and independent of edit state.
-- [ ] Add JKL forward/reverse playback and pause controls, including
+- [x] Add JKL forward/reverse playback and pause controls, including
   supported speed steps. Qualify reverse navigation on supported media
   and document limitations; playback speed controls must not change
   committed project timing.
-- [ ] Add customizable keyboard shortcuts with sensible defaults,
+- [x] Add customizable keyboard shortcuts with sensible defaults,
   conflict handling, reset to defaults and persistent settings.
   Preserve native text-entry and platform shortcut behavior.
 - [ ] Test native editing workflows, marker persistence, group editing

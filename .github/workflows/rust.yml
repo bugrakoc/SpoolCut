@@ -52,6 +52,7 @@ jobs:
           cargo test --no-default-features --locked
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
+          cargo test --locked join_images_match_linear_vfr_decode -- --ignored
           python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
           xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py target/release/spoolcut-desktop fixtures
       - name: Package the AppImage and matching source
@@ -184,6 +185,7 @@ jobs:
           cargo test --locked
           cargo build --release --locked
           python scripts/fixtures.py fixtures
+          cargo test --locked join_images_match_linear_vfr_decode -- --ignored
       - name: Build the portable ZIP and matching source
         shell: msys2 {0}
         run: |

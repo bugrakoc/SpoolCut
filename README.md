@@ -11,6 +11,9 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0)** (2026-12-15).
 Available for Linux x86-64 and Windows 11 x86-64.
 
+The [0.9.0-rc.1 testing guide](docs/RELEASE_NOTES_0.9.0-rc.1.md) covers
+group editing, markers, join inspection, JKL playback and shortcut settings.
+
 ## Features
 
 - Magnetic timeline: drag clips to insert or reorder them, ripple-trim
@@ -164,10 +167,10 @@ background cache. Long views can show partial detail while loading.
 Drag the top edge of the timeline to enlarge the waveform below the
 thumbnails. The speed appears first in each clip label.
 
-Click a bin entry to highlight its timeline instances. **Delete** in the
+Left-click or right-click a bin entry to highlight its timeline instances. **Delete** in the
 bin removes the project entry and asks for confirmation if any clips
 refer to it. On the timeline, **Delete** or right-click → **Remove**
-removes only that clip. You can undo either action. Original files stay
+removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
 **Export Settings** starts in copy mode each time. Choose one option per export.

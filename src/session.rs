@@ -52,6 +52,10 @@ pub struct Session {
     pub edit: Edit,
     pub position: Time,
     pub playing: bool,
+    /// Preview multiplier only. Reverse uses paused seeks from a wall clock anchor.
+    shuttle: i8,
+    reverse: Option<(std::time::Instant, Time)>,
+    reverse_pending: bool,
     pub spans: Vec<Span>,
     /// The bin can retain a preview source while the timeline owns Delete.
     pub bin_active: bool,
@@ -289,6 +293,9 @@ impl Session {
 
     /// Moves to the preceding or following verified cut in the current mode.
     pub fn jump(&mut self, player: &Player, ahead: bool) {
+        if self.reversing() {
+            self.pause(player);
+        }
         if let Some(id) = self.source_clock.as_ref().map(|clock| clock.id.clone())
             && let Err(error) = self.check_preview_source(player, &id)
         {
@@ -435,7 +442,7 @@ impl Session {
             &self.edit.sources[&request.source].path,
             request.start.seconds(),
             request.end.map(Time::seconds),
-            request.speed.seconds(),
+            request.speed.seconds() * f64::from(self.shuttle.max(1)),
             !self.playing,
         )?;
         self.active = Some(Active {
@@ -465,6 +472,8 @@ impl Session {
             if let Some(time) = active.seek_after_load.take() {
                 player.seek(time.seconds())?;
             }
+            // A JKL press while loading can supersede the loadfile speed.
+            self.apply_speed(player);
             player.pause(!self.playing)
         } else {
             player.command(&["stop"])
@@ -473,6 +482,9 @@ impl Session {
 
     /// Opens the selected source at native speed with its own duration.
     pub fn preview_source(&mut self, player: &Player) -> Result<()> {
+        if self.reversing() {
+            self.pause(player);
+        }
         if self.missing_media
             && let Some(message) = self.unavailable_timeline_message()
         {
@@ -511,7 +523,7 @@ impl Session {
     /// Pauses or resumes playback after checking all referenced identities.
     /// Restart at zero when resuming an ended timeline or source preview.
     pub fn toggle(&mut self, player: &Player) {
-        if self.playing {
+        if self.playing || self.reversing() {
             self.pause(player);
             return;
         }
@@ -578,7 +590,71 @@ impl Session {
         }
     }
 
+    /// Signed preview rate for the transport readout.
+    pub fn shuttle_rate(&self) -> i8 {
+        self.shuttle
+    }
+
+    /// A paused decoder still needs repaint ticks during reverse shuttle.
+    pub fn reversing(&self) -> bool {
+        self.reverse.is_some()
+    }
+
+    /// Repeated J/L presses step through 1x, 2x and 4x. Reverse samples
+    /// the validated timeline without changing mpv demux direction.
+    pub fn shuttle(&mut self, player: &Player, direction: i8) {
+        if direction == 0 {
+            self.pause(player);
+            return;
+        }
+        if self.spans.is_empty() {
+            self.status = "Add a timeline clip for shuttle playback".into();
+            return;
+        }
+        let step = if self.shuttle.signum() == direction {
+            (self.shuttle.abs() * 2).min(4)
+        } else {
+            1
+        };
+        self.pause(player);
+        self.shuttle = direction * step;
+        if direction < 0 {
+            self.reverse = Some((std::time::Instant::now(), self.position));
+        } else {
+            self.toggle(player);
+            self.apply_speed(player);
+        }
+    }
+
+    /// Combine the preview override with the current span's exact conform rate.
+    fn apply_speed(&mut self, player: &Player) {
+        if let Some(id) = self.active.as_ref().and_then(|a| a.clip)
+            && let Some((_, span)) = self
+                .edit
+                .sequence
+                .clips
+                .iter()
+                .zip(&self.spans)
+                .find(|(c, _)| c.id == id)
+            && let Err(e) = player.command(&[
+                "set",
+                "speed",
+                &(span.speed.seconds() * f64::from(self.shuttle.max(1))).to_string(),
+            ])
+        {
+            self.status = e;
+        }
+    }
+
+    /// Stop shuttling and restore ordinary playback for the active clip.
     pub fn pause(&mut self, player: &Player) {
+        self.reverse = None;
+        self.reverse_pending = false;
+        let reset = self.shuttle > 1;
+        self.shuttle = 0;
+        if reset {
+            self.apply_speed(player);
+        }
         self.playing = false;
         let _ = player.pause(true);
     }
@@ -609,6 +685,7 @@ impl Session {
                 Notice::LoadError(error) => self.finish_load(player, Err(error)),
                 Notice::Restarted => {
                     self.restarts += 1;
+                    self.reverse_pending = false;
                     if self.active.as_ref().is_some_and(|active| active.loaded)
                         && self.queued_load.is_none()
                     {
@@ -652,6 +729,23 @@ impl Session {
                 tracing::warn!(%error, "playback");
                 self.stop(player);
                 self.status = error;
+            }
+        }
+        // Wait for a decoded picture before requesting another seek. On
+        // slow GOPs the wall clock can advance past intermediate pictures.
+        if let Some((start, origin)) = self.reverse
+            && !self.reverse_pending
+            && !self.loading
+        {
+            let elapsed = (start.elapsed().as_millis() as i64) * i64::from(self.shuttle.abs());
+            let target = origin
+                .checked_sub(Time::new(elapsed, 1000).unwrap())
+                .unwrap_or_default()
+                .max(Time::ZERO);
+            self.reverse_pending = true;
+            self.seek(player, target, false);
+            if target == Time::ZERO {
+                self.pause(player);
             }
         }
         if counters && self.playing && self.has_frame && self.can_render() {
@@ -720,6 +814,7 @@ impl Session {
             }
             self.position = self.duration();
         }
+        self.shuttle = 0;
         self.playing = false;
     }
 }

@@ -60,6 +60,21 @@ pub struct Key {
     pub pts: i64,
 }
 
+/// Select in presentation order, excluding any picture at the out point.
+/// This does not assume a constant sample duration or decode order.
+pub fn edge(media: &Media, clip: &Clip, last: bool) -> Option<i64> {
+    let frames = &media.frames;
+    let start = frames.partition_point(|p| *p < clip.start);
+    let end = frames.partition_point(|p| *p < clip.end);
+    let retained = frames.get(start..end)?;
+    if last {
+        retained.last()
+    } else {
+        retained.first()
+    }
+    .copied()
+}
+
 /// Find the picture presented at the tile's exact timeline center. Video-only
 /// CFR gives each picture a full timeline period even on a quantized source
 /// clock. The inverse mapping yields original PTS for the decoder.
@@ -240,6 +255,12 @@ impl Store {
         self.shutdown();
         self.restart_at = Some(Instant::now() + RESTART_DELAY);
         ctx.request_repaint_after(RESTART_DELAY);
+    }
+
+    /// Distinguish a completed decoder failure from pending work.
+    pub fn failed(&self, key: &Key) -> bool {
+        self.invalid.contains(&key.source)
+            || self.cache.get(key).is_some_and(|e| e.texture.is_none())
     }
 
     /// Returns an already uploaded texture without decoding synchronously.
@@ -450,6 +471,62 @@ mod tests {
         (path, media)
     }
 
+    /// A linear decode is an independent oracle for seeking to both sides
+    /// of a join in the generated VFR H.264 fixture with B pictures.
+    #[test]
+    #[ignore = "requires scripts/fixtures.py fixtures"]
+    fn join_images_match_linear_vfr_decode() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/vfr-avc.mp4");
+        let cancel = AtomicBool::new(false);
+        let media = spoolcut::media::inspect(&path, &cancel).unwrap();
+        let source = Source::new(&path, &media).unwrap();
+        let mut command = Command::new(process::tool("ffmpeg"));
+        command
+            .args(["-v", "error", "-nostdin", "-filter_threads", "1", "-i"])
+            .arg(&path)
+            .args([
+                "-vf",
+                "scale=128:72,format=rgb24",
+                "-fps_mode",
+                "passthrough",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
+            ]);
+        let rgb = process::run(
+            command,
+            &cancel,
+            Duration::from_secs(30),
+            (RGB_BYTES * 100) as u64,
+        )
+        .unwrap();
+        assert_eq!(rgb.len(), media.frames.len() * RGB_BYTES);
+        let join = media.boundaries[1];
+        let split = media.frames.partition_point(|p| *p < join);
+        for (start, end, last, index) in [
+            (media.start, join, true, split - 1),
+            (join, media.end, false, split),
+        ] {
+            let clip = Clip {
+                id: 1,
+                source: "fixture".into(),
+                start,
+                end,
+            };
+            let key = Key {
+                source: source.clone(),
+                pts: edge(&media, &clip, last).unwrap(),
+            };
+            let pixels = decode(&key, &cancel).unwrap();
+            assert!(
+                pixels == rgb[index * RGB_BYTES..(index + 1) * RGB_BYTES],
+                "incorrect retained picture {index}"
+            );
+        }
+    }
+
     #[test]
     fn sample_uses_presentation_time_within_the_trimmed_interval() {
         let (_, mut media) = fixture();
@@ -466,6 +543,8 @@ mod tests {
             end: media.delta(clip.start, clip.end).unwrap(),
             speed: Time::ONE,
         };
+        assert_eq!(edge(&media, &clip, false), Some(105));
+        assert_eq!(edge(&media, &clip, true), Some(310));
         assert_eq!(sample(&media, &clip, span, 0, 3), Some(110));
         assert_eq!(sample(&media, &clip, span, 1, 3), Some(209));
         assert_eq!(sample(&media, &clip, span, 2, 3), Some(209));

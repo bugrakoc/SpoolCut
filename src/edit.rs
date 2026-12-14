@@ -148,6 +148,30 @@ pub struct Clip {
     pub end: i64,
 }
 
+/// Absolute chapter cue. Rational seconds survive changes in timeline FPS.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Marker {
+    pub name: String,
+    pub color: [u8; 3],
+    #[serde(with = "marker_time")]
+    pub position: Time,
+}
+
+/// Use a rational string to avoid rounding positions in JSON readers.
+mod marker_time {
+    use super::Time;
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(time: &Time, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&time.to_string())
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Time, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// Ordered single-track sequence and its rate assignment, selection and
 /// recovery state. History snapshots store this rather than media payloads.
 #[derive(Clone, Debug, Default)]
@@ -156,6 +180,9 @@ pub struct Sequence {
     pub manual_rate: Option<Time>,
     pub automatic_rate: Option<Time>,
     pub selected: Option<u64>,
+    /// Additional selected IDs. The primary ID anchors range selection.
+    others: HashSet<u64>,
+    pub markers: Vec<Marker>,
     pub(crate) legacy_speeds: Option<BTreeMap<u64, u16>>,
     /// Recovery documents and history can hold still-invalid cuts while
     /// the user removes offending clips. Geometry always validates afresh.
@@ -184,6 +211,50 @@ pub(crate) fn validate_rate(rate: Time) -> Result<()> {
 }
 
 impl Sequence {
+    /// Test membership without depending on mutable timeline indices.
+    pub fn contains_selection(&self, id: u64) -> bool {
+        self.selected == Some(id) || self.others.contains(&id)
+    }
+
+    /// Shared by drag preview and commit. The original insertion boundary
+    /// counts only surviving clips after extracting the selected group.
+    pub fn move_order(&self, from: usize, insertion: usize) -> Vec<usize> {
+        let group = self
+            .clips
+            .get(from)
+            .is_some_and(|c| self.contains_selection(c.id));
+        let (moving, mut rest): (Vec<_>, Vec<_>) = (0..self.clips.len())
+            .partition(|&i| i == from || group && self.contains_selection(self.clips[i].id));
+        let slot = rest.partition_point(|i| *i < insertion);
+        rest.splice(slot..slot, moving);
+        rest
+    }
+
+    /// Single-clip gestures retain their lazy layout.
+    pub fn grouped(&self, index: usize) -> bool {
+        !self.others.is_empty()
+            && self
+                .clips
+                .get(index)
+                .is_some_and(|c| self.contains_selection(c.id))
+    }
+
+    /// Keep chapter ordering unambiguous even after loading external JSON.
+    pub fn validate_markers(&self) -> Result<()> {
+        if self
+            .markers
+            .iter()
+            .any(|m| m.position < Time::ZERO || m.name.trim().is_empty())
+            || self
+                .markers
+                .windows(2)
+                .any(|w| w[0].position >= w[1].position)
+        {
+            return Err("Expected named markers at distinct increasing non-negative times".into());
+        }
+        Ok(())
+    }
+
     /// Migrates old per-clip speed percentages only if every effective rate
     /// agrees. Otherwise migration would silently change playback speed.
     pub(crate) fn migrate(&mut self, sources: &BTreeMap<String, Source>) -> Result<()> {
@@ -364,7 +435,7 @@ struct History {
 pub struct Edit {
     pub sources: BTreeMap<String, Source>,
     pub sequence: Sequence,
-    pub clipboard: Option<Clip>,
+    pub clipboard: Option<Vec<Clip>>,
     past: Vec<History>,
     future: Vec<History>,
     next_id: u64,
@@ -424,8 +495,69 @@ impl Edit {
 
     /// Keeps selection tied to an existing clip ID, not its mutable position.
     pub fn select(&mut self, id: Option<u64>) {
+        self.sequence.others.clear();
         self.sequence.selected =
             id.filter(|id| self.sequence.clips.iter().any(|clip| clip.id == *id));
+    }
+
+    /// Shift extends from a fixed anchor. Toggle removes or adds one ID.
+    pub fn select_index(&mut self, index: usize, toggle: bool, range: bool) {
+        let seq = &mut self.sequence;
+        let Some(id) = seq.clips.get(index).map(|c| c.id) else {
+            return;
+        };
+        if range && let Some(anchor) = seq.clips.iter().position(|c| Some(c.id) == seq.selected) {
+            if !toggle {
+                seq.others.clear();
+            }
+            seq.others.extend(
+                seq.clips[anchor.min(index)..=anchor.max(index)]
+                    .iter()
+                    .map(|c| c.id)
+                    .filter(|i| Some(*i) != seq.selected),
+            );
+        } else if toggle {
+            if seq.selected == Some(id) {
+                seq.selected = seq
+                    .clips
+                    .iter()
+                    .find(|c| seq.others.contains(&c.id))
+                    .map(|c| c.id);
+                if let Some(new) = seq.selected {
+                    seq.others.remove(&new);
+                }
+            } else if !seq.others.remove(&id)
+                && let Some(old) = seq.selected.replace(id)
+            {
+                seq.others.insert(old);
+            }
+        } else {
+            self.select(Some(id))
+        }
+    }
+
+    /// Marker edits do not require playable media or alter any source cuts.
+    pub fn set_markers(&mut self, mut markers: Vec<Marker>) -> Result<()> {
+        markers.sort_by_key(|m| m.position);
+        let mut next = self.sequence.clone();
+        next.markers = markers;
+        next.validate_markers()?;
+        if next.markers != self.sequence.markers {
+            self.finish(next);
+        }
+        Ok(())
+    }
+
+    /// Snapshot in timeline order regardless of selection order.
+    fn group(&self) -> Result<Vec<Clip>> {
+        self.selected()?;
+        Ok(self
+            .sequence
+            .clips
+            .iter()
+            .filter(|c| self.sequence.contains_selection(c.id))
+            .cloned()
+            .collect())
     }
 
     /// Resolves the selected instance or reports that selection is required.
@@ -522,48 +654,76 @@ impl Edit {
 
     // Reserve the next ID in the candidate, advancing the counter only after
     // commit succeeds. The first clip also establishes the automatic rate.
-    fn insert_clip(&mut self, mut clip: Clip, index: usize) -> Result<()> {
-        self.sources
-            .get(&clip.source)
-            .ok_or("Unknown clip source")?
-            .available()?;
+    fn insert_clip(&mut self, clip: Clip, index: usize) -> Result<()> {
+        self.insert_group(vec![clip], index)
+    }
+
+    /// Allocate fresh IDs only once the entire candidate can commit.
+    fn insert_group(&mut self, mut clips: Vec<Clip>, index: usize) -> Result<()> {
         let mut next = self.sequence.clone();
         if next.legacy_speeds.is_some() {
             return Err(
                 "Relink the original sources before adding clips to a legacy project".into(),
             );
         }
-        let id = self
-            .next_id
-            .checked_add(1)
-            .ok_or("No more clip IDs available")?;
-        clip.id = id;
-        next.selected = Some(id);
-        if next.clips.is_empty() {
-            next.automatic_rate = self.sources[&clip.source].available()?.nominal;
+        let mut id = self.next_id;
+        if clips.is_empty() {
+            return Err("Clip clipboard is empty".into());
         }
-        next.clips.insert(index.min(next.clips.len()), clip);
+        next.others.clear();
+        for (i, clip) in clips.iter_mut().enumerate() {
+            let media = self
+                .sources
+                .get(&clip.source)
+                .ok_or("Unknown clip source")?
+                .available()?;
+            id = id.checked_add(1).ok_or("No more clip IDs available")?;
+            clip.id = id;
+            if i == 0 {
+                next.selected = Some(id);
+                if next.clips.is_empty() {
+                    next.automatic_rate = media.nominal;
+                }
+            } else {
+                next.others.insert(id);
+            }
+        }
+        let slot = index.min(next.clips.len());
+        next.clips.splice(slot..slot, clips);
         self.commit(next)?;
         self.next_id = id;
         Ok(())
     }
 
+    /// Place copies immediately after the last selected clip, preserving the clipboard.
+    pub fn duplicate(&mut self) -> Result<()> {
+        let clips = self.group()?;
+        let slot = self
+            .sequence
+            .clips
+            .iter()
+            .rposition(|c| self.sequence.contains_selection(c.id))
+            .unwrap()
+            + 1;
+        self.insert_group(clips, slot)
+    }
+
     /// Copies source cuts to the internal clip clipboard without editing.
     pub fn copy(&mut self) -> Result<()> {
-        self.clipboard = Some(self.selected()?.clone());
+        self.clipboard = Some(self.group()?);
         Ok(())
     }
 
-    /// Removes the selected instance before updating the clipboard; a failed
+    /// Removes the selected group before updating the clipboard; a failed
     /// removal must not overwrite the previous clipboard contents.
     pub fn cut(&mut self) -> Result<()> {
-        let clip = self.selected()?.clone();
+        let clip = self.group()?;
         self.remove_selected(true)?;
         self.clipboard = Some(clip);
         Ok(())
     }
 
-    /// Removes the selected clip, including from a recoverable sequence.
+    /// Removes the selected clips, including from a recoverable sequence.
     pub fn remove(&mut self) -> Result<()> {
         self.remove_selected(false)
     }
@@ -572,13 +732,15 @@ impl Edit {
     /// keep invalid remainders editable so any offending clip can be removed.
     /// A cut still fails if a fully available legacy remainder cannot migrate.
     fn remove_selected(&mut self, cut: bool) -> Result<()> {
-        let id = self.selected()?.id;
+        self.selected()?;
         let mut next = self.sequence.clone();
-        next.clips.retain(|clip| clip.id != id);
+        next.clips
+            .retain(|clip| !self.sequence.contains_selection(clip.id));
         if let Some(speeds) = &mut next.legacy_speeds {
-            speeds.remove(&id);
+            speeds.retain(|id, _| !self.sequence.contains_selection(*id));
         }
         next.selected = None;
+        next.others.clear();
         self.finish_removal(next, cut)
     }
 
@@ -605,11 +767,15 @@ impl Edit {
             if let Some(speeds) = &mut next.legacy_speeds {
                 speeds.remove(&clip.id);
             }
+            next.others.remove(&clip.id);
             if next.selected == Some(clip.id) {
                 next.selected = None;
             }
             false
         });
+        if next.selected.is_none() {
+            next.others.clear();
+        }
         if expected == 0 {
             self.finish(next);
         } else {
@@ -624,7 +790,7 @@ impl Edit {
         if self
             .clipboard
             .as_ref()
-            .is_some_and(|clip| clip.source == source)
+            .is_some_and(|clips| clips.iter().any(|clip| clip.source == source))
         {
             self.clipboard = None;
         }
@@ -661,25 +827,30 @@ impl Edit {
         Ok(())
     }
 
-    /// Inserts the copied cuts as a new instance with a fresh ID.
+    /// Inserts copied intervals in timeline order with fresh IDs.
     pub fn paste(&mut self, index: usize) -> Result<()> {
         let clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
-        self.insert_clip(clip, index)
+        self.insert_group(clip, index)
     }
 
-    /// Moves an instance to a pre-removal insertion slot, preserving its cuts.
+    /// Moves an instance or selected group to a pre-removal insertion slot.
     pub fn reorder(&mut self, index: usize, insertion: usize) -> Result<()> {
         let mut next = self.sequence.clone();
         if index >= next.clips.len() {
             return Err("Clip no longer exists".into());
         }
-        let target = insertion
-            .saturating_sub(usize::from(insertion > index))
-            .min(next.clips.len() - 1);
-        if target != index {
-            let clip = next.clips.remove(index);
-            next.selected = Some(clip.id);
-            next.clips.insert(target, clip);
+        let moving = next.clips[index].id;
+        if !next.contains_selection(moving) {
+            next.selected = Some(moving);
+            next.others.clear();
+        }
+        let rest: Vec<_> = next
+            .move_order(index, insertion)
+            .into_iter()
+            .map(|i| next.clips[i].clone())
+            .collect();
+        if rest != next.clips {
+            next.clips = rest;
             self.commit(next)?;
         }
         Ok(())
@@ -701,6 +872,7 @@ impl Edit {
         let (trimmed, _) = trim_at(clip, media, speed, left, target)?;
         if *clip != trimmed {
             let mut next = self.sequence.clone();
+            next.others.clear();
             next.selected = Some(clip.id);
             next.clips[index] = trimmed;
             self.commit(next)?;
@@ -731,6 +903,7 @@ impl Edit {
             .checked_add(1)
             .ok_or("No more clip IDs available")?;
         right.id = id;
+        next.others.clear();
         next.selected = Some(right.id);
         next.clips.insert(index + 1, right);
         self.commit(next)?;
@@ -801,8 +974,11 @@ impl Edit {
         {
             return Err("The replacement has a different time base or nominal rate".into());
         }
-        if let Some(clip) = &self.clipboard
-            && clip.source == id
+        for clip in self
+            .clipboard
+            .iter()
+            .flatten()
+            .filter(|clip| clip.source == id)
         {
             validate_cut(clip, media)?;
         }
@@ -1038,6 +1214,79 @@ mod tests {
             None,
         ));
         (edit, id)
+    }
+
+    /// Reverse click order must not reverse the copied intervals. Every
+    /// operation restores both the original IDs and the selection on undo.
+    #[test]
+    fn disjoint_group_transactions() {
+        let (mut edit, id) = example();
+        for i in 0..4 {
+            edit.insert(&id, i).unwrap();
+        }
+        edit.trim(2, true, 24).unwrap();
+        edit.select_index(2, false, false);
+        edit.select_index(0, true, false);
+        let initial = edit.sequence.clips.clone();
+        edit.copy().unwrap();
+        edit.reorder(0, 4).unwrap();
+        let moved = [1, 3, 0, 2].map(|i| initial[i].clone());
+        assert_eq!(edit.sequence.clips, moved);
+        edit.undo();
+        assert_eq!(edit.sequence.clips, initial);
+        edit.redo();
+        assert_eq!(edit.sequence.clips, moved);
+        edit.undo();
+        edit.duplicate().unwrap();
+        assert_eq!(edit.sequence.clips[4].start, 24);
+        assert_eq!(
+            edit.sequence
+                .clips
+                .iter()
+                .map(|c| c.id)
+                .collect::<HashSet<_>>()
+                .len(),
+            6
+        );
+        edit.undo();
+        edit.remove().unwrap();
+        assert_eq!(
+            edit.sequence.clips,
+            [initial[1].clone(), initial[3].clone()]
+        );
+        edit.paste(0).unwrap();
+        assert_eq!(edit.sequence.clips[1].start, 24);
+        let spans = edit.sequence.spans(&edit.sources).unwrap();
+        assert!(spans.windows(2).all(|w| w[0].end == w[1].start));
+        edit.undo();
+        edit.undo();
+        assert_eq!(edit.sequence.clips, initial);
+        edit.select_index(3, false, true);
+        edit.cut().unwrap();
+        assert!(edit.sequence.clips.is_empty());
+        edit.undo();
+        assert_eq!(edit.sequence.clips, initial);
+    }
+
+    #[test]
+    fn markers_keep_absolute_time_across_ripple_reorder_and_conform() {
+        let (mut edit, id) = example();
+        edit.insert(&id, 0).unwrap();
+        edit.insert(&id, 1).unwrap();
+        let m = Marker {
+            name: "Intro".into(),
+            color: [1, 2, 3],
+            position: Time::new(123, 24).unwrap(),
+        };
+        edit.set_markers(vec![m.clone()]).unwrap();
+        assert!(edit.set_markers(vec![m.clone(), m.clone()]).is_err());
+        edit.undo();
+        assert!(edit.sequence.markers.is_empty());
+        edit.redo();
+        edit.reorder(1, 0).unwrap();
+        edit.remove().unwrap();
+        edit.set_rate(Some(Time::integer(30))).unwrap();
+        assert_eq!(edit.sequence.markers, [m]);
     }
 
     /// Removing a repeated source is one transaction, even across
