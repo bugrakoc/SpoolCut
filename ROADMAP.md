@@ -746,6 +746,25 @@ evidence of a stable-version regression. Preserve approved deferrals
 
 ## 0.9.0 — Editing productivity
 
+The following non-release-blocking findings from maintainer testing of
+0.8.0-rc.2 are deferred to 0.9.0. They specify the desired behavior;
+leave visual design and implementation decisions to the implementation agent.
+
+- [ ] Make right-clicking a media-bin item highlight that item and its
+  timeline instances, consistently with left-clicking the item.
+- [ ] Improve the relational highlight linking a media-bin item to its
+  timeline instances. The current yellow bars over the instances do not
+  communicate their relationship to the media-bin item intuitively; make
+  the relationship immediately recognizable.
+- [ ] Make primary click-selection highlights mutually exclusive between
+  the media bin and timeline. Clicking a timeline clip must clear the
+  previous media-bin primary highlight, just as clicking a media-bin item
+  already clears the timeline primary highlight. Distinguish primary
+  selection from the separate relational highlight between a source and
+  its timeline instances.
+- [ ] Tone down the timeline audio waveform color so that the waveform
+  remains readable but is less visually distracting.
+
 - [ ] Add multiple clip selection (Ctrl/Shift selection) with group move,
   copy, duplicate and delete. Define predictable ordering for disjoint
   selections and preserve stable clip identities, exact source cuts and
