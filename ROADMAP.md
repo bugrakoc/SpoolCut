@@ -1029,6 +1029,30 @@ and real-camera 240 fps remain open.
   partial failures, cache invalidation, bulk relinking and exact project
   cut preservation on both platforms.
 
+### Desktop UI improvements
+
+- [ ] Add an "About SpoolCut..." entry under Help that opens an About
+  dialog showing the application name and current version from canonical
+  version metadata.
+- [ ] Make clicking a marker in the Markers list seek the timeline
+  playhead to that marker's exact timeline position and update the preview.
+  Bring the position into view when necessary; retain existing marker
+  name, color and removal controls without unintended edits or seeks.
+- [ ] Improve the horizontal timeline scrollbar at the bottom-left of the
+  window. Widen its usable track for easier interaction. Scale the
+  draggable thumb inversely with timeline zoom: enlarge it when zooming
+  out and shrink it when zooming in, reflecting the visible fraction of
+  the timeline while retaining a usable minimum grab size. Show the
+  playhead position across the full timeline range as a thin vertical
+  indicator in the same red color as the timeline playhead. Keep the
+  thumb and indicator synchronized with scrolling, zoom, seeking,
+  playback, timeline edits and window resizing.
+- [ ] Move the existing Export button to the far right of its current
+  row, preserving its action and enabled/disabled behavior.
+- [ ] Verify the About dialog, marker navigation, scrollbar geometry and
+  playhead indicator across zoom levels and window sizes, and Export
+  button alignment on Linux and Windows.
+
 ## 0.11.0 — Project management and reliability
 
 - [ ] Adopt `*.spoolcut` as the default project filename extension instead
