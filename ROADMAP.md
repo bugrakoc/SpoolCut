@@ -863,7 +863,10 @@ native coverage and the deferred independent review.
 ## 0.9.0 — Editing productivity
 
 Implementation candidate [0.9.0-rc.2](docs/RELEASE_NOTES_0.9.0-rc.2.md)
-is ready for qualification. Cross-platform acceptance remains open.
+has undergone Windows delta qualification and maintainer testing on native
+Fedora KDE Wayland with an RTX 4070 Ti. Corrective work and outstanding
+qualification are scheduled for 0.9.0-rc.3 below. Cross-platform acceptance
+remains open.
 
 The following non-release-blocking findings from maintainer testing of
 0.8.0-rc.2 are deferred to 0.9.0. They specify the desired behavior;
@@ -908,6 +911,84 @@ leave visual design and implementation decisions to the implementation agent.
 - [ ] Test native editing workflows, marker persistence, group editing
   and undo/redo, keyboard focus and bindings, static join frame accuracy,
   and lossless export parity on Linux and Windows.
+
+
+### Release-candidate hardening — 0.9.0-rc.3
+
+Maintainer-supplied rc.2 qualification (2026-12-16) covers the delta from
+`3013ab1f8f00431adc0aabfd733cfe1b1c5114df` to
+`ea0a5b623b461e0047b60daa57f340a107c83420`. Windows 11 build 26100
+(QEMU/KVM, four logical processors, Mesa llvmpipe, CPU decoding) passed
+frame-rate selection and validation, populated-timeline confirmation and
+undo, frame-anchored marker retiming and persistence, cut navigation,
+waveform visibility persistence, default-valued shortcut migration and
+basic JKL transport. Packaged playback and CLI regression checks passed,
+including the previously failing HEVC endpoint and synthetic 240 fps
+lossless export cases. Clip controls were only partially qualified.
+Native Fedora testing identified the UI findings below. These results
+are not full release acceptance; preserve the stated coverage limits.
+
+#### Confirmed findings and requested UX changes
+
+- [ ] Correct the outdated bundled `Read me.md`, which identifies rc.2
+  as 0.7.0. Use canonical version metadata where practical to prevent
+  recurrence; verify the Linux and Windows packages.
+- [ ] Default View > Markers to off for fresh installations. Placing a
+  marker must automatically enable marker visibility. Preserve manual
+  visibility controls and existing saved user preferences.
+- [ ] Make the marker list beneath the Media Bin independently
+  collapsible and expandable.
+- [ ] Redesign marker rows as a single horizontal line: compact square
+  color indicator/button, editable name field occupying the remaining
+  width, and narrow trash-bin icon-only Remove button with an accessible
+  label or tooltip.
+- [ ] Fix selection rendering for Media Bin items with wrapped filenames.
+  Selecting an item must not insert a blank line or overlap its filename
+  with the diamond indicator. Verify single-line and multiline filenames
+  in selected and unselected states.
+- [ ] Add Save As… beside Save and under File, with configurable
+  Ctrl+Shift+S by default. A successful Save As makes the new path the
+  active project without modifying the original file; cancellation or
+  failure must preserve the active path and project state. Retain the
+  current project format and extension policy; the extension change
+  remains scheduled for 0.11.0.
+- [ ] Add Reveal file location to the Media Bin item context menu. Open
+  the source's containing directory in Windows Explorer, Dolphin or
+  the applicable platform file manager, selecting the file where
+  supported. Fall back to opening the directory and handle missing
+  files or unavailable file managers gracefully.
+- [ ] Restore visual movement animation and feedback for multi-selected
+  timeline clips, consistent with single-clip movement and lightweight
+  rendering. Cover contiguous and disjoint selections; preserve relative
+  ordering, magnetic displacement, exact cuts, keyframe constraints,
+  undo and drag cancellation semantics.
+
+#### Outstanding qualification and release gates
+
+The following are coverage gaps, not established product defects.
+Investigate and correct demonstrated regressions only; do not introduce
+a dedicated optimization or benchmarking subsystem.
+
+- [ ] Verify live Media Bin drag-row and copy-cursor feedback, proposed
+  ordering for disjoint group moves, and continuous trim-grip/keyframe
+  rendering during gestures on Linux and Windows.
+- [ ] Qualify reverse shuttle cadence, responsiveness and playhead
+  synchronization with representative high-resolution and long-GOP
+  footage on native and software-rendered setups. Basic reverse transport
+  passed; smoothness is not yet established.
+- [ ] Seed an rc.1 profile with non-default bindings for the migrated
+  previous/next keyframe and auxiliary Redo actions. Verify upgrade
+  preserves custom assignments and resolves or reports conflicts with
+  new cut-navigation and Save As shortcuts. Existing default-valued
+  migration passed on Windows.
+- [ ] Complete physical audio playback, valid internal clip splitting,
+  and real-camera 240 fps lossless export qualification where suitable
+  footage is available. Retain synthetic regression fixtures and report
+  unavailable hardware or media as unverified, not passed.
+- [ ] Rebuild and qualify rc.3 for Linux and Windows, preserving the
+  applicable rc.2 regression evidence and verifying the new changes.
+  Obtain maintainer release acceptance; do not publish or tag the stable
+  release without explicit approval.
 
 ## 0.10.0 — Media management
 
