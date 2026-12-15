@@ -862,6 +862,10 @@ native coverage and the deferred independent review.
 
 ## 0.9.0 — Editing productivity
 
+The maintainer approved rc.3 for stable publication on 2026-12-16. The
+[stable release notes](docs/RELEASE_NOTES_0.9.0.md) record the scope and
+remaining qualification limits.
+
 Implementation candidate [0.9.0-rc.2](docs/RELEASE_NOTES_0.9.0-rc.2.md)
 has undergone Windows delta qualification and maintainer testing on native
 Fedora KDE Wayland with an RTX 4070 Ti. Corrective work and outstanding
@@ -978,7 +982,7 @@ Linux X11 held-gesture samples, a valid internal keyframe split and
 custom profile migration passed. 4K HEVC reverse stalled on the tested
 machine with both software and GPU rendering. The rc.2 software control
 reproduced the stall. Windows interactive coverage, physical audio,
-real-camera 240 fps and maintainer acceptance remain open.
+and real-camera 240 fps remain open.
 
 - [ ] Verify live Media Bin drag-row and copy-cursor feedback, proposed
   ordering for disjoint group moves, and continuous trim-grip/keyframe
@@ -998,8 +1002,7 @@ real-camera 240 fps and maintainer acceptance remain open.
   unavailable hardware or media as unverified, not passed.
 - [ ] Rebuild and qualify rc.3 for Linux and Windows, preserving the
   applicable rc.2 regression evidence and verifying the new changes.
-  Obtain maintainer release acceptance; do not publish or tag the stable
-  release without explicit approval.
+- [x] Obtain explicit maintainer approval for stable publication.
 
 ## 0.10.0 — Media management
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- Group editing, timeline markers, join inspection and customizable shortcuts.
+- Save As, Reveal file location and exact timeline rate presets through 240 fps.
+
+See the [stable release notes](docs/RELEASE_NOTES_0.9.0.md).
+
 ## 0.9.0-rc.3 — Testing candidate
 
 - Save As, custom shortcut migration and Reveal file location.

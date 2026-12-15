@@ -8,11 +8,8 @@ It copies audio by default and offers explicit audio encoding for speed changes.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-**Latest stable release: [SpoolCut 0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0)** (2026-12-15).
+**Latest stable release: [SpoolCut 0.9.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.9.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
-
-The [0.9.0-rc.3 testing guide](docs/RELEASE_NOTES_0.9.0-rc.3.md) covers
-Save As, Media Bin changes, marker controls and group movement.
 
 ## Features
 
@@ -32,7 +29,7 @@ Save As, Media Bin changes, marker controls and group movement.
 - Independent staged-output verification and safe rejection of unsupported
   media or timing combinations.
 
-See the [0.8.0 release notes](docs/RELEASE_NOTES_0.8.0.md) for changes,
+See the [0.9.0 release notes](docs/RELEASE_NOTES_0.9.0.md) for changes,
 qualification evidence and known limitations, and the
 [project roadmap](ROADMAP.md) for future development.
 
