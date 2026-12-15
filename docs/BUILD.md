@@ -1,11 +1,11 @@
 # SpoolCut Rust + egui
 
-This is the SpoolCut 0.7.0 Rust + egui editor. It targets native X11,
+SpoolCut targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.7.0 roadmap](../ROADMAP.md#070--interactive-timeline-and-broader-timing-compatibility)
+See the [0.9.0 roadmap](../ROADMAP.md#090--editing-productivity)
 for qualification progress.
 
 ```sh
@@ -37,7 +37,7 @@ for confirmation and shows each clip's speed and duration changes.
 
 Projects use the 0.6.0 JSON format with exact source PTS and rational
 timeline FPS. Open an existing project, relink missing media from the
-Media Bin, and use **Save** or **Save Copy**. Older per-clip speed
+Media Bin, and use **Save**, **Save As** or **Save Copy**. Older per-clip speed
 projects migrate when all clips agree on one timeline FPS. Relative
 source paths resolve from the project file. If a referenced source is
 missing, relink it or remove its clips to resume playback and export.

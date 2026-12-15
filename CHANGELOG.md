@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-rc.3 — Testing candidate
+
+- Save As, custom shortcut migration and Reveal file location.
+- Collapsible marker rows, stable filename wrapping and animated group moves.
+- Versioned package guides and checks for both distribution formats.
+
+See the [candidate testing guide](docs/RELEASE_NOTES_0.9.0-rc.3.md).
+
 ## 0.9.0-rc.2 — Testing candidate
 
 - Frame-anchored markers during FPS changes and exact rate presets through 240 fps.

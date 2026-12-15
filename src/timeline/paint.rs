@@ -248,33 +248,29 @@ impl Timeline {
                 .spans
                 .get(index)
                 .map_or(world, |&span| world_bounds(self.view, span));
-            let animated = if self.animations
-                && group.is_none()
-                && !trimming
-                && !placeholder
-                && world[1] - world[0] >= 1.0
-            {
-                let mut motion = prior.remove(&index).unwrap_or(Motion {
-                    from: base,
-                    to: base,
-                    started: now,
-                });
-                let animated = motion.sample(world, now);
-                let on_screen = |edges: [f64; 2]| {
-                    edges[1] >= self.view.scroll - 100.0
-                        && edges[0] <= self.view.scroll + self.view.width + 100.0
+            let animated =
+                if self.animations && !trimming && !placeholder && world[1] - world[0] >= 1.0 {
+                    let mut motion = prior.remove(&index).unwrap_or(Motion {
+                        from: base,
+                        to: base,
+                        started: now,
+                    });
+                    let animated = motion.sample(world, now);
+                    let on_screen = |edges: [f64; 2]| {
+                        edges[1] >= self.view.scroll - 100.0
+                            && edges[0] <= self.view.scroll + self.view.width + 100.0
+                    };
+                    let moving = animated != world && (on_screen(animated) || on_screen(world));
+                    if moving {
+                        ui.ctx().request_repaint();
+                    }
+                    if moving || (world != base && (on_screen(world) || on_screen(base))) {
+                        self.motion.insert(index, motion);
+                    }
+                    animated
+                } else {
+                    world
                 };
-                let moving = animated != world && (on_screen(animated) || on_screen(world));
-                if moving {
-                    ui.ctx().request_repaint();
-                }
-                if moving || (world != base && (on_screen(world) || on_screen(base))) {
-                    self.motion.insert(index, motion);
-                }
-                animated
-            } else {
-                world
-            };
             let bounds = clip_rect(track, self.view, animated);
             if bounds.intersect(track).width() >= 0.75 {
                 pictures.push(Picture {
@@ -821,6 +817,61 @@ fn feedback(ui: &egui::Ui, paint: &egui::Painter, track: Rect, message: &str, co
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// Exercise the paint path itself: both selected instances and displaced
+    /// survivors should animate toward the commit permutation without editing.
+    #[test]
+    fn group_preview_animates_and_cancels() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
+        let mut s = Session::default();
+        let id = s
+            .edit
+            .import(edit::Source::new(path, Some(media.into()), None));
+        for i in 0..4 {
+            s.edit.insert(&id, i).unwrap();
+        }
+        s.spans = s.edit.sequence.spans(&s.edit.sources).unwrap();
+        let original = s.edit.sequence.clips.clone();
+        for second in [1, 2] {
+            s.edit.select_index(second, false, false);
+            s.edit.select_index(0, true, false);
+            let mut timeline = Timeline {
+                thumbnails: false,
+                waveforms: false,
+                view: View {
+                    scroll: 0.,
+                    width: 900.,
+                    scale: 800. / s.duration().seconds(),
+                },
+                ..Default::default()
+            };
+            egui::__run_test_ui(|ui| {
+                timeline.paint_track(
+                    ui,
+                    ui.painter(),
+                    &s,
+                    TrackFrame {
+                        rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(900., 90.)),
+                        proposal: Ok(Some(Proposal::Move { from: 0, to: 3 })),
+                        floating: None,
+                        hover: None,
+                        allow_thumbnails: false,
+                    },
+                );
+            });
+            let order = s.edit.sequence.move_order(0, 4);
+            for (slot, index) in order.into_iter().enumerate() {
+                let motion = &timeline.motion[&index];
+                assert_eq!(motion.to, world_bounds(timeline.view, s.spans[slot]));
+                assert_ne!(motion.to, motion.from);
+            }
+            timeline.cancel();
+            assert!(timeline.motion.is_empty());
+            assert_eq!(s.edit.sequence.clips, original);
+        }
+    }
 
     #[test]
     fn boundary_marks_map_exact_cut_ticks_at_retimed_speed_and_limit_density() {

@@ -2,6 +2,7 @@
 
 mod actions;
 mod productivity;
+mod reveal;
 use actions::{SavedProject, button};
 mod export_settings;
 
@@ -183,7 +184,6 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                     crate::wayland_drop::FileDrop::new(cc)
                 },
             );
-            editor.tools.markers = !diagnostic;
             if !diagnostic && let Some(storage) = cc.storage {
                 editor.tools.restore(storage);
                 editor.timeline.animations =
@@ -193,7 +193,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                 editor.timeline.waveforms =
                     storage.get_string("timeline_waveforms").as_deref() != Some("false");
                 editor.tools.markers =
-                    storage.get_string("markers_visible").as_deref() != Some("false");
+                    storage.get_string("markers_visible").as_deref() == Some("true");
                 editor.export_container = storage
                     .get_string("export_container")
                     .as_deref()
@@ -215,7 +215,8 @@ pub type Outcome = Rc<RefCell<Option<Result<()>>>>;
 enum Dialog {
     Import,
     Open,
-    Save,
+    SaveAs,
+    SaveCopy,
     Relink(String),
 }
 
@@ -539,11 +540,12 @@ impl Editor {
         match dialog {
             Dialog::Import => self.import_media(paths, false),
             Dialog::Open => self.open(path),
-            Dialog::Save => {
+            Dialog::SaveAs | Dialog::SaveCopy => {
+                let activate = matches!(dialog, Dialog::SaveAs);
                 let edit = self.snapshot();
-                self.start_task("Saving project copy…", false, move |_| {
+                self.start_task("Saving project…", false, move |_| {
                     project::save(&path, &edit)
-                        .map(|()| Response::Saved(path, false, SavedProject::capture(&edit)))
+                        .map(|()| Response::Saved(path, activate, SavedProject::capture(&edit)))
                 });
             }
             Dialog::Relink(id) => {
@@ -555,10 +557,10 @@ impl Editor {
     }
 
     /// Explicit Save replaces the associated project; otherwise request a
-    /// new destination via the no-clobber Save Copy path.
+    /// new destination via the no-clobber Save As path.
     fn save_project(&mut self) {
         let Some(path) = self.project_path.clone() else {
-            self.dialog(Dialog::Save);
+            self.dialog(Dialog::SaveAs);
             return;
         };
         let edit = self.snapshot();
@@ -582,8 +584,12 @@ impl Editor {
                     .pick_file()
                     .into_iter()
                     .collect(),
-                Dialog::Save => project()
-                    .set_title("Save Project Copy")
+                Dialog::SaveAs | Dialog::SaveCopy => project()
+                    .set_title(if matches!(dialog, Dialog::SaveAs) {
+                        "Save Project As"
+                    } else {
+                        "Save Project Copy"
+                    })
                     .set_file_name("Untitled.spoolcut.json")
                     .save_file()
                     .into_iter()
@@ -868,9 +874,10 @@ impl Editor {
                     self.save_project();
                 }
                 for (label, action) in [
+                    ("Save As…", Dialog::SaveAs),
                     ("Import Media…", Dialog::Import),
                     ("Open Project…", Dialog::Open),
-                    ("Save Copy…", Dialog::Save),
+                    ("Save Copy…", Dialog::SaveCopy),
                 ] {
                     if ui.button(label).clicked() {
                         ui.close();
@@ -963,6 +970,13 @@ impl Editor {
             {
                 self.save_project();
             }
+            if ui
+                .add(button("Save As…"))
+                .on_hover_text(self.tools.hint("Save as"))
+                .clicked()
+            {
+                self.dialog(Dialog::SaveAs);
+            }
             ui.separator();
             if ui
                 .add(button("Undo"))
@@ -1002,6 +1016,7 @@ impl Editor {
         ui.separator();
         let mut selected = None;
         let mut append = false;
+        let mut reveal = None;
         let mut remove = None;
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 78.0).max(60.0))
@@ -1018,47 +1033,17 @@ impl Editor {
                     };
                     let selected_item = self.session.bin_active
                         && self.session.selected_source.as_ref() == Some(id);
-                    let label = if selected_item {
-                        format!("     {label}")
-                    } else {
-                        label
-                    };
-                    let response = ui.add(
-                        egui::Button::new(&label)
-                            .selected(selected_item && !unavailable)
-                            .frame(!unavailable)
-                            .min_size(egui::vec2(ui.available_width(), 26.0))
-                            .sense(egui::Sense::click_and_drag()),
-                    );
-                    if unavailable && ui.is_rect_visible(response.rect) {
-                        let painter = ui.painter_at(response.rect);
-                        paint_missing(&painter, response.rect, selected_item);
-                        painter.text(
-                            response.rect.left_center() + egui::vec2(8.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            &label,
-                            egui::TextStyle::Button.resolve(ui.style()),
-                            ui.visuals().text_color(),
-                        );
-                    }
-                    if selected_item {
-                        crate::timeline::source_badge(
-                            ui.painter(),
-                            response.rect.left_center() + egui::vec2(11., 0.),
-                        );
-                        ui.painter().rect_stroke(
-                            response.rect,
-                            2.,
-                            egui::Stroke::new(2., egui::Color32::from_rgb(36, 188, 187)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    let response = bin_row(ui, &label, selected_item, unavailable);
                     response.context_menu(|ui| {
                         if ui
                             .button(actions::removal_label(self.session.edit.instances(id)))
                             .clicked()
                         {
                             remove = Some(id.clone());
+                            ui.close();
+                        }
+                        if ui.button("Reveal file location").clicked() {
+                            reveal = Some(source.path.clone());
                             ui.close();
                         }
                     });
@@ -1083,6 +1068,11 @@ impl Editor {
                     ui.label("Drop video files here");
                 }
             });
+        if let Some(path) = reveal {
+            self.start_task("Locating file…", false, move |_| {
+                reveal::show(&path).map(Response::Message)
+            });
+        }
         if let Some(id) = remove {
             self.request_removal(id);
         }
@@ -1399,12 +1389,21 @@ impl eframe::App for Editor {
             .max_size(460.0)
             .show(ui, |ui| {
                 if self.tools.markers {
-                    egui::Panel::bottom("markers")
-                        .resizable(true)
-                        .default_size(160.)
-                        .min_size(65.)
-                        .max_size((ui.available_height() * 0.6).max(65.))
-                        .show(ui, |ui| self.marker_panel(ui));
+                    let collapsed = self.tools.collapsed;
+                    egui::Panel::bottom(if collapsed {
+                        "markers-header"
+                    } else {
+                        "markers"
+                    })
+                    .resizable(!collapsed)
+                    .default_size(if collapsed { 32. } else { 160. })
+                    .min_size(if collapsed { 32. } else { 65. })
+                    .max_size(if collapsed {
+                        32.
+                    } else {
+                        (ui.available_height() * 0.6).max(65.)
+                    })
+                    .show(ui, |ui| self.marker_panel(ui));
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("bin-column")
@@ -1506,4 +1505,76 @@ pub fn clock(time: Time) -> String {
         millis / 1000 % 60,
         millis % 1000
     )
+}
+
+/// Give all media states a shared text layout and a fixed selection gutter.
+fn bin_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected_item: bool,
+    unavailable: bool,
+) -> egui::Response {
+    // Reserve the badge gutter even without selection so wrapping
+    // and hit bounds stay identical across selection changes.
+    let width = ui.available_width();
+    let galley = ui.painter().layout(
+        label.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        ui.visuals().text_color(),
+        (width - 29.).max(1.),
+    );
+    let response = ui.add(
+        egui::Button::new("")
+            .selected(selected_item && !unavailable)
+            .frame(!unavailable)
+            .min_size(egui::vec2(width, (galley.size().y + 8.).max(26.)))
+            .sense(egui::Sense::click_and_drag()),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if ui.is_rect_visible(response.rect) {
+        let painter = ui.painter_at(response.rect);
+        if unavailable {
+            paint_missing(&painter, response.rect, selected_item);
+        }
+        painter.galley(
+            response.rect.left_center() + egui::vec2(22., -galley.size().y / 2.),
+            galley,
+            ui.visuals().text_color(),
+        );
+    }
+    if selected_item {
+        crate::timeline::source_badge(
+            ui.painter(),
+            response.rect.left_center() + egui::vec2(11., 0.),
+        );
+        ui.painter().rect_stroke(
+            response.rect,
+            2.,
+            egui::Stroke::new(2., egui::Color32::from_rgb(36, 188, 187)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    response
+}
+
+#[test]
+fn selection_preserves_wrapped_and_single_line_bin_geometry() {
+    egui::__run_test_ui(|ui| {
+        ui.set_width(174.);
+        for missing in [false, true] {
+            for (label, wrapped) in [
+                ("clip.mp4", false),
+                (
+                    "a very long filename with several words that wrap across multiple lines.mp4",
+                    true,
+                ),
+            ] {
+                let plain = bin_row(ui, label, false, missing).rect;
+                let selected = bin_row(ui, label, true, missing).rect;
+                assert_eq!(plain.size(), selected.size());
+                assert_eq!(plain.height() > 26., wrapped);
+            }
+        }
+    });
 }

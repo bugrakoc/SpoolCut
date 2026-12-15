@@ -107,7 +107,9 @@ def common(bundle, sources, revision, target):
     for folder in (bundle, sources):
         (folder / "source-revision.txt").write_text(revision + "\n", encoding="utf-8")
     shutil.copy2(ROOT / "LICENSE", bundle)
-    shutil.copy2(ROOT / "docs/BUILD.md", bundle / "Read me.md")
+    guide = (tracked / "docs/BUILD.md").read_text(encoding="utf-8")
+    (bundle / "Read me.md").write_text(
+        f"# SpoolCut {VERSION}\n" + guide.split("\n", 1)[1], encoding="utf-8")
     rust_sources(bundle, sources, target)
 
 

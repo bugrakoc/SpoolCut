@@ -99,6 +99,7 @@ jobs:
           relocated="$root/dist/Relocated ü"
           (cd "$relocated" && ./SpoolCut.AppImage --appimage-extract >/dev/null)
           app="$relocated/squashfs-root"
+          grep -Fx '# SpoolCut ${{ steps.version.outputs.version }}' "$app/Read me.md"
           cli="$relocated/spoolcut-cli"
           printf '#!/bin/sh\nexec "%s/AppRun" --cli "$@"\n' "$app" > "$cli"
           chmod +x "$cli"
@@ -199,6 +200,8 @@ jobs:
         run: |
           $package = (Get-ChildItem dist/*.zip).FullName
           Expand-Archive -LiteralPath $package -DestinationPath 'dist/Relocated ü'
+          $guide = Get-ChildItem 'dist/Relocated ü' -Recurse -Filter 'Read me.md' | Where-Object { $_.Directory.Parent.Name -eq 'Relocated ü' }
+          if (!$guide -or (Get-Content -LiteralPath $guide.FullName -TotalCount 1) -ne '# SpoolCut ${{ steps.version.outputs.version }}') { throw 'Incorrect bundled guide version' }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $env:SPOOLCUT_EGUI_GUI = 'software'
           $env:SPOOLCUT_EGUI_VIDEO = 'software'

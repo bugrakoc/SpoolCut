@@ -57,6 +57,7 @@ fn defaults() -> Bindings {
         ("Import", O, true, false),
         ("Open", O, true, true),
         ("Save", S, true, false),
+        ("Save as", S, true, true),
         ("Save copy", S, true, true),
         ("Undo", Z, true, false),
         ("Redo", Y, true, false),
@@ -86,7 +87,7 @@ fn defaults() -> Bindings {
                 key,
                 command,
                 shift,
-                alt: matches!(name, "Previous cut" | "Next cut"),
+                alt: matches!(name, "Save copy" | "Previous cut" | "Next cut"),
             },
         )
     })
@@ -96,8 +97,9 @@ fn defaults() -> Bindings {
 /// rc.1 named keyframe navigation after cuts. Preserve each customized
 /// action before assigning the previously unsupported Alt chords.
 fn migrate(mut map: Bindings) -> Option<Bindings> {
+    let presets = defaults();
+    let mut added = Vec::new();
     if !map.contains_key("Previous keyframe") {
-        let presets = defaults();
         for (old, new) in [
             ("Previous cut", "Previous keyframe"),
             ("Next cut", "Next keyframe"),
@@ -105,10 +107,28 @@ fn migrate(mut map: Bindings) -> Option<Bindings> {
         ] {
             let binding = map.remove(old)?;
             map.insert(new.into(), binding);
-            if let Some(b) = presets.get(old) {
-                map.insert(old.into(), *b);
-            }
         }
+        added.extend(["Previous cut", "Next cut"]);
+    }
+    if !map.contains_key("Save as") {
+        // Only move the former default. Explicit custom chords take priority.
+        if map.get("Save copy") == presets.get("Save as") {
+            map.remove("Save copy");
+            added.push("Save copy");
+        }
+        added.push("Save as");
+    }
+    for action in added {
+        let preferred = presets[action];
+        // If occupied, give the new action a free chord shown in Preferences.
+        std::iter::once(preferred)
+            .chain(Key::ALL.iter().map(|&key| Binding {
+                key,
+                command: true,
+                shift: true,
+                alt: true,
+            }))
+            .find(|&b| assign(&mut map, action, b).is_ok())?;
     }
     Some(map)
 }
@@ -120,6 +140,7 @@ const GROUPS: [(&str, &[&str]); 3] = [
             "Import",
             "Open",
             "Save",
+            "Save as",
             "Save copy",
             "Undo",
             "Redo",
@@ -174,6 +195,7 @@ fn assign(map: &mut Bindings, name: &str, b: Binding) -> Result<(), String> {
 pub(super) struct Tools {
     pub(super) settings: bool,
     pub(super) markers: bool,
+    pub(super) collapsed: bool,
     pub(super) inspect: bool,
     bindings: Option<Bindings>,
     capture: Option<String>,
@@ -369,7 +391,8 @@ impl Editor {
                 "Import" => self.dialog(Dialog::Import),
                 "Open" => self.dialog(Dialog::Open),
                 "Save" => self.save_project(),
-                "Save copy" => self.dialog(Dialog::Save),
+                "Save as" => self.dialog(Dialog::SaveAs),
+                "Save copy" => self.dialog(Dialog::SaveCopy),
                 "Undo" => self.undo(false),
                 "Redo" | "Redo (aux.)" => self.undo(true),
                 "Cut" => self.copy(true),
@@ -434,16 +457,30 @@ impl Editor {
             position: self.session.position,
         });
         self.update_markers(list);
+        if self.session.status.is_empty() {
+            self.tools.markers = true;
+            self.tools.collapsed = false;
+        }
     }
 
-    /// Dock the cue list below the bin, with names on their own line for narrow panels.
+    /// Keep the list fold independent from the View menu visibility preference.
     pub(super) fn marker_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Markers");
-            if ui.button("Add at playhead").clicked() {
+        ui.horizontal(|ui| {
+            let title = if self.tools.collapsed {
+                "▶ Markers"
+            } else {
+                "▼ Markers"
+            };
+            if ui.button(title).clicked() {
+                self.tools.collapsed = !self.tools.collapsed;
+            }
+            if ui.button("+").on_hover_text("Add at playhead").clicked() {
                 self.add_marker();
             }
         });
+        if self.tools.collapsed {
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("marker-list")
             .auto_shrink([false, false])
@@ -452,38 +489,61 @@ impl Editor {
                 let mut remove = None;
                 for (i, m) in list.iter_mut().enumerate() {
                     ui.push_id(m.position.to_string(), |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_enabled(
-                                    m.position <= self.session.duration(),
-                                    egui::Button::new(format!("{:.3} s", m.position.seconds())),
+                        ui.horizontal(|ui| {
+                            let side = ui.spacing().interact_size.y;
+                            ui.spacing_mut().interact_size.x = side;
+                            ui.color_edit_button_srgb(&mut m.color);
+                            let width =
+                                (ui.available_width() - side - ui.spacing().item_spacing.x).max(1.);
+                            // A temporary empty draft is valid while replacing a name.
+                            let id = ui.scope_id().with(("draft", self.session.revision));
+                            let mut name = ui
+                                .data_mut(|d| d.get_temp::<String>(id))
+                                .unwrap_or_else(|| m.name.clone());
+                            let response = ui
+                                .add_sized(
+                                    [width, side],
+                                    egui::TextEdit::singleline(&mut name).clip_text(true),
                                 )
-                                .clicked()
-                            {
+                                .on_hover_text(format!(
+                                    "{:.3} s · Double-click to seek",
+                                    m.position.seconds()
+                                ));
+                            if response.double_clicked() && m.position <= self.session.duration() {
                                 self.session.pause(&self.preview.player);
                                 self.session.seek(&self.preview.player, m.position, false);
                             }
-                            ui.color_edit_button_srgb(&mut m.color);
-                            if ui.button("Remove").clicked() {
+                            if response.has_focus() && name.trim().is_empty() {
+                                ui.data_mut(|d| d.insert_temp(id, name));
+                            } else {
+                                ui.data_mut(|d| d.remove::<String>(id));
+                                if !name.trim().is_empty() {
+                                    m.name = name;
+                                }
+                            }
+                            let trash = ui
+                                .add_sized([side, side], egui::Button::new(""))
+                                .on_hover_text("Remove marker");
+                            trash.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove marker")
+                            });
+                            let c = trash.rect.center();
+                            let stroke = ui.style().interact(&trash).fg_stroke;
+                            for (x, y, w, h) in [
+                                (-5., -4., 10., 0.),
+                                (-2., -6., 4., 0.),
+                                (-4., -2., 0., 7.),
+                                (4., -2., 0., 7.),
+                                (-4., 5., 8., 0.),
+                                (0., -2., 0., 5.),
+                            ] {
+                                let a = c + egui::vec2(x, y);
+                                ui.painter().line_segment([a, a + egui::vec2(w, h)], stroke);
+                            }
+                            if trash.clicked() {
                                 remove = Some(i);
                             }
                         });
-                        // A temporary empty draft is valid while replacing a name.
-                        let id = ui.scope_id().with(("draft", self.session.revision));
-                        let mut name = ui
-                            .data_mut(|d| d.get_temp::<String>(id))
-                            .unwrap_or_else(|| m.name.clone());
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY),
-                        );
-                        if response.has_focus() && name.trim().is_empty() {
-                            ui.data_mut(|d| d.insert_temp(id, name));
-                        } else {
-                            ui.data_mut(|d| d.remove::<String>(id));
-                            if !name.trim().is_empty() {
-                                m.name = name;
-                            }
-                        }
                     });
                 }
                 if let Some(i) = remove {
@@ -592,19 +652,50 @@ mod tests {
         }
         assert!(keys.is_empty());
         let mut old = defaults();
+        old.remove("Save as");
+        old.insert("Save copy".into(), defaults()["Save as"]);
         old.remove("Next keyframe");
         old.remove("Previous keyframe");
         old.insert(
             "Previous cut".into(),
             serde_json::from_str(r#"{"key":"B","command":false,"shift":false}"#).unwrap(),
         );
-        let redo = old.remove("Redo (aux.)").unwrap();
+        let mut redo = old.remove("Redo (aux.)").unwrap();
+        redo.key = Key::F8;
         old.insert("Alternate redo".into(), redo);
-        old.insert("Next cut".into(), defaults()["Next keyframe"]);
+        let mut next = defaults()["Next keyframe"];
+        next.key = Key::F7;
+        old.insert("Next cut".into(), next);
         let updated = migrate(old).unwrap();
         assert_eq!(updated["Previous keyframe"].key, Key::B);
+        assert!(updated["Next keyframe"] == next);
+        assert!(updated["Save as"] == defaults()["Save as"]);
+        assert!(updated["Save copy"] == defaults()["Save copy"]);
         assert_eq!(updated["Next cut"].label(), "Alt+Right");
         assert!(updated["Redo (aux.)"] == redo);
+    }
+
+    /// An rc.1 user may already have assigned the new shortcuts to other actions.
+    #[test]
+    fn migration_resolves_conflicts_without_losing_custom_keys() {
+        let mut profile = defaults();
+        let save = profile.remove("Save as").unwrap();
+        profile.remove("Previous keyframe");
+        profile.remove("Next keyframe");
+        let redo = profile.remove("Redo (aux.)").unwrap();
+        profile.insert("Alternate redo".into(), save);
+        profile.insert("Save copy".into(), redo);
+        let restored =
+            migrate(serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap())
+                .unwrap();
+        assert!(restored["Redo (aux.)"] == save && restored["Save copy"] == redo);
+        assert!(restored["Previous keyframe"] == defaults()["Previous cut"]);
+        assert!(restored["Next keyframe"] == defaults()["Next cut"]);
+        let mut checked = Bindings::new();
+        for (name, binding) in restored {
+            assign(&mut checked, &name, binding).unwrap();
+        }
+        assert!(checked.keys().eq(defaults().keys()));
     }
 
     #[test]

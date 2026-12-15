@@ -119,6 +119,14 @@ def verify(executable, fixtures, xdotool):
             def sources():
                 return set(json.loads(project.read_text(encoding="utf-8"))["sources"])
 
+            # Split inside the first clip at its first safe boundary and
+            # verify that both halves retain the original outer cuts.
+            click((165, 460))
+            command("key", "s")
+            check([dict(initial[0], out_pts=24000), dict(initial[0], in_pts=24000),
+                   *initial[1:]], "internal keyframe split")
+            undo()
+
             # Select disjoint instances right-to-left. Save checks distinguish
             # timeline order from click order and aggregate undo from per-clip undo.
             click((905, 590))
@@ -128,7 +136,9 @@ def verify(executable, fixtures, xdotool):
             command("key", "ctrl+d")
             check(initial + initial[::2], "duplicate disjoint selection")
             undo()
+            before = pixels(8, 486, 1080, 52)
             begin((230, 594), (1009, 594))
+            assert_live(before)
             release()
             check([initial[1], initial[0], initial[2]], "drag disjoint selection as one group")
             undo()

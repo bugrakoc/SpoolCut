@@ -11,8 +11,8 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.8.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0)** (2026-12-15).
 Available for Linux x86-64 and Windows 11 x86-64.
 
-The [0.9.0-rc.2 testing guide](docs/RELEASE_NOTES_0.9.0-rc.2.md) covers
-group editing, markers, join inspection, JKL playback and shortcut settings.
+The [0.9.0-rc.3 testing guide](docs/RELEASE_NOTES_0.9.0-rc.3.md) covers
+Save As, Media Bin changes, marker controls and group movement.
 
 ## Features
 
@@ -95,7 +95,7 @@ for the available renderer settings.
    **Fit** to show the whole sequence.
 3. Press **S** to split at a safe boundary near the playhead. Use **Space**
    to play and pause, and **←** or **→** to jump between safe keyframes.
-   In rc.2, **Alt+←** and **Alt+→** jump between clip starts.
+   **Alt+←** and **Alt+→** jump between clip starts.
    Select a clip to cut or copy it. Paste inserts at the boundary nearest
    the playhead. Use Ctrl+Z to undo and Ctrl+Shift+Z to redo.
 4. Save your sequence as a SpoolCut JSON project. If a source moves, select
