@@ -169,7 +169,10 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
                 "Resolution",
                 &format!("{} × {}", summary.width, summary.height),
             );
-            row("Timeline FPS", &summary.rate.to_string());
+            row(
+                "Timeline FPS",
+                &format!("{} ({})", super::fps_label(summary.rate), summary.rate),
+            );
             row(
                 "Video",
                 &format!("{} · Lossless copy", codec(&summary.video)),
@@ -242,7 +245,7 @@ mod tests {
             "Video only · Lossless copy",
             "Audio only · Lossless copy",
             "128 × 72",
-            "30000/1001",
+            "29.97 (30000/1001)",
             "H.264 (AVC) · Lossless copy",
             "None (video only)",
             "0.800800 s",

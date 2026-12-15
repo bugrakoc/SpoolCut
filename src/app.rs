@@ -43,6 +43,47 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Menu labels use conventional decimal names. Only the exact rates
+/// below enter the edit transaction, including the three NTSC presets.
+fn rate_presets() -> [Time; 11] {
+    [
+        (24000, 1001),
+        (24, 1),
+        (25, 1),
+        (30000, 1001),
+        (30, 1),
+        (50, 1),
+        (60000, 1001),
+        (60, 1),
+        (100, 1),
+        (120, 1),
+        (240, 1),
+    ]
+    .map(|(n, d)| Time::new(n, d).unwrap())
+}
+
+/// Also display existing projects with rates outside the preset list.
+fn fps_label(rate: Time) -> String {
+    format!("{:.3}", rate.seconds())
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+#[test]
+fn timeline_presets_keep_exact_ntsc_rates() {
+    let rates = rate_presets();
+    assert_eq!(
+        rates.map(fps_label),
+        [
+            "23.976", "24", "25", "29.97", "30", "50", "59.94", "60", "100", "120", "240"
+        ]
+    );
+    for (i, num) in [(0, 24000), (3, 30000), (6, 60000)] {
+        assert_eq!(rates[i].parts(), (num, 1001));
+    }
+}
+
 const SOURCE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Selects ordinary editor startup or an explicit native validation workload.
@@ -142,12 +183,17 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
                     crate::wayland_drop::FileDrop::new(cc)
                 },
             );
+            editor.tools.markers = !diagnostic;
             if !diagnostic && let Some(storage) = cc.storage {
                 editor.tools.restore(storage);
                 editor.timeline.animations =
                     storage.get_string("timeline_animations").as_deref() != Some("false");
                 editor.timeline.thumbnails =
                     storage.get_string("timeline_thumbnails").as_deref() != Some("false");
+                editor.timeline.waveforms =
+                    storage.get_string("timeline_waveforms").as_deref() != Some("false");
+                editor.tools.markers =
+                    storage.get_string("markers_visible").as_deref() != Some("false");
                 editor.export_container = storage
                     .get_string("export_container")
                     .as_deref()
@@ -216,7 +262,6 @@ pub struct Editor {
     saved: SavedProject,
     closing: bool,
     discard: bool,
-    rate_text: String,
     rate_change: Option<RateChange>,
     export_settings: Option<ExportSettings>,
     export_container: Option<Container>,
@@ -268,7 +313,6 @@ impl Editor {
             saved: SavedProject::default(),
             closing: false,
             discard: false,
-            rate_text: String::new(),
             rate_change: None,
             export_settings: None,
             export_container: None,
@@ -386,7 +430,6 @@ impl Editor {
                 self.session.replace(&self.preview.player, *edit);
                 self.saved = SavedProject::capture(&self.session.edit);
                 self.timeline.fit();
-                self.sync_rate();
             }
             Ok(Response::Saved(path, remember, saved)) => {
                 self.session.status = format!("Saved {}", path.display());
@@ -673,17 +716,6 @@ impl Editor {
             self.session.status.clear();
         }
         self.session.changed(&self.preview.player, result);
-        self.sync_rate();
-    }
-
-    fn sync_rate(&mut self) {
-        self.rate_text = self
-            .session
-            .edit
-            .sequence
-            .manual_rate
-            .map(|rate| rate.to_string())
-            .unwrap_or_default();
     }
 
     fn add_selected(&mut self, index: usize) {
@@ -737,39 +769,52 @@ impl Editor {
 
     /// Computes the exact proposal and presents duration/ratio changes
     /// before applying a rate that changes a populated timeline.
-    fn rate(&mut self, rate: Result<Option<Time>>) {
-        let result = rate.and_then(|rate| {
+    fn rate(&mut self, rate: Option<Time>) {
+        let result = (|| {
             let edit = &self.session.edit;
             let before = edit.sequence.rate(&edit.sources);
             let next = edit.prepare_rate(rate)?;
             let after = next.rate(&edit.sources);
             if let (Some(before), Some(after)) = (before, after)
-                && before != after && !next.clips.is_empty()
+                && before != after
+                && !next.clips.is_empty()
             {
                 let old = edit.sequence.spans(&edit.sources)?;
                 let new = next.spans(&edit.sources)?;
                 let summary = format!(
-                    "{:.3} fps ({before}) to {:.3} fps ({after})\nTimeline duration {:.6} s to {:.6} s. Selected source frames stay the same.",
+                    "{:.3} fps ({before}) to {:.3} fps ({after})\nTimeline duration {:.6} s to {:.6} s. Selected source frames stay the same. Markers keep their frame positions.",
                     before.seconds(),
                     after.seconds(),
                     old.last().unwrap().end.seconds(),
                     new.last().unwrap().end.seconds(),
                 );
-                let clips = next.clips.iter().zip(old.iter().zip(&new)).enumerate().map(
-                    |(index, (clip, (old, new)))| format!(
+                let clips = next
+                    .clips
+                    .iter()
+                    .zip(old.iter().zip(&new))
+                    .enumerate()
+                    .map(|(index, (clip, (old, new)))| {
+                        format!(
                             "Clip {} ({})\n{:.3}× to {:.3}×    {:.6} s to {:.6} s",
-                        index + 1, filename(&edit.sources[&clip.source].path),
-                        old.speed.seconds(), new.speed.seconds(),
-                        old.end.seconds() - old.start.seconds(),
-                        new.end.seconds() - new.start.seconds(),
-                    )
-                ).collect();
-                self.rate_change = Some(RateChange { rate, summary, clips });
+                            index + 1,
+                            filename(&edit.sources[&clip.source].path),
+                            old.speed.seconds(),
+                            new.speed.seconds(),
+                            old.end.seconds() - old.start.seconds(),
+                            new.end.seconds() - new.start.seconds(),
+                        )
+                    })
+                    .collect();
+                self.rate_change = Some(RateChange {
+                    rate,
+                    summary,
+                    clips,
+                });
                 Ok(())
             } else {
                 self.session.edit.set_rate(rate)
             }
-        });
+        })();
         if self.rate_change.is_none() {
             self.edit_result(result);
         }
@@ -806,7 +851,6 @@ impl Editor {
             self.edit_result(result);
         } else if cancel || modal.should_close() {
             self.rate_change = None;
-            self.sync_rate();
         }
     }
 
@@ -875,8 +919,8 @@ impl Editor {
                     self.duplicate();
                     ui.close();
                 }
+                ui.separator();
                 for (label, open) in [
-                    ("Markers…", &mut self.tools.markers),
                     ("Inspect join…", &mut self.tools.inspect),
                     ("Keyboard shortcuts…", &mut self.tools.settings),
                 ] {
@@ -891,6 +935,8 @@ impl Editor {
                 }
             });
             ui.menu_button("View", |ui| {
+                ui.checkbox(&mut self.tools.markers, "Markers");
+                ui.checkbox(&mut self.timeline.waveforms, "Audio waveforms");
                 ui.checkbox(&mut self.timeline.animations, "Timeline animations");
                 ui.checkbox(&mut self.timeline.thumbnails, "Timeline thumbnails");
             });
@@ -990,7 +1036,7 @@ impl Editor {
                         painter.text(
                             response.rect.left_center() + egui::vec2(8.0, 0.0),
                             egui::Align2::LEFT_CENTER,
-                            label,
+                            &label,
                             egui::TextStyle::Button.resolve(ui.style()),
                             ui.visuals().text_color(),
                         );
@@ -1027,6 +1073,8 @@ impl Editor {
                         response.dnd_set_drag_payload(BinDrag {
                             source: id.clone(),
                             widget: response.id,
+                            label: label.trim_start().to_owned(),
+                            width: response.rect.width(),
                         });
                     }
                     response.on_hover_text(source.path.display().to_string());
@@ -1127,7 +1175,7 @@ impl Editor {
             let playable = self.session.can_play();
             if ui
                 .add_enabled(playable, egui::Button::new("Previous"))
-                .on_hover_text(self.tools.hint("Previous cut"))
+                .on_hover_text(self.tools.hint("Previous keyframe"))
                 .clicked()
             {
                 self.session.jump(&self.preview.player, false);
@@ -1146,7 +1194,7 @@ impl Editor {
             }
             if ui
                 .add_enabled(playable, egui::Button::new("Next"))
-                .on_hover_text(self.tools.hint("Next cut"))
+                .on_hover_text(self.tools.hint("Next keyframe"))
                 .clicked()
             {
                 self.session.jump(&self.preview.player, true);
@@ -1185,34 +1233,29 @@ impl Editor {
             }
             ui.separator();
             ui.label("FPS");
-            let hint = self
-                .session
-                .edit
-                .sequence
-                .rate(&self.session.edit.sources)
-                .map_or("Auto".into(), |fps| format!("Auto ({:.3})", fps.seconds()));
-            let enabled = !self.busy() && !self.session.missing_media;
-            let response = ui.add_enabled(
-                enabled,
-                egui::TextEdit::singleline(&mut self.rate_text)
-                    .hint_text(hint)
-                    .desired_width(92.0),
-            );
-            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui
-                .add_enabled(enabled, egui::Button::new("Apply"))
-                .clicked()
-                || enabled && enter
-            {
-                let text = self.rate_text.trim();
-                self.rate(if text.is_empty() {
-                    Ok(None)
-                } else {
-                    text.parse().map(Some)
-                });
-            }
-            if ui.add_enabled(enabled, egui::Button::new("Auto")).clicked() {
-                self.rate(Ok(None));
+            let edit = &self.session.edit;
+            let current = edit.sequence.manual_rate;
+            let mut choice = current;
+            let label = current.map(fps_label).unwrap_or_else(|| {
+                edit.sequence.rate(&edit.sources).map_or_else(
+                    || "Automatic".into(),
+                    |r| format!("Automatic ({})", fps_label(r)),
+                )
+            });
+            ui.add_enabled_ui(!self.busy() && !self.session.missing_media, |ui| {
+                egui::ComboBox::from_id_salt("timeline-fps")
+                    .selected_text(label)
+                    .width(145.)
+                    .height(320.)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut choice, None, "Automatic");
+                        for rate in rate_presets() {
+                            ui.selectable_value(&mut choice, Some(rate), fps_label(rate));
+                        }
+                    });
+            });
+            if choice != current {
+                self.rate(choice);
             }
             if let Some((start, end)) = self.session.selected_cut() {
                 ui.separator();
@@ -1259,6 +1302,8 @@ impl eframe::App for Editor {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if !self.diagnostics {
             self.tools.save(storage);
+            storage.set_string("timeline_waveforms", self.timeline.waveforms.to_string());
+            storage.set_string("markers_visible", self.tools.markers.to_string());
             storage.set_string("timeline_animations", self.timeline.animations.to_string());
             storage.set_string("timeline_thumbnails", self.timeline.thumbnails.to_string());
             if let Some(format) = self.export_container {
@@ -1307,7 +1352,7 @@ impl eframe::App for Editor {
             self.validation.as_ref().is_some_and(Validation::counters),
         );
         if self.session.reversing() {
-            ctx.request_repaint_after(Duration::from_millis(40));
+            ctx.request_repaint_after(Duration::from_millis(8));
         }
         if self.session.playing {
             // Video repaint comes from the mpv callback. This low-frequency
@@ -1352,7 +1397,19 @@ impl eframe::App for Editor {
             .default_size(278.0)
             .min_size(174.0)
             .max_size(460.0)
-            .show(ui, |ui| self.bin(ui));
+            .show(ui, |ui| {
+                if self.tools.markers {
+                    egui::Panel::bottom("markers")
+                        .resizable(true)
+                        .default_size(160.)
+                        .min_size(65.)
+                        .max_size((ui.available_height() * 0.6).max(65.))
+                        .show(ui, |ui| self.marker_panel(ui));
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("bin-column")
+                    .show(ui, |ui| self.bin(ui));
+            });
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
         self.productivity_windows(&ctx);
         self.confirm_removal(&ctx);

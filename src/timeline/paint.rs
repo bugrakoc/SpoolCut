@@ -248,29 +248,33 @@ impl Timeline {
                 .spans
                 .get(index)
                 .map_or(world, |&span| world_bounds(self.view, span));
-            let animated =
-                if self.animations && !trimming && !placeholder && world[1] - world[0] >= 1.0 {
-                    let mut motion = prior.remove(&index).unwrap_or(Motion {
-                        from: base,
-                        to: base,
-                        started: now,
-                    });
-                    let animated = motion.sample(world, now);
-                    let on_screen = |edges: [f64; 2]| {
-                        edges[1] >= self.view.scroll - 100.0
-                            && edges[0] <= self.view.scroll + self.view.width + 100.0
-                    };
-                    let moving = animated != world && (on_screen(animated) || on_screen(world));
-                    if moving {
-                        ui.ctx().request_repaint();
-                    }
-                    if moving || (world != base && (on_screen(world) || on_screen(base))) {
-                        self.motion.insert(index, motion);
-                    }
-                    animated
-                } else {
-                    world
+            let animated = if self.animations
+                && group.is_none()
+                && !trimming
+                && !placeholder
+                && world[1] - world[0] >= 1.0
+            {
+                let mut motion = prior.remove(&index).unwrap_or(Motion {
+                    from: base,
+                    to: base,
+                    started: now,
+                });
+                let animated = motion.sample(world, now);
+                let on_screen = |edges: [f64; 2]| {
+                    edges[1] >= self.view.scroll - 100.0
+                        && edges[0] <= self.view.scroll + self.view.width + 100.0
                 };
+                let moving = animated != world && (on_screen(animated) || on_screen(world));
+                if moving {
+                    ui.ctx().request_repaint();
+                }
+                if moving || (world != base && (on_screen(world) || on_screen(base))) {
+                    self.motion.insert(index, motion);
+                }
+                animated
+            } else {
+                world
+            };
             let bounds = clip_rect(track, self.view, animated);
             if bounds.intersect(track).width() >= 0.75 {
                 pictures.push(Picture {
@@ -520,7 +524,8 @@ impl Timeline {
                 }
             }
         }
-        if !unavailable
+        if self.waveforms
+            && !unavailable
             && let Some(span) = span
             && let Some(media) = source.media.as_ref()
             && media.audio_channels().is_some()
@@ -588,7 +593,7 @@ impl Timeline {
                 name
             };
             let text = clipped.with_clip_rect(visible.shrink2(egui::vec2(4.0, 0.0)));
-            let mut pos = visible.left_top() + egui::vec2(8.0, 4.0);
+            let mut pos = visible.left_top() + egui::vec2(12.0, 4.0);
             let font = FontId::proportional(13.);
             let normal = ui.visuals().text_color();
             if let Some(span) = span {
@@ -625,24 +630,34 @@ impl Timeline {
             view.scroll -= offset;
             for x in boundary_marks(clip, span, media, view) {
                 let x = paint.clip_rect().left() + x as f32;
+                // A translucent light line over a dark keyline stays legible
+                // over peaks and thumbnails without hiding the waveform.
+                let range = (bounds.top() + 21.)..=(bounds.bottom() - 3.);
                 clipped.vline(
                     x,
-                    (bounds.bottom() - 11.0)..=(bounds.bottom() - 3.0),
-                    Stroke::new(1.5, color),
+                    range.clone(),
+                    Stroke::new(3., Color32::from_black_alpha(95)),
                 );
+                clipped.vline(x, range, Stroke::new(1., Color32::from_white_alpha(150)));
             }
             if bounds.width() >= 14.0 {
-                let handle = handle_width(f64::from(bounds.width())) as f32 * 0.5;
-                let handle_color = if selected || hovered {
-                    ui.visuals().text_color()
+                let width = handle_width(f64::from(bounds.width())) as f32;
+                let tint = if selected || hovered {
+                    Color32::WHITE
                 } else {
-                    ui.visuals().weak_text_color()
+                    Color32::LIGHT_GRAY
                 };
-                for x in [bounds.left() + handle, bounds.right() - handle] {
+                for x in [bounds.left() + width / 2., bounds.right() - width / 2.] {
+                    let rail = Rect::from_center_size(
+                        egui::pos2(x, bounds.center().y),
+                        egui::vec2(width, bounds.height() - 2.),
+                    );
+                    clipped.rect_filled(rail, 2., Color32::from_black_alpha(180));
+                    let grip = bounds.height() * 0.24;
                     clipped.vline(
                         x,
-                        (bounds.center().y - 7.0)..=(bounds.center().y + 7.0),
-                        Stroke::new(2.0, handle_color),
+                        bounds.center().y - grip..=bounds.center().y + grip,
+                        Stroke::new(2., tint),
                     );
                 }
             }

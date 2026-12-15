@@ -607,6 +607,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chapter.json");
         let mut edit = Edit::default();
+        edit.set_rate(Time::new(30000, 1001)).unwrap();
         edit.set_markers(vec![crate::edit::Marker {
             name: "Ön bölüm".into(),
             position: Time::new(1001, 30000).unwrap(),
@@ -615,6 +616,18 @@ mod tests {
         .unwrap();
         save(&path, &edit).unwrap();
         let loaded = open(&path, &AtomicBool::new(false)).unwrap();
+        assert_eq!(loaded.sequence.markers, edit.sequence.markers);
+        assert_eq!(loaded.sequence.manual_rate, Time::new(30000, 1001));
+        edit.set_rate(Some(Time::integer(240))).unwrap();
+        let fast = dir.path().join("fast.json");
+        save(&fast, &edit).unwrap();
+        let mut loaded = open(&fast, &AtomicBool::new(false)).unwrap();
+        assert_eq!(loaded.sequence.manual_rate, Some(Time::integer(240)));
+        assert_eq!(
+            loaded.sequence.markers[0].position,
+            Time::new(1, 240).unwrap()
+        );
+        assert!(loaded.set_rate(Some(Time::integer(241))).is_err());
         assert_eq!(loaded.sequence.markers, edit.sequence.markers);
     }
 

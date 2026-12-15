@@ -586,7 +586,7 @@ def playback_speed(root, cli):
 
 
 def rational_rates(root, cli):
-    pairs = ((25, 30), (24, 25), (50, 30), (60, 24), (60, 25), (60, 30), (30, 60),
+    pairs = ((120, 240), (240, 240), (240, 120), (25, 30), (24, 25), (50, 30), (60, 24), (60, 25), (60, 30), (30, 60),
              ("30000/1001", 30), (30, "30000/1001"),
              ("60000/1001", 60), (60, "60000/1001"), (25, "24000/1001"),
              (25, "50000/1001"), (25, "25000/1999"))
@@ -612,6 +612,19 @@ def rational_rates(root, cli):
         expected = [Fraction(i) / Fraction(target) for i in range(24)]
         actual = sorted(Fraction(p["pts_time"]) for p in packets(output, "v:0"))
         assert all(abs(a - b) <= Fraction(2, 1_000_000) for a, b in zip(actual, expected, strict=True))
+        if target == 240:
+            # Exercise both native and conformed high-rate clocks. MKV's
+            # millisecond time base quantizes the 1/240 s packet intervals.
+            original = [p["data_hash"] for p in packets(source, "v:0")[:12]] * 2
+            for ext in ("mp4", "mov", "mkv"):
+                destination = output.with_suffix("." + ext)
+                if destination != output:
+                    run(cli, "export", project, destination)
+                result = packets(destination, "v:0")
+                assert [p["data_hash"] for p in result] == original
+                times = sorted(Fraction(p["pts_time"]) for p in result)
+                tolerance = Fraction(1, 1000 if ext == "mkv" else 50000)
+                assert all(abs(a - b) <= tolerance for a, b in zip(times, expected, strict=True))
     source, meta = files[25]
     for rate in ("9999/1000", "50001/1000"):
         save_project(project, {"v": source.name}, [clip("v", *meta["safe_in_pts"][:2])], fps=rate)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-rc.2 — Testing candidate
+
+- Frame-anchored markers during FPS changes and exact rate presets through 240 fps.
+- Docked markers, waveform visibility, clearer keyframes, trim grips and drag previews.
+- Grouped shortcut settings, separate keyframe and cut navigation, and fewer redundant reverse seeks.
+
+See the [candidate testing guide](docs/RELEASE_NOTES_0.9.0-rc.2.md).
+
 ## 0.9.0-rc.1 — Testing candidate
 
 - Ctrl/Shift group editing, shared bin and timeline highlights and quieter waveforms.

@@ -928,6 +928,7 @@ struct AccessUnit {
 /// pressure independently of the average bitrate and nominal frame rate.
 struct Load {
     packets: Vec<AccessUnit>,
+    cfr_240: bool,
     decode_gap: i128,
     presentation_gap: i128,
     duration: i128,
@@ -952,6 +953,10 @@ fn load(
     let duration = i128::from(duration);
     let mut load = Load {
         packets: Vec::new(),
+        cfr_240: plan
+            .clips
+            .iter()
+            .all(|clip| clip.grid == Some(Time::integer(240))),
         decode_gap: duration,
         presentation_gap: duration,
         duration,
@@ -1055,13 +1060,26 @@ struct Budget {
     max_picture_rate: i128,
 }
 
+/// For the 240 fps CFR grid, a full millisecond subtracted from 4166 µs
+/// suggests a physically impossible 3166 µs interval on Matroska's ms clock.
+/// After reserving the ISO staging margin, rounding both endpoints to ticks
+/// leaves at least floor(gap / tick) ticks. Apply this only to planned
+/// intervals. Verification still checks actual PTS and planned Matroska DTS.
+fn matroska_grid_gap(gap: i128) -> i128 {
+    (gap - 40).div_euclid(1000) * 1000
+}
+
 /// Checks sustained bitrate, peak picture throughput, coded-picture buffer,
 /// compression and slice/tile processing limits for a candidate declaration.
 fn check_budget(load: &Load, budget: &Budget, clock: i128, cancel: &AtomicBool) -> Result<()> {
     const SECOND: i128 = 1_000_000;
     // Allow for output-clock quantization conservatively by reducing the
     // available decode interval. Presentation allowance is applied by caller.
-    let shortest = (load.decode_gap - clock).min(load.presentation_gap);
+    let shortest = if load.cfr_240 && clock == 1000 {
+        matroska_grid_gap(load.decode_gap).min(load.presentation_gap)
+    } else {
+        (load.decode_gap - clock).min(load.presentation_gap)
+    };
     require(
         shortest > 0
             && shortest * budget.max_picture_rate >= SECOND
@@ -1313,7 +1331,11 @@ pub(crate) fn select_declaration(
     let mut load = load(plan, plan.duration, None, cancel)?;
     let clock = i128::from(clock);
     // Reserve clock-quantization margin before testing candidate limits.
-    load.presentation_gap -= clock;
+    load.presentation_gap = if load.cfr_240 && clock == 1000 {
+        matroska_grid_gap(load.presentation_gap)
+    } else {
+        load.presentation_gap - clock
+    };
     load.duration -= clock;
     let mut first_error = None;
     let mut last_error = None;

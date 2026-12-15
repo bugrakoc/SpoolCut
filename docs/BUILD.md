@@ -30,7 +30,7 @@ Ctrl+wheel zooms around the pointer. Drag a clip edge to trim at safe
 cuts or drag its body to reorder. The timeline previews the new layout
 and scrolls near either edge while you drag. Press Esc to cancel the
 gesture. Select a clip to see its source In and Out. **View** offers
-separate toggles for timeline thumbnails and animations. Split is
+separate toggles for markers, audio waveforms, thumbnails and animations. Split is
 available in the timeline toolbar and with S. The timeline follows
 playback while zoomed in. Changing the effective timeline FPS prompts
 for confirmation and shows each clip's speed and duration changes.

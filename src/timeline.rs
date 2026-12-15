@@ -27,6 +27,8 @@ const MISSING_WIDTH: f64 = 125.0;
 pub struct BinDrag {
     pub source: String,
     pub widget: egui::Id,
+    pub label: String,
+    pub width: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +89,7 @@ pub struct Timeline {
     pub view: View,
     pub animations: bool,
     pub thumbnails: bool,
+    pub waveforms: bool,
     menu_clip: Option<(u64, u64)>,
     drag: Option<Gesture>,
     bin: Option<BinGesture>,
@@ -106,6 +109,7 @@ impl Default for Timeline {
             view: View::default(),
             animations: true,
             thumbnails: true,
+            waveforms: true,
             menu_clip: None,
             drag: None,
             bin: None,
@@ -415,11 +419,28 @@ impl Timeline {
         if active && !matches!(self.drag.as_ref().map(|drag| drag.kind), Some(Drag::Scrub)) {
             ui.ctx().set_cursor_icon(if !in_track || proposal.is_err() {
                 CursorIcon::NotAllowed
+            } else if matches!(proposal, Ok(Some(Proposal::Insert { .. }))) {
+                CursorIcon::Copy
             } else if matches!(proposal, Ok(Some(Proposal::Trim { .. }))) {
                 CursorIcon::ResizeHorizontal
             } else {
                 CursorIcon::Grabbing
             });
+        }
+        if let Some(pos) = pointer {
+            let preview = if bins_dragging {
+                egui::DragAndDrop::payload::<BinDrag>(ui.ctx())
+                    .map(|drag| (drag.label.clone(), Some(drag.width)))
+            } else if let Ok(Some(Proposal::Move { from, .. })) = proposal
+                && s.edit.sequence.grouped(from)
+            {
+                Some((format!("{} clips", s.edit.sequence.selection_count()), None))
+            } else {
+                None
+            };
+            if let Some((label, width)) = preview {
+                paint_drag_label(ui, response.id, pos, label, width);
+            }
         }
         // A proposal commits only on a valid primary release over the track.
         // Discard the drag state before rebuilding the session revision.
@@ -605,7 +626,11 @@ impl Timeline {
                     .and_then(|center| center.checked_add(delta))
                     .ok_or("The time cannot be represented exactly")?;
                 let to = magnetic::move_target(&s.spans, from, center);
-                *floating = Some((from, delta.seconds() * self.view.scale));
+                // A lone floating clip misrepresents a packed group. Show
+                // the exact permutation in place with a count at the pointer.
+                if !s.edit.sequence.grouped(from) {
+                    *floating = Some((from, delta.seconds() * self.view.scale));
+                }
                 Ok(Proposal::Move { from, to })
             }
             Drag::Trim(index, left) => {
@@ -648,6 +673,44 @@ impl Timeline {
             Err(error) => s.changed(player, Err(error)),
         }
     }
+}
+
+/// Copy the bin row during insertion or display a compact group count.
+fn paint_drag_label(ui: &egui::Ui, id: egui::Id, pos: Pos2, label: String, width: Option<f32>) {
+    // Paint on the tooltip layer without creating a hit target
+    // that could intercept the underlying track's drop.
+    let painter = ui
+        .ctx()
+        .layer_painter(egui::LayerId::new(egui::Order::Tooltip, id));
+    let galley = painter.layout_no_wrap(
+        label,
+        egui::TextStyle::Button.resolve(ui.style()),
+        Color32::WHITE,
+    );
+    let rect = Rect::from_min_size(
+        pos + egui::vec2(16., 16.),
+        egui::vec2(width.unwrap_or(galley.size().x + 20.), 26.),
+    );
+    let limit = ui.ctx().content_rect().max - rect.size();
+    let rect = Rect::from_min_size(rect.min.min(limit), rect.size());
+    painter.rect_filled(rect, 3., Color32::from_rgb(29, 76, 88));
+    painter.rect_stroke(
+        rect,
+        3.,
+        Stroke::new(1., Color32::from_rgb(36, 188, 187)),
+        egui::StrokeKind::Inside,
+    );
+    let padding = if width.is_some() {
+        source_badge(&painter, rect.left_center() + egui::vec2(11., 0.));
+        23.
+    } else {
+        10.
+    };
+    painter.with_clip_rect(rect.shrink(3.)).galley(
+        rect.left_center() + egui::vec2(padding, -galley.size().y / 2.),
+        galley,
+        Color32::WHITE,
+    );
 }
 
 /// Half-open hit testing assigns an exact join to the following clip.

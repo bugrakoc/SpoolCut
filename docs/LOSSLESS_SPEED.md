@@ -8,9 +8,11 @@ alone. Use the toolbar to select a rate. A populated timeline shows the
 proposed speeds and durations before applying a change. FPS changes and
 confirmed additions that require a new FPS are single undoable edits.
 
-Manual presets are 23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94,
-60, 100, 119.88 and 120 fps. Automatic mode can also use verified
-nonstandard source rates up to 120 fps.
+In 0.9.0-rc.2 the timeline dropdown offers Automatic and fixed presets
+of 23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 100, 120 and 240 fps.
+Automatic mode can also use verified nonstandard rates up to 240 fps.
+Changing between known rates scales marker times by the exact old rate
+divided by the new rate, preserving their timeline frame positions.
 
 The project stores exact rates such as `30000/1001`, separately from
 `30/1`. A compatible clip plays at timeline FPS divided by

@@ -148,7 +148,7 @@ pub struct Clip {
     pub end: i64,
 }
 
-/// Absolute chapter cue. Rational seconds survive changes in timeline FPS.
+/// Project cue stored in rational seconds. Explicit FPS changes preserve its frame coordinate.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Marker {
@@ -201,11 +201,11 @@ pub struct Span {
 pub(crate) fn validate_rate(rate: Time) -> Result<()> {
     let (num, den) = rate.parts();
     if rate <= Time::ZERO
-        || rate > Time::integer(120)
+        || rate > Time::integer(240)
         || num > i64::from(i32::MAX)
         || den > i64::from(i32::MAX)
     {
-        return Err("Timeline FPS must be positive and at most 120, with a 32-bit rational".into());
+        return Err("Timeline FPS must be positive and at most 240, with a 32-bit rational".into());
     }
     Ok(())
 }
@@ -214,6 +214,11 @@ impl Sequence {
     /// Test membership without depending on mutable timeline indices.
     pub fn contains_selection(&self, id: u64) -> bool {
         self.selected == Some(id) || self.others.contains(&id)
+    }
+
+    /// Count the primary clip and any additional selected instances.
+    pub fn selection_count(&self) -> usize {
+        usize::from(self.selected.is_some()) + self.others.len()
     }
 
     /// Shared by drag preview and commit. The original insertion boundary
@@ -927,6 +932,20 @@ impl Edit {
         }
         next.check_sources(&self.sources)?;
         next.spans(&self.sources)?;
+        // Preserve fractional frame coordinates too, including cues beyond
+        // a shortened sequence. Never round through the displayed FPS.
+        if let (Some(old), Some(new)) =
+            (self.sequence.rate(&self.sources), next.rate(&self.sources))
+            && old != new
+        {
+            let scale = old.checked_div(new).ok_or("Invalid marker time scale")?;
+            for marker in &mut next.markers {
+                marker.position = marker
+                    .position
+                    .checked_mul(scale)
+                    .ok_or("Marker position cannot be represented at this frame rate")?;
+            }
+        }
         next.recovering = false;
         Ok(next)
     }
@@ -1269,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn markers_keep_absolute_time_across_ripple_reorder_and_conform() {
+    fn markers_keep_time_across_edits_and_frame_across_conform() {
         let (mut edit, id) = example();
         edit.insert(&id, 0).unwrap();
         edit.insert(&id, 1).unwrap();
@@ -1286,6 +1305,19 @@ mod tests {
         edit.reorder(1, 0).unwrap();
         edit.remove().unwrap();
         edit.set_rate(Some(Time::integer(30))).unwrap();
+        assert_eq!(
+            edit.sequence.markers[0].position,
+            Time::new(123, 30).unwrap()
+        );
+        edit.undo();
+        assert_eq!(edit.sequence.markers[0], m);
+        edit.redo();
+        edit.set_rate(Time::new(30000, 1001)).unwrap();
+        assert_eq!(
+            edit.sequence.markers[0].position,
+            Time::new(123 * 1001, 30000).unwrap()
+        );
+        edit.set_rate(None).unwrap();
         assert_eq!(edit.sequence.markers, [m]);
     }
 

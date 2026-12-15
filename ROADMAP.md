@@ -862,7 +862,7 @@ native coverage and the deferred independent review.
 
 ## 0.9.0 — Editing productivity
 
-Implementation candidate [0.9.0-rc.1](docs/RELEASE_NOTES_0.9.0-rc.1.md)
+Implementation candidate [0.9.0-rc.2](docs/RELEASE_NOTES_0.9.0-rc.2.md)
 is ready for qualification. Cross-platform acceptance remains open.
 
 The following non-release-blocking findings from maintainer testing of

@@ -291,7 +291,28 @@ impl Session {
         Some((index, pts.clamp(clip.start, clip.end)))
     }
 
-    /// Moves to the preceding or following verified cut in the current mode.
+    /// Clip starts are exact project times. Skip the current boundary and
+    /// exclude the exclusive project end, which has no retained picture.
+    fn adjacent_cut(&self, ahead: bool) -> Option<Time> {
+        let index = if ahead {
+            self.spans.partition_point(|s| s.start <= self.position)
+        } else {
+            self.spans
+                .partition_point(|s| s.start < self.position)
+                .checked_sub(1)?
+        };
+        self.spans.get(index).map(|s| s.start)
+    }
+
+    /// Navigate timeline edits independently of source keyframe spacing.
+    pub fn jump_cut(&mut self, player: &Player, ahead: bool) {
+        if let Some(target) = self.adjacent_cut(ahead) {
+            self.pause(player);
+            self.seek(player, target, false);
+        }
+    }
+
+    /// Moves to the preceding or following verified keyframe in the current mode.
     pub fn jump(&mut self, player: &Player, ahead: bool) {
         if self.reversing() {
             self.pause(player);
@@ -397,6 +418,19 @@ impl Session {
             self.status = "Seek cannot be represented".into();
             return;
         };
+        // A repaint can arrive before the reverse clock reaches another
+        // picture. Do not restart the decoder for the same paused frame.
+        if self.reversing()
+            && time == self.position
+            && self.has_frame
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.clip == Some(clip.id) && a.loaded)
+        {
+            self.reverse_pending = false;
+            return;
+        }
         // Reuse a loaded clip instance; during its load keep only the latest
         // requested seek. A different instance requires a new load interval.
         let result = if self.queued_load.is_none()
@@ -619,6 +653,9 @@ impl Session {
         self.pause(player);
         self.shuttle = direction * step;
         if direction < 0 {
+            // Permit mpv to skip decoder preroll during reverse preview.
+            // The requested picture still uses an exact absolute seek.
+            let _ = player.command(&["set", "hr-seek-framedrop", "yes"]);
             self.reverse = Some((std::time::Instant::now(), self.position));
         } else {
             self.toggle(player);
@@ -648,7 +685,9 @@ impl Session {
 
     /// Stop shuttling and restore ordinary playback for the active clip.
     pub fn pause(&mut self, player: &Player) {
-        self.reverse = None;
+        if self.reverse.take().is_some() {
+            let _ = player.command(&["set", "hr-seek-framedrop", "no"]);
+        }
         self.reverse_pending = false;
         let reset = self.shuttle > 1;
         self.shuttle = 0;
@@ -833,6 +872,27 @@ fn point_near(points: &[i64], target: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuts_skip_current_join_and_exclusive_end() {
+        let mut session = Session {
+            spans: (0..3)
+                .map(|i| Span {
+                    start: Time::integer(i),
+                    end: Time::integer(i + 1),
+                    speed: Time::ONE,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(session.adjacent_cut(false), None);
+        session.position = Time::ONE;
+        assert_eq!(session.adjacent_cut(false), Some(Time::ZERO));
+        assert_eq!(session.adjacent_cut(true), Some(Time::integer(2)));
+        session.position = Time::new(5, 2).unwrap();
+        assert_eq!(session.adjacent_cut(false), Some(Time::integer(2)));
+        assert_eq!(session.adjacent_cut(true), None);
+    }
 
     /// Replacement of B must be rejected synchronously while playback is
     /// paused in A, before any timer tick or load of B can observe it.

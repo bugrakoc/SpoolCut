@@ -927,11 +927,12 @@ fn classify_timing(
         (100, 1),
         (120000, 1001),
         (120, 1),
+        (240, 1),
     ]
     .map(|(num, den)| Time::new(num, den).unwrap());
     let parse = |value: &Option<String>| {
         value.as_deref().and_then(parse_rate).filter(|rate| {
-            *rate <= Time::integer(120)
+            *rate <= Time::integer(240)
                 && rate.parts().0 <= i64::from(i32::MAX)
                 && rate.parts().1 <= i64::from(i32::MAX)
         })
