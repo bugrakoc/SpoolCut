@@ -928,36 +928,41 @@ lossless export cases. Clip controls were only partially qualified.
 Native Fedora testing identified the UI findings below. These results
 are not full release acceptance; preserve the stated coverage limits.
 
+Implementation and automated package checks are recorded in the
+[rc.3 qualification report](docs/0.9.0-rc.3-QUALIFICATION.md).
+See the [testing guide](docs/RELEASE_NOTES_0.9.0-rc.3.md). Checked
+implementation items below do not imply native cross-platform acceptance.
+
 #### Confirmed findings and requested UX changes
 
-- [ ] Correct the outdated bundled `Read me.md`, which identifies rc.2
+- [x] Correct the outdated bundled `Read me.md`, which identifies rc.2
   as 0.7.0. Use canonical version metadata where practical to prevent
   recurrence; verify the Linux and Windows packages.
-- [ ] Default View > Markers to off for fresh installations. Placing a
+- [x] Default View > Markers to off for fresh installations. Placing a
   marker must automatically enable marker visibility. Preserve manual
   visibility controls and existing saved user preferences.
-- [ ] Make the marker list beneath the Media Bin independently
+- [x] Make the marker list beneath the Media Bin independently
   collapsible and expandable.
-- [ ] Redesign marker rows as a single horizontal line: compact square
+- [x] Redesign marker rows as a single horizontal line: compact square
   color indicator/button, editable name field occupying the remaining
   width, and narrow trash-bin icon-only Remove button with an accessible
   label or tooltip.
-- [ ] Fix selection rendering for Media Bin items with wrapped filenames.
+- [x] Fix selection rendering for Media Bin items with wrapped filenames.
   Selecting an item must not insert a blank line or overlap its filename
   with the diamond indicator. Verify single-line and multiline filenames
   in selected and unselected states.
-- [ ] Add Save As… beside Save and under File, with configurable
+- [x] Add Save As… beside Save and under File, with configurable
   Ctrl+Shift+S by default. A successful Save As makes the new path the
   active project without modifying the original file; cancellation or
   failure must preserve the active path and project state. Retain the
   current project format and extension policy; the extension change
   remains scheduled for 0.11.0.
-- [ ] Add Reveal file location to the Media Bin item context menu. Open
+- [x] Add Reveal file location to the Media Bin item context menu. Open
   the source's containing directory in Windows Explorer, Dolphin or
   the applicable platform file manager, selecting the file where
   supported. Fall back to opening the directory and handle missing
   files or unavailable file managers gracefully.
-- [ ] Restore visual movement animation and feedback for multi-selected
+- [x] Restore visual movement animation and feedback for multi-selected
   timeline clips, consistent with single-clip movement and lightweight
   rendering. Cover contiguous and disjoint selections; preserve relative
   ordering, magnetic displacement, exact cuts, keyframe constraints,
@@ -969,6 +974,12 @@ The following are coverage gaps, not established product defects.
 Investigate and correct demonstrated regressions only; do not introduce
 a dedicated optimization or benchmarking subsystem.
 
+Linux X11 held-gesture samples, a valid internal keyframe split and
+custom profile migration passed. 4K HEVC reverse stalled on the tested
+machine with both software and GPU rendering. The rc.2 software control
+reproduced the stall. Windows interactive coverage, physical audio,
+real-camera 240 fps and maintainer acceptance remain open.
+
 - [ ] Verify live Media Bin drag-row and copy-cursor feedback, proposed
   ordering for disjoint group moves, and continuous trim-grip/keyframe
   rendering during gestures on Linux and Windows.
@@ -976,7 +987,7 @@ a dedicated optimization or benchmarking subsystem.
   synchronization with representative high-resolution and long-GOP
   footage on native and software-rendered setups. Basic reverse transport
   passed; smoothness is not yet established.
-- [ ] Seed an rc.1 profile with non-default bindings for the migrated
+- [x] Seed an rc.1 profile with non-default bindings for the migrated
   previous/next keyframe and auxiliary Redo actions. Verify upgrade
   preserves custom assignments and resolves or reports conflicts with
   new cut-navigation and Save As shortcuts. Existing default-valued
