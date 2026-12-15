@@ -35,7 +35,9 @@ Use a project copy for testing since older readers may reject markers.
 The maintainer reported passing rc.1 Linux editing, shortcut persistence,
 group transactions, join inspection with missing media, timeline resizing,
 playback direction changes, shuttle steps, audible playback and A/V sync.
-The marker retiming failure and choppy reverse preview prompted rc.2 changes.
+The maintainer tested rc.1 on an RTX 4070 Ti running Fedora 44 with KDE
+on Wayland and reported choppy reverse playback. That finding and the
+marker retiming failure prompted rc.2 changes.
 
 Local rc.2 checks used synthetic fixtures and an isolated Linux X11
 display with software rendering and muted playback. The marker navigation
