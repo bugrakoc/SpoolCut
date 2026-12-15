@@ -466,15 +466,32 @@ impl Editor {
     /// Keep the list fold independent from the View menu visibility preference.
     pub(super) fn marker_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let title = if self.tools.collapsed {
-                "▶ Markers"
-            } else {
-                "▼ Markers"
-            };
-            if ui.button(title).clicked() {
+            // Draw the disclosure icon independently of installed font coverage.
+            let (rect, mut toggle) =
+                ui.allocate_exact_size(egui::Vec2::splat(16.), egui::Sense::click());
+            toggle.rect = rect;
+            egui::collapsing_header::paint_default_icon(
+                ui,
+                if self.tools.collapsed { 0. } else { 1. },
+                &toggle,
+            );
+            let label = ui.add(egui::Label::new("Markers").sense(egui::Sense::click()));
+            if toggle
+                .union(label)
+                .on_hover_text(if self.tools.collapsed {
+                    "Expand marker list"
+                } else {
+                    "Collapse marker list"
+                })
+                .clicked()
+            {
                 self.tools.collapsed = !self.tools.collapsed;
             }
-            if ui.button("+").on_hover_text("Add at playhead").clicked() {
+            if ui
+                .button("+ Add")
+                .on_hover_text("Add at playhead")
+                .clicked()
+            {
                 self.add_marker();
             }
         });
