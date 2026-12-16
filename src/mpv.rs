@@ -77,7 +77,10 @@ const EOF_PROPERTY: u64 = 3;
 
 /// Loaded C entry points; retaining the library keeps their addresses valid.
 struct Api {
+    #[cfg(not(windows))]
     _library: Library,
+    #[cfg(windows)]
+    _library: &'static Library,
     version: unsafe extern "C" fn() -> std::ffi::c_ulong,
     create: unsafe extern "C" fn() -> *mut Handle,
     init: unsafe extern "C" fn(*mut Handle) -> c_int,
@@ -123,8 +126,18 @@ impl Api {
         // SAFETY: The configured library or system libmpv is trusted code.
         let library = unsafe { Library::new(path) };
         let library = library.map_err(|e| format!("{}: {e}", path.display()))?;
+        // The Windows test host twice exited with 0xc000041d after the last
+        // player was dropped while other threads were still running. Keep
+        // the DLL and its dependencies mapped through process shutdown so
+        // late native callbacks cannot race FreeLibrary. Client and renderer
+        // handles still terminate normally in Player::drop.
+        #[cfg(windows)]
+        let library = {
+            static MPV: std::sync::OnceLock<Library> = std::sync::OnceLock::new();
+            MPV.get_or_init(|| library)
+        };
         // SAFETY: Symbol types must match the mpv 2.x C ABI declared in Api.
-        // The library remains owned by this struct.
+        // The retained library outlives all calls through these pointers.
         macro_rules! symbol {
             ($name:literal) => {
                 unsafe {
