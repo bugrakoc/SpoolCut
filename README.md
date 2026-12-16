@@ -17,15 +17,22 @@ Available for Linux x86-64 and Windows 11 x86-64.
   clip edges, snap to safe cut boundaries and see live displacement.
   The timeline stays gapless; Escape cancels a gesture and completed
   gestures can be undone in one step.
-- Timeline video thumbnails, with optional visibility and decorative animations.
+- Multi-clip selection and group moves for contiguous or disjoint clips,
+  with live previews and linked Media Bin and timeline highlighting.
+- Named, colored timeline markers saved with the project, static join
+  inspection, J/K/L shuttle controls and customizable keyboard shortcuts.
+- Timeline video thumbnails, optional audio waveforms, audio level meters
+  and optional decorative animations.
 - Lossless trimming and joining of compatible H.264 and HEVC footage,
   including supported AAC-LC and 24-bit little-endian PCM audio.
-- Automatic or fixed timeline frame rate, verified CFR/VFR timing and
+- Automatic or fixed timeline frame rate presets through 240 fps for
+  eligible footage, verified CFR/VFR timing and
   eligible speed changes from 0.4× to 2× with original video packets.
 - Export Settings with a resolution, frame rate, codec and duration summary,
   plus compatible MKV, MP4 and MOV choices and reasons for disabled formats.
-- JSON project files, undo/redo, timeline clipboard shortcuts, source
-  relinking and command-line inspection, planning and export.
+- JSON project files with Save As, undo/redo, timeline clipboard shortcuts,
+  source relinking, Reveal file location and command-line inspection,
+  planning and export.
 - Independent staged-output verification and safe rejection of unsupported
   media or timing combinations.
 
@@ -40,21 +47,21 @@ qualification evidence and known limitations, and the
 
 ## Download and run
 
-| Platform | SpoolCut 0.8.0 | SHA-256 checksum |
+| Platform | SpoolCut 0.9.0 | SHA-256 checksum |
 | --- | --- | --- |
-| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.8.0/SpoolCut-0.8.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.8.0/SpoolCut-0.8.0-Linux-x86_64.AppImage.sha256) |
-| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.8.0/SpoolCut-0.8.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.8.0/SpoolCut-0.8.0-Windows-x86_64.zip.sha256) |
+| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Linux-x86_64.AppImage.sha256) |
+| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Windows-x86_64.zip.sha256) |
 
 Both packages include libmpv, FFmpeg and FFprobe. Matching source archives
 and their checksums are available on the
-[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.8.0).
+[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.9.0).
 For future versions, see the [latest release](https://github.com/bugrakoc/SpoolCut/releases/latest).
 
 **Linux:** Make the downloaded AppImage executable and launch it:
 
 ```sh
-chmod +x SpoolCut-0.8.0-Linux-x86_64.AppImage
-./SpoolCut-0.8.0-Linux-x86_64.AppImage
+chmod +x SpoolCut-0.9.0-Linux-x86_64.AppImage
+./SpoolCut-0.9.0-Linux-x86_64.AppImage
 ```
 
 If FUSE is unavailable, launch with `--appimage-extract-and-run`.
@@ -71,8 +78,8 @@ fall back to bundled Mesa if system OpenGL is unsupported. To select
 software video preview on Linux, run the AppImage as follows.
 
 ```sh
-# Replace 0.8.0 with the version of the downloaded AppImage.
-SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.8.0-Linux-x86_64.AppImage
+# Replace 0.9.0 with the version of the downloaded AppImage.
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.9.0-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
@@ -85,17 +92,24 @@ for the available renderer settings.
    it to append it. Drag clip bodies to reorder them and drag their edges to
    trim. Magnetic insertion and ripple trimming show the proposed
    arrangement before committing the edit; Escape cancels the gesture.
-   SpoolCut keeps the timeline gapless. Timeline thumbnails help identify
-   the footage.
+   SpoolCut keeps the timeline gapless. Use Ctrl or Shift to select
+   multiple clips and move them as a group. Timeline thumbnails help
+   identify the footage.
 2. Click the ruler to jump to a safe keyframe or drag the ruler to scrub by
    frame. Scroll to pan, use **−**, **+**, or Ctrl+scroll to zoom, and click
    **Fit** to show the whole sequence.
 3. Press **S** to split at a safe boundary near the playhead. Use **Space**
    to play and pause, and **←** or **→** to jump between safe keyframes.
-   **Alt+←** and **Alt+→** jump between clip starts.
-   Select a clip to cut or copy it. Paste inserts at the boundary nearest
-   the playhead. Use Ctrl+Z to undo and Ctrl+Shift+Z to redo.
-4. Save your sequence as a SpoolCut JSON project. If a source moves, select
+   **Alt+←** and **Alt+→** jump between clip starts. Use **J**, **K** and
+   **L** for reverse playback, stop/pause and forward playback. Press **M**
+   to add a named, colored marker; markers are available in a collapsible
+   list and saved with the project. Static join inspection helps review
+   clip boundaries. Select clips to cut or copy them. Paste inserts at the
+   boundary nearest the playhead. Use Ctrl+Z to undo and Ctrl+Shift+Z to
+   redo. These are default shortcuts and can be customized.
+4. Save your sequence as a SpoolCut JSON project. Use **Save As** to work
+   on a separate project file. Right-click a Media Bin item and choose
+   **Reveal file location** to find its source. If a source moves, select
    it in the bin and choose **Relink source**. SpoolCut checks the existing
    cuts against the replacement before restoring playback. Detected source
    replacements also require explicit relinking, including after reopening
@@ -141,10 +155,11 @@ for the available renderer settings.
 
 **Automatic** uses the nominal frame rate of the first clip added to the
 timeline. Importing footage into the media bin leaves the rate unassigned.
-Pick a fixed rate in the timeline toolbar to set it manually. An empty
+Pick an exact fixed-rate preset in the timeline toolbar to set it manually;
+common rates up to 240 fps are available for eligible footage. An empty
 timeline resets automatic selection and keeps a manual selection.
 Changing the rate of a populated timeline requires confirmation and can
-be undone. The original source cuts are preserved.
+be undone. The original source cuts and marker frame positions are preserved.
 
 Compatible footage can conform to the timeline at an exact
 speed from 0.4× to 2×, inclusive. A 60 fps clip plays at 0.4× on a 24 fps
@@ -156,14 +171,15 @@ pictures and their output timing fit the new limits. Compressed pictures
 stay byte-identical. A promotion can raise playback-device requirements.
 See [Timeline timing and compatibility](docs/LOSSLESS_SPEED.md).
 
-### Audio and stream selection in 0.8.0
+### Audio and stream selection
 
 Use **Import** beside **Media Bin** or press Ctrl+O. The timeline shows
 source peaks at the edited speed. The meters display input levels at the
 playhead in dBFS before monitor gain. The waveform and meters share a
 background cache. Long views can show partial detail while loading.
 Drag the top edge of the timeline to enlarge the waveform below the
-thumbnails. The speed appears first in each clip label.
+thumbnails. Waveform visibility can be toggled and the setting is retained.
+The speed appears first in each clip label.
 
 Left-click or right-click a bin entry to highlight its timeline instances. **Delete** in the
 bin removes the project entry and asks for confirmation if any clips
@@ -202,10 +218,13 @@ SpoolCut is designed for compatible footage, not general-purpose transcoding
 or multitrack editing. Source In/Out selection before insertion is not yet
 available; some sources with safe subintervals may therefore be rejected.
 Projects containing new recovery fields may
-not open in older versions. Physical Windows hardware, legacy GPUs, broad
-real-camera VFR and mixed-DPI coverage remain limited.
+not open in older versions. Long-GOP reverse preview can be uneven and
+stalled on the tested 4K HEVC footage. Interactive Windows qualification
+of the new controls, physical desktop and audio acceptance, and real-camera
+240 fps export remain unverified in the 0.9.0 qualification. Legacy GPU,
+broad real-camera VFR and mixed-DPI coverage also remain limited.
 See the [compatibility matrix](docs/COMPATIBILITY.md) and
-[release notes](docs/RELEASE_NOTES_0.8.0.md) for details.
+[release notes](docs/RELEASE_NOTES_0.9.0.md) for details.
 
 ## Command line
 
