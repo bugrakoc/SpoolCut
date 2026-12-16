@@ -1056,6 +1056,35 @@ the tested source, package results and limits of hosted desktop coverage.
   playhead indicator across zoom levels and window sizes, and Export
   button alignment on Linux and Windows.
 
+### Release-candidate hardening — 0.10.0-rc.2
+
+Maintainer findings from rc.1 testing:
+
+- [ ] Fix progressively widening marker rows. Use consistent, bounded row
+  widths regardless of insertion order or label content. Keep edit and
+  delete controls accessible when resizing the Markers panel; test multiple
+  markers, long names, narrow panels and repeated resizing.
+- [ ] Replace the marker label edit button's `...` text with a compact
+  pencil icon and an accessible "Edit marker name" tooltip or label.
+- [ ] Complete the About SpoolCut dialog with the application icon and a
+  clickable repository link (https://github.com/bugrakoc/SpoolCut) opening
+  in the default browser. Retain the canonical application version.
+- [ ] Use the Save icon for Save As… instead of the Export icon, consistently
+  wherever the action is represented.
+- [ ] Make Export Settings retiming-aware. When all timeline clips are at
+  exactly native speed (1.00×), hide Encode audio options but retain the
+  explicit 24-bit PCM replacement option where applicable. When any clip
+  is retimed, show applicable audio encoding options and default to a
+  valid retiming-compatible option rather than Copy all timeline streams.
+  Recalculate on opening Export Settings and when timeline retiming changes;
+  prevent stale invalid selections. Respect audio presence and authoritative
+  stream/container capability checks, preserve explicit audio encoding
+  consent, and keep video export stream-copy-only.
+- [ ] Qualify these fixes on Linux and Windows, including marker layout and
+  controls, About and Save As presentation, native-speed and retimed
+  timelines (including mixed speeds and video-only cases), option visibility,
+  default selection, stale settings and lossless video export regression.
+
 ## 0.11.0 — Project management and reliability
 
 - [ ] Adopt `*.spoolcut` as the default project filename extension instead
