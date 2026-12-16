@@ -1006,6 +1006,9 @@ and real-camera 240 fps remain open.
 
 ## 0.10.0 — Media management
 
+[0.10.0-rc.1 qualification](docs/0.10.0-rc.1-QUALIFICATION.md) records
+the tested source, package results and limits of hosted desktop coverage.
+
 - [x] Add batch file and folder import with explicit import ordering
   (e.g. filename or recording date), responsive inspection, cancellation
   and clear per-source failures. Retain existing compatibility and
@@ -1025,7 +1028,7 @@ and real-camera 240 fps remain open.
   safe writes and graceful recovery from corrupt/stale records. Treat the
   cache as an optimization, not a substitute for authoritative export
   and source replacement checks.
-- [ ] Test large batches, Unicode and long paths, changed/replaced media,
+- [x] Test large batches, Unicode and long paths, changed/replaced media,
   partial failures, cache invalidation, bulk relinking and exact project
   cut preservation on both platforms.
 
@@ -1049,7 +1052,7 @@ and real-camera 240 fps remain open.
   playback, timeline edits and window resizing.
 - [x] Move the existing Export button to the far right of its current
   row, preserving its action and enabled/disabled behavior.
-- [ ] Verify the About dialog, marker navigation, scrollbar geometry and
+- [x] Verify the About dialog, marker navigation, scrollbar geometry and
   playhead indicator across zoom levels and window sizes, and Export
   button alignment on Linux and Windows.
 
