@@ -45,6 +45,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The native window and About dialog share the packaged artwork.
+fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/io.github.bugrakoc.SpoolCut.png"))
+        .expect("repository app icon")
+}
+
 /// Menu labels use conventional decimal names. Only the exact rates
 /// below enter the edit transaction, including the three NTSC presets.
 fn rate_presets() -> [Time; 11] {
@@ -113,12 +119,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             .with_inner_size(size)
             .with_min_inner_size([720.0, 490.0])
             .with_drag_and_drop(true)
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../assets/io.github.bugrakoc.SpoolCut.png"
-                ))
-                .expect("repository app icon"),
-            ),
+            .with_icon(app_icon()),
         renderer: eframe::Renderer::Glow,
         clipboard_shortcuts: false,
         ..Default::default()
@@ -235,7 +236,7 @@ enum Response {
     Dialog(Dialog, Vec<PathBuf>),
     ExportSettings(Result<export::Settings>),
     Replacement(Option<PathBuf>),
-    ExportPath(Container, export::Mode, Arc<Edit>, Option<PathBuf>),
+    ExportPath(Container, export::Mode, Arc<Edit>, u64, Option<PathBuf>),
 }
 
 /// Single outstanding worker with cancellation and completion ownership.
@@ -439,8 +440,13 @@ impl Editor {
                     self.refresh_export(settings);
                 }
             }
-            Ok(Response::ExportPath(format, mode, edit, path)) => {
-                self.export_to_path(format, mode, edit, path)
+            Ok(Response::ExportPath(format, mode, edit, revision, path)) => {
+                if revision == self.session.revision {
+                    self.export_to_path(format, mode, edit, path)
+                } else {
+                    self.session.status = "Timeline changed. Review export settings again.".into();
+                    self.open_export_settings();
+                }
             }
             Ok(Response::Opened(edit, path)) => {
                 self.management.matches.clear();
@@ -665,13 +671,12 @@ impl Editor {
             return;
         }
         let edit = Arc::new(self.snapshot());
-        self.refresh_export(ExportSettings::new(edit));
+        self.refresh_export(ExportSettings::new(edit, self.session.revision));
     }
 
     /// Re-probe on each policy change before enabling Save As.
-    fn refresh_export(&mut self, settings: ExportSettings) {
-        let mut next = ExportSettings::new(settings.edit);
-        next.mode = settings.mode;
+    fn refresh_export(&mut self, mut next: ExportSettings) {
+        next.invalidate();
         let snapshot = next.edit.clone();
         let mode = next.mode.clone();
         self.start_task("Checking export formats…", false, move |cancel| {
@@ -687,6 +692,21 @@ impl Editor {
     /// Cancels the pending probe or advances an eligible container to its
     /// native Save As picker while retaining the original snapshot.
     fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
+        // A rate change also invalidates pending probe results and any
+        // encoding consent. Drain the single worker before taking a new snapshot.
+        if self
+            .export_settings
+            .as_ref()
+            .is_some_and(|s| s.revision != self.session.revision)
+        {
+            if let Some(task) = &self.task {
+                task.cancel.store(true, Ordering::Relaxed);
+                return;
+            }
+            self.export_settings = None;
+            self.open_export_settings();
+            return;
+        }
         let Some(action) = self
             .export_settings
             .as_mut()
@@ -702,8 +722,8 @@ impl Editor {
                     .set_parent(frame)
                     .set_title("Choose exact-length 24-bit PCM")
                     .add_filter("PCM", &["wav", "mov", "mkv", "mka"]);
-                let mut pending = ExportSettings::new(settings.edit);
-                pending.mode = settings.mode;
+                let mut pending = settings;
+                pending.invalidate();
                 self.export_settings = Some(pending);
                 self.start_task("Choosing replacement…", true, move |_| {
                     Ok(Response::Replacement(picker.pick_file()))
@@ -728,6 +748,7 @@ impl Editor {
                         format,
                         settings.mode,
                         settings.edit,
+                        settings.revision,
                         picker.save_file(),
                     ))
                 });

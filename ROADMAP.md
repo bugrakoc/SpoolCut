@@ -1060,18 +1060,18 @@ the tested source, package results and limits of hosted desktop coverage.
 
 Maintainer findings from rc.1 testing:
 
-- [ ] Fix progressively widening marker rows. Use consistent, bounded row
+- [x] Fix progressively widening marker rows. Use consistent, bounded row
   widths regardless of insertion order or label content. Keep edit and
   delete controls accessible when resizing the Markers panel; test multiple
   markers, long names, narrow panels and repeated resizing.
-- [ ] Replace the marker label edit button's `...` text with a compact
+- [x] Replace the marker label edit button's `...` text with a compact
   pencil icon and an accessible "Edit marker name" tooltip or label.
-- [ ] Complete the About SpoolCut dialog with the application icon and a
+- [x] Complete the About SpoolCut dialog with the application icon and a
   clickable repository link (https://github.com/bugrakoc/SpoolCut) opening
   in the default browser. Retain the canonical application version.
-- [ ] Use the Save icon for Save As… instead of the Export icon, consistently
+- [x] Use the Save icon for Save As… instead of the Export icon, consistently
   wherever the action is represented.
-- [ ] Make Export Settings retiming-aware. When all timeline clips are at
+- [x] Make Export Settings retiming-aware. When all timeline clips are at
   exactly native speed (1.00×), hide Encode audio options but retain the
   explicit 24-bit PCM replacement option where applicable. When any clip
   is retimed, show applicable audio encoding options and default to a

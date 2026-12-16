@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0-rc.2 — Testing candidate
+
+- Marker names truncate within aligned rows. The pencil opens the name editor.
+- About shows the app icon and repository link. Save As uses the Save icon.
+- Retimed timelines default to video only. Audio encoding requires an explicit
+  choice, and native-speed timelines retain the PCM replacement option.
+
 ## 0.10.0-rc.1 — Testing candidate
 
 - Ordered multi-file and recursive folder import with per-file diagnostics.

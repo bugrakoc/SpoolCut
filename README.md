@@ -86,7 +86,7 @@ SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.9.0-Linux-x86_64.AppImage
 [rendering and diagnostics](docs/BUILD.md#rendering-and-diagnostics)
 for the available renderer settings.
 
-## Media management in 0.10.0-rc.1
+## Media management in 0.10.0-rc.2
 
 Choose **File → Import order** for ascending or descending filename order.
 Select multiple files or use **Import Folder** to scan nested MKV, MP4
@@ -205,7 +205,12 @@ refer to it. On the timeline, **Delete** or right-click → **Remove**
 removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
-**Export Settings** starts in copy mode each time. Choose one option per export.
+**Export Settings** defaults to copying all streams for native-speed clips
+with audio. If any clip is retimed, the default is **Video only**. Choose
+an encoding option explicitly to keep the retimed audio. The editor shows
+these options only for retimed timelines with source audio. Silent timelines
+default to video only. You can supply exact-length replacement PCM at any
+speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
 
 | Selection | CLI option | Output |
 | --- | --- | --- |

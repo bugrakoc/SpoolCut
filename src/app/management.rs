@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(super) struct Management {
     pub about: bool,
+    icon: Option<egui::TextureHandle>,
     pub descending: bool,
     pub inspector: Option<String>,
     pub errors: Vec<String>,
@@ -159,8 +160,21 @@ impl Editor {
             .open(&mut self.management.about)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.heading(TITLE);
-                ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
+                let icon = self.management.icon.get_or_insert_with(|| {
+                    ctx.load_texture(
+                        "SpoolCut",
+                        egui::ColorImage::from(app_icon()),
+                        Default::default(),
+                    )
+                });
+                ui.horizontal(|ui| {
+                    ui.image((icon.id(), egui::Vec2::splat(64.)));
+                    ui.vertical(|ui| {
+                        ui.heading(TITLE);
+                        ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
+                        ui.hyperlink("https://github.com/bugrakoc/SpoolCut");
+                    });
+                });
             });
         if let Some(id) = self.management.inspector.clone() {
             let mut open = self.session.edit.sources.contains_key(&id);
