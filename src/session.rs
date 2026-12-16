@@ -907,31 +907,10 @@ mod tests {
         assert_eq!(session.adjacent_cut(true), None);
     }
 
-    /// The preview can only show a decoded frame, but the project marker
-    /// must retain its rational time even between frame boundaries.
-    #[test]
-    fn marker_seek_retains_subframe_position() {
-        use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
-        let player = PlayerLibrary::load().unwrap().create(true, false).unwrap();
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
-        let media = media::inspect(&path, &std::sync::atomic::AtomicBool::new(false)).unwrap();
-        let mut edit = Edit::default();
-        let id = edit.import(Source::new(path, Some(std::sync::Arc::new(media)), None));
-        edit.insert(&id, 0).unwrap();
-        let mut session = Session::default();
-        session.replace(&player, edit);
-        let target = Time::new(1001, 3000).unwrap();
-        session.seek_marker(&player, target);
-        assert_eq!(session.position, target);
-        assert_eq!(session.active.as_ref().unwrap().source, id);
-        assert!(!session.playing);
-    }
-
     /// Replacement of B must be rejected synchronously while playback is
     /// paused in A, before any timer tick or load of B can observe it.
     #[test]
-    fn playback_resume_rejects_and_latches_replaced_nonactive_source() {
+    fn marker_seek_keeps_exact_time_and_resume_rejects_replaced_nonactive_source() {
         use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
         use std::{
             path::Path,
@@ -957,6 +936,14 @@ mod tests {
         let cuts = edit.sequence.clips.clone();
         let mut session = Session::default();
         session.replace(&player, edit);
+        // Exercise marker navigation on the same native client as playback.
+        // The desktop owns one libmpv instance. Avoid concurrent native
+        // initialization and DLL teardown across independent test threads.
+        let target = Time::new(1001, 3000).unwrap();
+        session.seek_marker(&player, target);
+        assert_eq!(session.position, target);
+        assert_eq!(session.active.as_ref().unwrap().source, first);
+        assert!(!session.playing);
         session.toggle(&player);
         assert!(session.playing);
         assert_eq!(session.active.as_ref().unwrap().source, first);

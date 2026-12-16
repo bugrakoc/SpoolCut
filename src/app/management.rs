@@ -363,6 +363,60 @@ mod tests {
         assert!(discover(roots, false, &cancel).is_err());
     }
 
+    /// Exercise real FFprobe paths beyond MAX_PATH and round-trip a recovered
+    /// project with different in-points, including a repeated source.
+    #[test]
+    fn moved_tree_restores_exact_project_intervals() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let deep = root
+            .join("moved")
+            .join("a".repeat(130))
+            .join("b".repeat(130));
+        fs::create_dir_all(&deep).unwrap();
+        let project_path = root.join("missing.json");
+        fs::write(
+            &project_path,
+            r#"{
+            "timeline_fps":{"mode":"automatic","rate":"24/1"},
+            "sources":{"a":"old/İzmir.mp4","b":"old/b.mp4"},
+            "clips":[{"source":"a","in_pts":0,"out_pts":72000},
+                     {"source":"b","in_pts":24000,"out_pts":72000},
+                     {"source":"a","in_pts":0,"out_pts":48000}]
+        }"#,
+        )
+        .unwrap();
+        fs::copy("tests/media/export-a.mp4", deep.join("İzmir.mp4")).unwrap();
+        fs::copy("tests/media/export-b.mp4", root.join("moved/b.mp4")).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut edit = project::open(&project_path, &cancel).unwrap();
+        let cuts = edit.sequence.clips.clone();
+        let missing = edit
+            .sources
+            .iter()
+            .map(|(id, s)| (id.clone(), s.path.clone()))
+            .collect();
+        let (files, errors) = discover(vec![root.join("moved")], false, &cancel).unwrap();
+        assert!(errors.is_empty());
+        let replacements = candidates(missing, files)
+            .into_iter()
+            .map(|r| {
+                let source = inspect_source(&r.selected.unwrap(), &cancel).unwrap();
+                (r.id, source)
+            })
+            .collect();
+        edit.relink_batch(replacements).unwrap();
+        let saved = root.join("saved.json");
+        project::save(&saved, &edit).unwrap();
+        let reopened = project::open(&saved, &cancel).unwrap();
+        assert_eq!(reopened.sequence.clips, cuts);
+        assert_eq!(
+            reopened.sequence.rate(&reopened.sources),
+            Some(Time::integer(24))
+        );
+        assert_eq!(reopened.sequence.spans(&reopened.sources).unwrap().len(), 3);
+    }
+
     #[test]
     fn picker_reports_partial_failure_and_drop_rolls_back() {
         let dir = tempfile::tempdir().unwrap();
