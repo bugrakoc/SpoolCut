@@ -1058,7 +1058,8 @@ the tested source, package results and limits of hosted desktop coverage.
 
 ### Release-candidate hardening — 0.10.0-rc.2
 
-Maintainer findings from rc.1 testing:
+The [rc.2 qualification report](docs/0.10.0-rc.2-QUALIFICATION.md) covers
+the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 - [x] Fix progressively widening marker rows. Use consistent, bounded row
   widths regardless of insertion order or label content. Keep edit and
@@ -1080,7 +1081,7 @@ Maintainer findings from rc.1 testing:
   prevent stale invalid selections. Respect audio presence and authoritative
   stream/container capability checks, preserve explicit audio encoding
   consent, and keep video export stream-copy-only.
-- [ ] Qualify these fixes on Linux and Windows, including marker layout and
+- [x] Qualify these fixes on Linux and Windows, including marker layout and
   controls, About and Save As presentation, native-speed and retimed
   timelines (including mixed speeds and video-only cases), option visibility,
   default selection, stale settings and lossless video export regression.
