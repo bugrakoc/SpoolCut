@@ -177,6 +177,7 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
         .iter()
         .map(|entry| entry.source.as_str())
         .collect();
+    let cache = (!cli).then(|| media::InspectionCache::new(cancel));
     for (id, source) in project.sources {
         if cancel.load(Ordering::Relaxed) {
             return Err("Operation cancelled".into());
@@ -195,7 +196,7 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
         let (info, problem) = if cli || changed.is_some() {
             (None, None)
         } else {
-            match media::inspect(&path, cancel) {
+            match cache.as_ref().unwrap().inspect(&path, cancel) {
                 Ok(info) if info.preview_only.is_none() => (Some(Arc::new(info)), None),
                 Ok(info) => (None, info.preview_only),
                 Err(error) if !cancel.load(Ordering::Relaxed) => (None, Some(error)),

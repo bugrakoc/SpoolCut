@@ -24,7 +24,9 @@ use std::{
 
 /// Encoded level identifier and HEVC tier, not a decimal display value.
 /// AVC has no tier; its high_tier flag must remain false.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) struct Declaration {
     level: u8,
     high_tier: bool,
@@ -47,7 +49,7 @@ impl Declaration {
 
 /// Verified header properties and per-packet slice counts used by the
 /// retiming budget checks. Dimensions describe the coded picture before crop.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Video {
     pub avc: bool,
     pub declaration: Declaration,

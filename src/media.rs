@@ -1,9 +1,11 @@
 //! Local media inspection, source identity and source-to-timeline clocks.
 
+mod cache;
 use crate::{
     process::{self, Result},
     timing::Time,
 };
+pub use cache::InspectionCache;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +23,7 @@ use std::{
 /// Lightweight inspection record used by editing and preview. Frame and cut
 /// coordinates are source PTS ticks; end is exclusive. A preview-only reason
 /// means inspection could not establish the supported stream-copy envelope.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Media {
     pub width: u32,
     pub height: u32,
@@ -40,6 +42,41 @@ pub struct Media {
 }
 
 impl Media {
+    /// Show the stream properties used in compatibility comparisons, including
+    /// fields whose final verdict depends on verified decoder headers.
+    pub fn stream_summary(&self) -> String {
+        let Some(details) = &self.details else {
+            return String::new();
+        };
+        let mut rows = Vec::new();
+        for stream in std::iter::once(&details.video).chain(&details.audio) {
+            let values = [
+                "profile",
+                "level",
+                "pix_fmt",
+                "field_order",
+                "color_space",
+                "color_range",
+                "color_transfer",
+                "color_primaries",
+                "chroma_location",
+                "sample_aspect_ratio",
+                "sample_rate",
+                "channels",
+                "channel_layout",
+            ]
+            .into_iter()
+            .filter(|k| !stream.field(k).is_null())
+            .map(|k| format!("{k} {}", stream.field(k)))
+            .collect::<Vec<_>>();
+            rows.push(values.join(" · "));
+        }
+        if let Some(reason) = &details.retime_problem {
+            rows.push(format!("Retiming: {reason}"));
+        }
+        rows.join("\n")
+    }
+
     /// Channel count used for preview-only waveform analysis.
     pub fn audio_channels(&self) -> Option<usize> {
         self.details
@@ -198,7 +235,7 @@ impl Packet {
 
 /// Selected FFprobe metadata and decoder configuration, retaining the
 /// individual fields needed for stream compatibility comparisons.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub(crate) struct Stream {
     pub index: usize,
     pub codec_name: Option<String>,
@@ -246,7 +283,7 @@ impl Stream {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 struct Disposition {
     attached_pic: u8,
     #[serde(default)]
@@ -363,7 +400,7 @@ pub(crate) struct Index {
 }
 
 /// Shared editing-time evidence extracted from the full packet index.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Details {
     pub video: Stream,
     pub audio: Option<Stream>,
@@ -375,7 +412,7 @@ pub(crate) struct Details {
 /// Filesystem identity of the inspected regular file, including size and
 /// modification time. This detects ordinary replacement/change; it is not
 /// a cryptographic content digest or a lock against concurrent writers.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SourceIdentity {
     len: u64,
     modified: std::time::SystemTime,
@@ -1232,7 +1269,12 @@ fn check_stream(a: &Stream, b: &Stream, video: bool, verified: bool) -> Result<(
             continue;
         }
         if a.field(field) != b.field(field) {
-            return Err(format!("{} streams differ in {field}", a.codec_type));
+            return Err(format!(
+                "{} streams differ in {field} ({} vs {})",
+                a.codec_type,
+                a.field(field),
+                b.field(field)
+            ));
         }
     }
     if !video && codec != "pcm_s24le" && a.field("channel_layout") != b.field("channel_layout") {

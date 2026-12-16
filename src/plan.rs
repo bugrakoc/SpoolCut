@@ -454,7 +454,7 @@ fn plan_pcm(source: &Index, clip: &Clip) -> Result<(Range<usize>, Pcm)> {
 
 /// Keep the selection constraints needed by pointer edits after inspection
 /// drops the demuxed packets. Export still checks the selected packet ranges.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct EditCuts {
     bad_video: Vec<i64>,
     bad_ends: Vec<i64>,
@@ -463,19 +463,19 @@ pub(crate) struct EditCuts {
 }
 
 /// Cached DTS at safe cut starts and their preceding ends.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct DecodeCuts {
     starts: Vec<(i64, Option<i64>)>,
     ends: Vec<(i64, Option<i64>)>,
 }
 
 /// Compact audio coverage and packet-rejection evidence for pointer edits.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct AudioCuts {
     samples: Vec<i64>,
     rate: i64,
     pcm: bool,
-    bad_packets: Vec<(usize, &'static str)>,
+    bad_packets: Vec<(usize, String)>,
 }
 
 impl EditCuts {
@@ -520,7 +520,7 @@ impl EditCuts {
                     } else {
                         aac_packet_problem(source, i, matroska)
                     };
-                    reason.map(|reason| (i, reason))
+                    reason.map(|reason| (i, reason.to_owned()))
                 })
                 .collect();
             AudioCuts {
@@ -578,7 +578,7 @@ impl EditCuts {
             let first_bad = audio
                 .bad_packets
                 .partition_point(|&(index, _)| index < range.start);
-            if let Some(&(index, reason)) = audio.bad_packets.get(first_bad)
+            if let Some(&(index, ref reason)) = audio.bad_packets.get(first_bad)
                 && index < range.end
             {
                 return Err(reason.into());

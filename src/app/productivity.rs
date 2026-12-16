@@ -510,32 +510,55 @@ impl Editor {
                             let side = ui.spacing().interact_size.y;
                             ui.spacing_mut().interact_size.x = side;
                             ui.color_edit_button_srgb(&mut m.color);
-                            let width =
-                                (ui.available_width() - side - ui.spacing().item_spacing.x).max(1.);
-                            // A temporary empty draft is valid while replacing a name.
-                            let id = ui.scope_id().with(("draft", self.session.revision));
-                            let mut name = ui
-                                .data_mut(|d| d.get_temp::<String>(id))
-                                .unwrap_or_else(|| m.name.clone());
-                            let response = ui
-                                .add_sized(
+                            let width = (ui.available_width()
+                                - 2. * (side + ui.spacing().item_spacing.x))
+                                .max(1.);
+                            let id = ui.scope_id().with(("rename", self.session.revision));
+                            let editing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+                            if editing {
+                                let draft = id.with("draft");
+                                let mut name = ui
+                                    .data(|d| d.get_temp::<String>(draft))
+                                    .unwrap_or_else(|| m.name.clone());
+                                let field = ui.add_sized(
                                     [width, side],
                                     egui::TextEdit::singleline(&mut name).clip_text(true),
-                                )
-                                .on_hover_text(format!(
-                                    "{:.3} s · Double-click to seek",
-                                    m.position.seconds()
-                                ));
-                            if response.double_clicked() && m.position <= self.session.duration() {
-                                self.session.pause(&self.preview.player);
-                                self.session.seek(&self.preview.player, m.position, false);
-                            }
-                            if response.has_focus() && name.trim().is_empty() {
-                                ui.data_mut(|d| d.insert_temp(id, name));
+                                );
+                                let done =
+                                    ui.add_sized([side, side], egui::Button::new("✓")).clicked()
+                                        || field.lost_focus();
+                                if done {
+                                    if !name.trim().is_empty()
+                                        && !ui.input(|i| i.key_pressed(Key::Escape))
+                                    {
+                                        m.name = name;
+                                    }
+                                    ui.data_mut(|d| {
+                                        d.remove::<bool>(id);
+                                        d.remove::<String>(draft);
+                                    });
+                                } else {
+                                    field.request_focus();
+                                    ui.data_mut(|d| d.insert_temp(draft, name));
+                                }
                             } else {
-                                ui.data_mut(|d| d.remove::<String>(id));
-                                if !name.trim().is_empty() {
-                                    m.name = name;
+                                if ui
+                                    .add_sized([width, side], egui::Button::new(&m.name).truncate())
+                                    .on_hover_text(format!("Seek to {} s", m.position))
+                                    .clicked()
+                                    && m.position <= self.session.duration()
+                                {
+                                    self.session.seek_marker(&self.preview.player, m.position);
+                                    self.timeline
+                                        .view
+                                        .follow(self.session.position, self.session.duration());
+                                }
+                                if ui
+                                    .add_sized([side, side], egui::Button::new("…"))
+                                    .on_hover_text("Rename marker")
+                                    .clicked()
+                                {
+                                    ui.data_mut(|d| d.insert_temp(id, true));
                                 }
                             }
                             let trash = ui

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0-rc.1 — Testing candidate
+
+- Ordered multi-file and recursive folder import with per-file diagnostics.
+- Timeline compatibility indicators, stream inspection and reviewed bulk relinking.
+- Bounded local inspection cache, marker navigation, timeline overview,
+  right-aligned Export and a versioned About dialog.
+
+See the [candidate testing guide](docs/RELEASE_NOTES_0.10.0-rc.1.md).
+
 ## 0.9.0
 
 - Group editing, timeline markers, join inspection and customizable shortcuts.

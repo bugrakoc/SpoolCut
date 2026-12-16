@@ -388,7 +388,20 @@ impl Session {
     /// Resolves a timeline seek to a retained frame or safe key boundary.
     /// The exclusive end is not a picture: snap within the selected interval.
     pub fn seek(&mut self, player: &Player, time: Time, keys: bool) {
+        self.seek_inner(player, time, keys, false);
+    }
+
+    /// Decode the nearest available picture while keeping the exact rational
+    /// marker clock, including positions between pictures or at the end.
+    pub fn seek_marker(&mut self, player: &Player, time: Time) {
+        self.pause(player);
+        self.bin_active = false;
+        self.seek_inner(player, time, false, true);
+    }
+
+    fn seek_inner(&mut self, player: &Player, time: Time, keys: bool, exact: bool) {
         let time = time.clamp(Time::ZERO, self.duration());
+        let requested = time;
         let Some((index, pts)) = self.at(time) else {
             self.position = time;
             return;
@@ -460,7 +473,7 @@ impl Session {
             self.status = error;
         } else {
             self.source_clock = None;
-            self.position = time;
+            self.position = if exact { requested } else { time };
         }
     }
 
@@ -892,6 +905,27 @@ mod tests {
         session.position = Time::new(5, 2).unwrap();
         assert_eq!(session.adjacent_cut(false), Some(Time::integer(2)));
         assert_eq!(session.adjacent_cut(true), None);
+    }
+
+    /// The preview can only show a decoded frame, but the project marker
+    /// must retain its rational time even between frame boundaries.
+    #[test]
+    fn marker_seek_retains_subframe_position() {
+        use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
+        let player = PlayerLibrary::load().unwrap().create(true, false).unwrap();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let media = media::inspect(&path, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let mut edit = Edit::default();
+        let id = edit.import(Source::new(path, Some(std::sync::Arc::new(media)), None));
+        edit.insert(&id, 0).unwrap();
+        let mut session = Session::default();
+        session.replace(&player, edit);
+        let target = Time::new(1001, 3000).unwrap();
+        session.seek_marker(&player, target);
+        assert_eq!(session.position, target);
+        assert_eq!(session.active.as_ref().unwrap().source, id);
+        assert!(!session.playing);
     }
 
     /// Replacement of B must be rejected synchronously while playback is

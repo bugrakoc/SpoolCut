@@ -86,6 +86,24 @@ SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.9.0-Linux-x86_64.AppImage
 [rendering and diagnostics](docs/BUILD.md#rendering-and-diagnostics)
 for the available renderer settings.
 
+## Media management in 0.10.0-rc.1
+
+Choose **File → Import order** for ascending or descending filename order.
+Select multiple files or use **Import Folder** to scan nested MKV, MP4
+and MOV files. The picker keeps successful imports and lists failures.
+Cancelling before installation leaves the bin unchanged. Drag-and-drop
+still rejects a batch on inspection errors.
+
+Hover over a bin row for its current timeline assessment. Select it and
+choose **Inspect compatibility** for the reference streams and timing.
+Use **File → Find Missing Media** to search a moved folder, review exact
+filenames and choose between duplicate matches. Uncheck a proposed
+match with **Leave unresolved**. Use individual **Relink** for renamed files.
+
+Click a marker name to seek. Use the adjacent **…** to rename it.
+The scrollbar shows the visible span and the red playhead across the
+whole timeline. **Help → About SpoolCut** shows the running version.
+
 ## Edit and export
 
 1. Import MKV, MP4 or MOV files. Drag a bin item to the timeline or double-click

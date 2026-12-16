@@ -2,6 +2,27 @@
 
 mod paint;
 
+const PLAYHEAD: Color32 = Color32::from_rgb(245, 134, 111);
+
+/// Return the thumb width and playhead offset in track points. The minimum
+/// grab width affects thumb travel only, never the absolute time indicator.
+fn scroll_geometry(
+    track: f32,
+    viewport: f64,
+    max: f64,
+    position: Time,
+    duration: Time,
+) -> (f32, f32) {
+    let visible = viewport / (viewport + max).max(1.);
+    let width = (track * visible as f32).max(24.).min(track);
+    let fraction = if duration > Time::ZERO {
+        (position.seconds() / duration.seconds()).clamp(0., 1.)
+    } else {
+        0.
+    };
+    (width, track * fraction as f32)
+}
+
 use paint::{Motion, TrackFrame};
 pub use paint::{paint_missing, source_badge};
 
@@ -96,6 +117,7 @@ pub struct Timeline {
     fit_requested: bool,
     last_position: Option<Time>,
     scrolling: bool,
+    grab_offset: f32,
     motion: HashMap<usize, Motion>,
     motion_scale: f64,
     motion_revision: u64,
@@ -116,6 +138,7 @@ impl Default for Timeline {
             fit_requested: false,
             last_position: None,
             scrolling: false,
+            grab_offset: 0.,
             motion: HashMap::new(),
             motion_scale: 0.0,
             motion_revision: 0,
@@ -551,7 +574,7 @@ impl Timeline {
         }
         let x = rect.left() + self.view.x(s.position) as f32;
         if rect.x_range().contains(x) {
-            let red = Color32::from_rgb(245, 134, 111);
+            let red = PLAYHEAD;
             paint.vline(x, rect.y_range(), Stroke::new(1.5, red));
             paint.rect_filled(
                 Rect::from_center_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(8.0, 8.0)),
@@ -567,15 +590,51 @@ impl Timeline {
         if !self.interacting() {
             self.view.scroll = self.view.scroll.clamp(0.0, max);
         }
-        self.scrolling = max > 0.0
-            && !active
-            && ui
-                .add(
-                    egui::Slider::new(&mut self.view.scroll, 0.0..=max)
-                        .show_value(false)
-                        .text("Scroll"),
-                )
-                .is_pointer_button_down_on();
+        let (track, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 18.),
+            Sense::click_and_drag(),
+        );
+        let (thumb, indicator) = scroll_geometry(
+            track.width(),
+            self.view.width,
+            max,
+            s.position,
+            s.duration(),
+        );
+        let travel = track.width() - thumb;
+        let left = |offset: f64| {
+            track.left() + travel * (offset / max.max(f64::EPSILON)).clamp(0., 1.) as f32
+        };
+        let held = !active && max > 0. && travel > 0. && response.is_pointer_button_down_on();
+        if held && let Some(pos) = response.interact_pointer_pos() {
+            if !self.scrolling {
+                let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+                let delta = start.x - left(self.view.scroll);
+                self.grab_offset = if (0.0..=thumb).contains(&delta) {
+                    delta
+                } else {
+                    thumb / 2.
+                };
+            }
+            self.view.scroll =
+                max * f64::from(((pos.x - track.left() - self.grab_offset) / travel).clamp(0., 1.));
+            ui.ctx().request_repaint();
+        }
+        self.scrolling = held;
+        let knob = Rect::from_min_size(
+            egui::pos2(left(self.view.scroll), track.top()),
+            egui::vec2(thumb, track.height()),
+        );
+        ui.painter()
+            .rect_filled(track, 4., ui.visuals().extreme_bg_color);
+        ui.painter()
+            .rect_filled(knob.shrink(2.), 3., ui.style().interact(&response).bg_fill);
+        ui.painter().vline(
+            track.left() + indicator,
+            track.y_range(),
+            Stroke::new(1.5, PLAYHEAD),
+        );
+        response.on_hover_text("Scroll timeline");
     }
 
     /// Extends scroll limits to legal insertion/trim bounds while dragging.
@@ -812,5 +871,15 @@ mod tests {
                 1000.0
             ) < 0.0
         );
+    }
+}
+
+#[test]
+fn scrollbar_scales_with_visible_fraction_and_independent_clock() {
+    for track in [120., 900.] {
+        let geometry = |max| scroll_geometry(track, 600., max, Time::ONE, Time::integer(4));
+        assert_eq!(geometry(0.), (track, track / 4.));
+        assert_eq!(geometry(600.), (track / 2., track / 4.));
+        assert_eq!(geometry(1e9), (24., track / 4.));
     }
 }

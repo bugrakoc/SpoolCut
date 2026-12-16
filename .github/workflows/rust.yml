@@ -261,8 +261,13 @@ jobs:
           $python = (Get-Command python).Source
           $exe = (Resolve-Path 'dist/Relocated ü/SpoolCut/bin/SpoolCut.exe').Path
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & $python scripts/verify-windows-clipboard.py $exe fixtures/vfr-avc.mp4 2>&1 |
+          & $python scripts/verify-windows-clipboard.py $exe fixtures/vfr-avc.mp4 --controls dist/controls 2>&1 |
             Tee-Object 'dist/clipboard.txt'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Win32-controls
+          path: dist/controls/*.png
       - name: Record the native Windows clipboard result
         shell: pwsh
         run: |

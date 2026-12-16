@@ -149,6 +149,65 @@ class Desktop:
         self.user.keybd_event(0x2E, 0, 3, 0)
         time.sleep(0.25)
 
+    def capture_controls(self, window, directory):
+        """Collect candidate-only native evidence on the isolated CI desktop."""
+        scale = self.user.GetDpiForWindow(window) / 96
+        rect = w.RECT()
+
+        def size():
+            if not self.user.GetClientRect(window, c.byref(rect)):
+                raise c.WinError(c.get_last_error())
+            return rect.right / scale, rect.bottom / scale
+
+        def click(x, y):
+            if self.user.GetForegroundWindow() != window:
+                raise RuntimeError("Lost editor focus")
+            point = w.POINT(round(x * scale), round(y * scale))
+            if not self.user.ClientToScreen(window, c.byref(point)):
+                raise c.WinError(c.get_last_error())
+            self.user.SetCursorPos(point.x, point.y)
+            time.sleep(0.2)
+            self.user.mouse_event(2, 0, 0, 0, 0)
+            self.user.mouse_event(4, 0, 0, 0, 0)
+            time.sleep(0.4)
+
+        def capture(name):
+            size()
+            point = w.POINT(0, 0)
+            if not self.user.ClientToScreen(window, c.byref(point)):
+                raise c.WinError(c.get_last_error())
+            if self.user.GetForegroundWindow() != window:
+                raise RuntimeError("Expected the editor client in the foreground")
+            shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", f"""
+                $ErrorActionPreference = 'Stop'
+                Add-Type -AssemblyName System.Drawing
+                $image = [Drawing.Bitmap]::new({rect.right}, {rect.bottom})
+                $g = [Drawing.Graphics]::FromImage($image)
+                $g.CopyFromScreen({point.x},{point.y},0,0,$image.Size)
+                $image.Save((Join-Path $pwd '{name}.png'),[Drawing.Imaging.ImageFormat]::Png)
+            """], cwd=directory, check=True, timeout=20)
+
+        width, height = size()
+        click(width * 0.72, height - 210)
+        self.user.keybd_event(ord("M"), 0, 0, 0)
+        self.user.keybd_event(ord("M"), 0, 2, 0)
+        time.sleep(0.6)
+        capture("fit")
+        click(12, height - 210)
+        for _ in range(3):
+            click(141, height - 236)
+        capture("zoom")
+        click(105, height - 375)
+        capture("marker")
+        self.user.MoveWindow.argtypes = [w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.BOOL]
+        self.user.MoveWindow(window, 0, 0, round(900 * scale), round(640 * scale), True)
+        time.sleep(0.6)
+        click(129, 12)
+        click(155, 41)
+        capture("about-resized")
+        self.control_key("z")
+
     def control_key(self, character):
         key = ord(character.upper())
         self.user.keybd_event(0x11, 0, 0, 0)
@@ -172,6 +231,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("fixture", type=Path)
+    parser.add_argument("--controls", type=Path)
     args = parser.parse_args()
     desktop = Desktop()
     with tempfile.TemporaryDirectory(prefix="spoolcut-win32-") as directory:
@@ -240,6 +300,13 @@ def main():
                 desktop.delete(window)
                 desktop.save(project, document)
                 assert imported.is_file()
+                if args.controls:
+                    args.controls.mkdir(exist_ok=True)
+                    desktop.select_clip(window)
+                    desktop.control_key("d")
+                    desktop.save(project, duplicate)
+                    desktop.capture_controls(window, args.controls)
+                    desktop.save(project, duplicate)
                 print("Delete targeted the timeline and unused bin entry independently.")
             finally:
                 if window:

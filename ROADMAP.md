@@ -1006,21 +1006,21 @@ and real-camera 240 fps remain open.
 
 ## 0.10.0 — Media management
 
-- [ ] Add batch file and folder import with explicit import ordering
+- [x] Add batch file and folder import with explicit import ordering
   (e.g. filename or recording date), responsive inspection, cancellation
   and clear per-source failures. Retain existing compatibility and
   project-state safety rules.
-- [ ] Add media-bin compatibility indicators for the current timeline,
+- [x] Add media-bin compatibility indicators for the current timeline,
   with accessible distinctions and explanations for compatible footage,
   supported retiming and incompatible/unknown cases. Refresh as the
   timeline rate or stream configuration changes.
-- [ ] Add a compatibility inspector exposing the authoritative validator's
+- [x] Add a compatibility inspector exposing the authoritative validator's
   differing stream properties, timing constraints and actionable reasons.
-- [ ] Extend the existing relinking workflow to find and validate multiple
+- [x] Extend the existing relinking workflow to find and validate multiple
   missing sources, including moved folders. Require disambiguation for
   ambiguous matches and validate every replacement against existing cuts
   and timing before committing; keep unresolved sources identifiable.
-- [ ] Add a bounded persistent media inspection cache with reliable source
+- [x] Add a bounded persistent media inspection cache with reliable source
   identity/change detection, schema and backend version invalidation,
   safe writes and graceful recovery from corrupt/stale records. Treat the
   cache as an optimization, not a substitute for authoritative export
@@ -1031,14 +1031,14 @@ and real-camera 240 fps remain open.
 
 ### Desktop UI improvements
 
-- [ ] Add an "About SpoolCut..." entry under Help that opens an About
+- [x] Add an "About SpoolCut..." entry under Help that opens an About
   dialog showing the application name and current version from canonical
   version metadata.
-- [ ] Make clicking a marker in the Markers list seek the timeline
+- [x] Make clicking a marker in the Markers list seek the timeline
   playhead to that marker's exact timeline position and update the preview.
   Bring the position into view when necessary; retain existing marker
   name, color and removal controls without unintended edits or seeks.
-- [ ] Improve the horizontal timeline scrollbar at the bottom-left of the
+- [x] Improve the horizontal timeline scrollbar at the bottom-left of the
   window. Widen its usable track for easier interaction. Scale the
   draggable thumb inversely with timeline zoom: enlarge it when zooming
   out and shrink it when zooming in, reflecting the visible fraction of
@@ -1047,7 +1047,7 @@ and real-camera 240 fps remain open.
   indicator in the same red color as the timeline playhead. Keep the
   thumb and indicator synchronized with scrolling, zoom, seeking,
   playback, timeline edits and window resizing.
-- [ ] Move the existing Export button to the far right of its current
+- [x] Move the existing Export button to the far right of its current
   row, preserving its action and enabled/disabled behavior.
 - [ ] Verify the About dialog, marker navigation, scrollbar geometry and
   playhead indicator across zoom levels and window sizes, and Export
