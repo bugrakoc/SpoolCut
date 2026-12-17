@@ -5,7 +5,7 @@ Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.9.0 roadmap](../ROADMAP.md#090--editing-productivity)
+See the [0.10.0 roadmap](../ROADMAP.md#0100--media-management)
 for qualification progress.
 
 ```sh

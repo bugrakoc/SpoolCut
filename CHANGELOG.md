@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 — 2026-12-17
+
+- Ordered multi-file and recursive folder import, cancellation and per-file diagnostics.
+- Media Bin compatibility indicators and inspector, bulk relinking and bounded persistent inspection cache.
+- Marker seek, aligned marker rows and pencil controls; timeline overview scrollbar with playhead indicator.
+- About artwork and repository link, matching Save As icon, right-aligned Export.
+- Retiming-aware export settings with explicit audio encoding and lossless video copy.
+
+See the [stable release notes](docs/RELEASE_NOTES_0.10.0.md).
+
 ## 0.10.0-rc.2 — Testing candidate
 
 - Marker names truncate within aligned rows. The pencil opens the name editor.

@@ -1006,6 +1006,10 @@ and real-camera 240 fps remain open.
 
 ## 0.10.0 — Media management
 
+Maintainer approved rc.2 for stable publication on 2026-12-17.
+See the [stable release notes](docs/RELEASE_NOTES_0.10.0.md) for the
+qualification evidence and outstanding coverage limits.
+
 [0.10.0-rc.1 qualification](docs/0.10.0-rc.1-QUALIFICATION.md) records
 the tested source, package results and limits of hosted desktop coverage.
 
