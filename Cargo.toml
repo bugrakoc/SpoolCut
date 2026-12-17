@@ -1,6 +1,6 @@
 [package]
 name = "spoolcut"
-version = "0.9.0"
+version = "0.10.0"
 default-run = "spoolcut-desktop"
 autobins = false
 edition = "2024"
@@ -25,11 +25,11 @@ opengl = []
 allocation-profile = []
 
 [dependencies]
-eframe = { version = "=0.38.0", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "clipboard", "default_fonts", "persistence"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "clipboard", "links", "default_fonts", "persistence"] }
 libloading = "=0.9.1"
 raw-window-handle = "=0.6.2"
 rfd = "=0.18.0"
-serde = { version = "=1.0.228", features = ["derive"] }
+serde = { version = "=1.0.228", features = ["derive", "rc"] }
 serde_json = "=1.0.150"
 sha2 = "=0.11.3"
 tempfile = "=3.27.0"

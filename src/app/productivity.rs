@@ -364,6 +364,113 @@ impl Tools {
     }
 }
 
+/// Paint the edit and confirm glyphs without relying on font coverage.
+fn name_button(ui: &mut egui::Ui, rect: egui::Rect, editing: bool) -> bool {
+    let label = if editing {
+        "Confirm marker name"
+    } else {
+        "Edit marker name"
+    };
+    let button = ui.place(rect, egui::Button::new("")).on_hover_text(label);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let line = |points: &[(f32, f32)]| {
+        let vertices = points
+            .iter()
+            .map(|&(x, y)| button.rect.center() + egui::vec2(x, y))
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            vertices,
+            ui.style().interact(&button).fg_stroke,
+        ));
+    };
+    if editing {
+        line(&[(-5., 0.), (-1., 4.), (6., -4.)]);
+    } else {
+        line(&[
+            (-6., 6.),
+            (-5., 2.),
+            (3., -6.),
+            (6., -3.),
+            (-2., 5.),
+            (-6., 6.),
+        ]);
+        line(&[(1., -4.), (4., -1.)]);
+    }
+    button.clicked()
+}
+
+/// Reserve one fixed row before placing widgets. Child minimum widths (especially
+/// the text editor) must never expand the scroll area for subsequent rows.
+/// Returns the seek and delete requests for the owning editor.
+fn marker_row(ui: &mut egui::Ui, width: f32, m: &mut Marker, revision: u64) -> (bool, bool) {
+    let side = ui.spacing().interact_size.y;
+    let gap = ui.spacing().item_spacing.x;
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, side), egui::Sense::hover());
+    let square = |x| egui::Rect::from_min_size(egui::pos2(x, row.top()), egui::Vec2::splat(side));
+    let delete_rect = square(row.right() - side);
+    let edit_rect = square(delete_rect.left() - gap - side);
+    let name_rect = egui::Rect::from_x_y_ranges(
+        row.left() + side + gap..=edit_rect.left() - gap,
+        row.y_range(),
+    );
+    ui.spacing_mut().interact_size.x = side;
+    ui.place(square(row.left()), |ui: &mut egui::Ui| {
+        ui.color_edit_button_srgb(&mut m.color)
+    });
+    let mut seek = false;
+    let id = ui.scope_id().with(("rename", revision));
+    let editing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    if editing {
+        let draft = id.with("draft");
+        let mut name = ui
+            .data(|d| d.get_temp::<String>(draft))
+            .unwrap_or_else(|| m.name.clone());
+        let field = ui.place(
+            name_rect,
+            egui::TextEdit::singleline(&mut name).clip_text(true),
+        );
+        let done = name_button(ui, edit_rect, true) || field.lost_focus();
+        if done {
+            if !name.trim().is_empty() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                m.name = name;
+            }
+            ui.data_mut(|d| {
+                d.remove::<bool>(id);
+                d.remove::<String>(draft);
+            });
+        } else {
+            field.request_focus();
+            ui.data_mut(|d| d.insert_temp(draft, name));
+        }
+    } else {
+        seek = ui
+            .place(name_rect, egui::Button::new(&m.name).truncate())
+            .on_hover_text(format!("{} · Seek to {} s", m.name, m.position))
+            .clicked();
+        if name_button(ui, edit_rect, false) {
+            ui.data_mut(|d| d.insert_temp(id, true));
+        }
+    }
+    let trash = ui
+        .place(delete_rect, egui::Button::new(""))
+        .on_hover_text("Remove marker");
+    trash.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove marker"));
+    let c = trash.rect.center();
+    let stroke = ui.style().interact(&trash).fg_stroke;
+    for (x, y, w, h) in [
+        (-5., -4., 10., 0.),
+        (-2., -6., 4., 0.),
+        (-4., -2., 0., 7.),
+        (4., -2., 0., 7.),
+        (-4., 5., 8., 0.),
+        (0., -2., 0., 5.),
+    ] {
+        let a = c + egui::vec2(x, y);
+        ui.painter().line_segment([a, a + egui::vec2(w, h)], stroke);
+    }
+    (seek, trash.clicked())
+}
+
 impl Editor {
     /// Shared menu and keyboard entry point for a single group transaction.
     pub(super) fn duplicate(&mut self) {
@@ -504,64 +611,22 @@ impl Editor {
             .show(ui, |ui| {
                 let mut list = self.session.edit.sequence.markers.clone();
                 let mut remove = None;
+                let width = ui.available_width();
                 for (i, m) in list.iter_mut().enumerate() {
-                    ui.push_id(m.position.to_string(), |ui| {
-                        ui.horizontal(|ui| {
-                            let side = ui.spacing().interact_size.y;
-                            ui.spacing_mut().interact_size.x = side;
-                            ui.color_edit_button_srgb(&mut m.color);
-                            let width =
-                                (ui.available_width() - side - ui.spacing().item_spacing.x).max(1.);
-                            // A temporary empty draft is valid while replacing a name.
-                            let id = ui.scope_id().with(("draft", self.session.revision));
-                            let mut name = ui
-                                .data_mut(|d| d.get_temp::<String>(id))
-                                .unwrap_or_else(|| m.name.clone());
-                            let response = ui
-                                .add_sized(
-                                    [width, side],
-                                    egui::TextEdit::singleline(&mut name).clip_text(true),
-                                )
-                                .on_hover_text(format!(
-                                    "{:.3} s · Double-click to seek",
-                                    m.position.seconds()
-                                ));
-                            if response.double_clicked() && m.position <= self.session.duration() {
-                                self.session.pause(&self.preview.player);
-                                self.session.seek(&self.preview.player, m.position, false);
-                            }
-                            if response.has_focus() && name.trim().is_empty() {
-                                ui.data_mut(|d| d.insert_temp(id, name));
-                            } else {
-                                ui.data_mut(|d| d.remove::<String>(id));
-                                if !name.trim().is_empty() {
-                                    m.name = name;
-                                }
-                            }
-                            let trash = ui
-                                .add_sized([side, side], egui::Button::new(""))
-                                .on_hover_text("Remove marker");
-                            trash.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove marker")
-                            });
-                            let c = trash.rect.center();
-                            let stroke = ui.style().interact(&trash).fg_stroke;
-                            for (x, y, w, h) in [
-                                (-5., -4., 10., 0.),
-                                (-2., -6., 4., 0.),
-                                (-4., -2., 0., 7.),
-                                (4., -2., 0., 7.),
-                                (-4., 5., 8., 0.),
-                                (0., -2., 0., 5.),
-                            ] {
-                                let a = c + egui::vec2(x, y);
-                                ui.painter().line_segment([a, a + egui::vec2(w, h)], stroke);
-                            }
-                            if trash.clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                    });
+                    let (seek, delete) = ui
+                        .push_id(m.position.to_string(), |ui| {
+                            marker_row(ui, width, m, self.session.revision)
+                        })
+                        .inner;
+                    if seek && m.position <= self.session.duration() {
+                        self.session.seek_marker(&self.preview.player, m.position);
+                        self.timeline
+                            .view
+                            .follow(self.session.position, self.session.duration());
+                    }
+                    if delete {
+                        remove = Some(i);
+                    }
                 }
                 if let Some(i) = remove {
                     list.remove(i);
@@ -634,6 +699,86 @@ impl Editor {
 mod tests {
     use super::*;
     /// A rebound plain letter belongs to the text field while editing.
+    /// Shrinking after a wide frame must not retain a previous row's extent.
+    /// Exercise the actual accessibility actions at the narrowest width.
+    #[test]
+    fn marker_controls_stay_aligned_when_resized() {
+        use egui::accesskit::{Action, ActionRequest, TreeId};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut markers = ["a".repeat(300), "B".into(), "名前".repeat(60), "D".into()]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Marker {
+                position: spoolcut::timing::Time::integer(i as i64),
+                name,
+                color: [200, 100, 20],
+            })
+            .collect::<Vec<_>>();
+        let mut events = Vec::new();
+        let mut removed = None;
+        for (pass, width) in [144., 432., 151., 320., 144., 144., 144., 144.]
+            .into_iter()
+            .enumerate()
+        {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 200.),
+                )),
+                events: std::mem::take(&mut events),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let available = ui.available_width();
+                    for (i, m) in markers.iter_mut().enumerate() {
+                        if ui
+                            .push_id(m.position.to_string(), |ui| marker_row(ui, available, m, 0))
+                            .inner
+                            .1
+                        {
+                            removed = Some(i);
+                        }
+                    }
+                    assert!(ui.min_rect().width() <= available + 0.5);
+                });
+            });
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            for label in ["Edit marker name", "Remove marker"] {
+                let mut buttons = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| n.label() == Some(label))
+                    .collect::<Vec<_>>();
+                // AccessKit node iteration order is independent of screen position.
+                buttons.sort_by(|a, b| {
+                    a.1.bounds()
+                        .unwrap()
+                        .y0
+                        .total_cmp(&b.1.bounds().unwrap().y0)
+                });
+                let editing = pass >= 6 && label == "Edit marker name";
+                assert_eq!(buttons.len(), if editing { 3 } else { 4 }, "{pass} {label}");
+                let right = buttons[0].1.bounds().unwrap().x1;
+                assert!(right <= f64::from(width));
+                assert!(buttons.iter().all(|(_, n)| n.bounds().unwrap().x1 == right));
+                if (pass == 4 && label == "Edit marker name")
+                    || (pass == 6 && label == "Remove marker")
+                {
+                    events.push(egui::Event::AccessKitActionRequest(ActionRequest {
+                        action: Action::Click,
+                        target_tree: TreeId::ROOT,
+                        target_node: buttons[2].0,
+                        data: None,
+                    }));
+                }
+            }
+        }
+        assert_eq!(removed, Some(2));
+    }
+
     #[test]
     fn text_focus_preserves_key_events() {
         let ctx = egui::Context::default();

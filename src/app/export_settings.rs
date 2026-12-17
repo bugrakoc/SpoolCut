@@ -5,6 +5,7 @@ use spoolcut::{
     edit::Edit,
     export::{Container, Mode, Settings, Summary},
     process::Result,
+    timing::Time,
 };
 use std::sync::Arc;
 
@@ -20,19 +21,52 @@ pub(super) enum ExportAction {
 /// failed capability checks.
 pub(super) struct ExportSettings {
     pub mode: Mode,
+    pub revision: u64,
+    retimed: bool,
+    has_audio: bool,
     pub edit: Arc<Edit>,
     options: Option<Result<Settings>>,
     selected: Option<Container>,
 }
 
 impl ExportSettings {
-    pub fn new(edit: Arc<Edit>) -> Self {
+    /// Classify only timeline sources. Even a ratio displayed as 1.00× can
+    /// require retiming. The worker still checks the actual files and muxers.
+    pub fn new(edit: Arc<Edit>, revision: u64) -> Self {
+        let sequence = &edit.sequence;
+        let mut retimed = false;
+        let mut has_audio = !sequence.clips.is_empty();
+        for clip in &sequence.clips {
+            let Some(media) = edit
+                .sources
+                .get(&clip.source)
+                .and_then(|s| s.cached_media().ok())
+            else {
+                has_audio = false;
+                continue;
+            };
+            retimed |= sequence.speed(&edit.sources, media) != Ok(Time::ONE);
+            has_audio &= media.audio.is_some();
+        }
         Self {
-            mode: Mode::Copy,
+            mode: if retimed || !has_audio {
+                Mode::Video
+            } else {
+                Mode::Copy
+            },
+            revision,
+            retimed,
+            has_audio,
             edit,
             options: None,
             selected: None,
         }
+    }
+
+    /// Never carry a container approval across a policy change or file picker.
+    pub fn invalidate(&mut self) {
+        self.options = None;
+        self.selected = None;
     }
 
     /// Installs the probe result and chooses an eligible remembered/default format.
@@ -49,24 +83,29 @@ impl ExportSettings {
         let previous = self.mode.clone();
         let mut replace = false;
         ui.add_enabled_ui(self.options.is_some(), |ui| {
-            for (mode, label) in [
-                (Mode::Copy, "Copy all timeline streams"),
-                (Mode::Video, "Video only · Lossless copy"),
-                (Mode::Audio, "Audio only · Lossless copy"),
-                (
-                    Mode::Encode {
-                        preserve_pitch: false,
-                    },
-                    "Encode audio · pitch follows speed",
-                ),
-                (
-                    Mode::Encode {
-                        preserve_pitch: true,
-                    },
-                    "Encode audio · preserve pitch",
-                ),
-            ] {
-                ui.radio_value(&mut self.mode, mode, label);
+            if self.has_audio && !self.retimed {
+                ui.radio_value(&mut self.mode, Mode::Copy, "Copy all timeline streams");
+            }
+            ui.radio_value(&mut self.mode, Mode::Video, "Video only · Lossless copy");
+            if self.has_audio {
+                if self.retimed {
+                    ui.radio_value(
+                        &mut self.mode,
+                        Mode::Encode {
+                            preserve_pitch: false,
+                        },
+                        "Encode audio · pitch follows speed",
+                    );
+                    ui.radio_value(
+                        &mut self.mode,
+                        Mode::Encode {
+                            preserve_pitch: true,
+                        },
+                        "Encode audio · preserve pitch",
+                    );
+                } else {
+                    ui.radio_value(&mut self.mode, Mode::Audio, "Audio only · Lossless copy");
+                }
             }
             replace = ui.button("Replace audio with 24-bit PCM…").clicked();
         });
@@ -74,6 +113,7 @@ impl ExportSettings {
             return Some(ExportAction::Replace);
         }
         if previous != self.mode {
+            self.invalidate();
             return Some(ExportAction::Refresh);
         }
         match &self.mode {
@@ -216,19 +256,22 @@ mod tests {
     #[test]
     fn modal_gates_continue_and_supports_cancel_and_format_selection() {
         let mut edit = Edit::default();
-        let source = edit.import(Source::new(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4"),
-            None,
-            None,
-        ));
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
+        let source = edit.import(Source::new(path, Some(Arc::new(media)), None));
         edit.sequence.clips.push(Clip {
             id: 1,
             source,
             start: 0,
             end: 24_000,
         });
+        let native = ExportSettings::new(Arc::new(edit), 0);
+        assert!(!native.has_audio && !native.retimed);
+        assert_eq!(native.mode, Mode::Video);
+        let mut edit = Arc::into_inner(native.edit).unwrap();
         edit.sequence.manual_rate = Time::new(30_000, 1001);
-        let mut modal = ExportSettings::new(Arc::new(edit));
+        let mut modal = ExportSettings::new(Arc::new(edit), 1);
+        assert_eq!(modal.mode, Mode::Video);
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
 
@@ -237,13 +280,13 @@ mod tests {
         let (_, continue_button) = control(&loading, "Continue to Save As…");
         assert!(continue_button.is_disabled());
 
-        let options = export::settings(&modal.edit, &AtomicBool::new(false));
+        let options = export::settings_for(&modal.edit, &modal.mode, &AtomicBool::new(false));
         modal.ready(options, Some(Container::QuickTime));
         let (_, ready) = frame(&ctx, &mut modal, vec![]);
         for label in [
             "Export Settings",
             "Video only · Lossless copy",
-            "Audio only · Lossless copy",
+            "Replace audio with 24-bit PCM…",
             "128 × 72",
             "29.97 (30000/1001)",
             "H.264 (AVC) · Lossless copy",
@@ -281,6 +324,90 @@ mod tests {
         );
         assert!(matches!(action, Some(ExportAction::Cancel)));
         assert_eq!(modal.edit.sequence.clips[0].end, 24_000);
+        assert!(!ready.nodes.iter().any(|(_, n)| {
+            n.label()
+                .is_some_and(|s| s.starts_with("Encode audio") || s.starts_with("Audio only"))
+        }));
+    }
+
+    /// Attach a real 48 kHz PCM stream without changing the video fixture.
+    /// The same source exercises both native copy and explicit retiming.
+    #[test]
+    fn audio_choices_follow_exact_rates_and_require_fresh_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.mov");
+        assert!(
+            std::process::Command::new(spoolcut::process::tool("ffmpeg"))
+                .args([
+                    "-v",
+                    "error",
+                    "-i",
+                    "tests/media/export-a.mp4",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "pcm_s24le"
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let cancel = AtomicBool::new(false);
+        let media = spoolcut::media::inspect(&path, &cancel).unwrap();
+        let mut edit = Edit::default();
+        let source = edit.import(Source::new(path, Some(Arc::new(media)), None));
+        edit.sequence.clips.push(Clip {
+            id: 1,
+            source: source.clone(),
+            start: 0,
+            end: 24_000,
+        });
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut modal = ExportSettings::new(Arc::new(edit), 1);
+        assert_eq!(modal.mode, Mode::Copy);
+        modal.ready(export::settings(&modal.edit, &cancel), None);
+        assert!(
+            modal.selected.is_some(),
+            "{:?}",
+            modal.options.as_ref().unwrap().as_ref().err()
+        );
+        frame(&ctx, &mut modal, vec![]);
+        let (_, native) = frame(&ctx, &mut modal, vec![]);
+        control(&native, "Audio only · Lossless copy");
+        control(&native, "Replace audio with 24-bit PCM…");
+        assert!(
+            !native
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label().is_some_and(|s| s.starts_with("Encode audio")))
+        );
+
+        let mut edit = Arc::into_inner(modal.edit).unwrap();
+        edit.sequence.manual_rate = Some(Time::integer(30));
+        let mut modal = ExportSettings::new(Arc::new(edit), 2);
+        assert_eq!(modal.mode, Mode::Video);
+        modal.ready(
+            export::settings_for(&modal.edit, &modal.mode, &cancel),
+            Some(Container::Mp4),
+        );
+        assert_eq!(modal.selected, Some(Container::Mp4));
+        frame(&ctx, &mut modal, vec![]);
+        let (_, ready) = frame(&ctx, &mut modal, vec![]);
+        control(&ready, "Encode audio · pitch follows speed");
+        assert!(
+            !ready
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Copy all timeline streams"))
+        );
         let (encode, _) = control(&ready, "Encode audio · preserve pitch");
         let (action, _) = frame(&ctx, &mut modal, vec![click(encode)]);
         assert!(matches!(action, Some(ExportAction::Refresh)));
@@ -290,6 +417,38 @@ mod tests {
                 preserve_pitch: true
             }
         );
+        assert!(modal.selected.is_none());
+        modal.ready(
+            export::settings_for(&modal.edit, &modal.mode, &cancel),
+            Some(Container::Mp4),
+        );
+        assert!(matches!(
+            modal.selected,
+            Some(Container::Matroska | Container::QuickTime)
+        ));
+        modal.ready(Err("probe failed".into()), None);
+        assert!(modal.selected.is_none());
+
+        let mut edit = Arc::into_inner(modal.edit).unwrap();
+        edit.sequence.manual_rate = None;
+        let native = ExportSettings::new(Arc::new(edit), 3);
+        assert_eq!(native.mode, Mode::Copy);
+        assert!(native.selected.is_none());
+        // Simulate another nominal clock for the UI only. No synthetic
+        // inspection record is passed to the export planner.
+        let mut edit = Arc::into_inner(native.edit).unwrap();
+        let mut other = edit.sources[&source].clone();
+        Arc::make_mut(other.media.as_mut().unwrap()).nominal = Time::new(24_000, 1001);
+        edit.sources.insert("other".into(), other);
+        edit.sequence.clips.push(Clip {
+            id: 2,
+            source: "other".into(),
+            start: 0,
+            end: 24_000,
+        });
+        let mixed = ExportSettings::new(Arc::new(edit), 4);
+        assert!(mixed.has_audio && mixed.retimed);
+        assert_eq!(mixed.mode, Mode::Video);
     }
 
     fn frame(

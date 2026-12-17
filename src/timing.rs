@@ -4,7 +4,7 @@ use std::{cmp::Ordering, fmt, str::FromStr};
 
 /// Reduced signed rational with a positive denominator. Canonical form makes
 /// derived equality and hashing agree with exact numerical equality.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Time(i64, i64);
 
 impl Default for Time {

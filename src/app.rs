@@ -1,6 +1,7 @@
 //! Native editor entry point and renderer startup probe.
 
 mod actions;
+mod management;
 mod productivity;
 mod reveal;
 use actions::{SavedProject, button};
@@ -43,6 +44,12 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+/// The native window and About dialog share the packaged artwork.
+fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/io.github.bugrakoc.SpoolCut.png"))
+        .expect("repository app icon")
+}
 
 /// Menu labels use conventional decimal names. Only the exact rates
 /// below enter the edit transaction, including the three NTSC presets.
@@ -112,12 +119,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             .with_inner_size(size)
             .with_min_inner_size([720.0, 490.0])
             .with_drag_and_drop(true)
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../assets/io.github.bugrakoc.SpoolCut.png"
-                ))
-                .expect("repository app icon"),
-            ),
+            .with_icon(app_icon()),
         renderer: eframe::Renderer::Glow,
         clipboard_shortcuts: false,
         ..Default::default()
@@ -213,6 +215,8 @@ pub type Outcome = Rc<RefCell<Option<Result<()>>>>;
 
 /// Native picker intent, kept with its result for UI-thread dispatch.
 enum Dialog {
+    Folder,
+    Find,
     Import,
     Open,
     SaveAs,
@@ -222,6 +226,8 @@ enum Dialog {
 
 /// Worker results contain data and snapshots, never live UI/GL resources.
 enum Response {
+    Matches(Vec<management::Replacement>, Vec<String>),
+    Batch(Vec<(String, PathBuf, Source)>),
     Imported(Vec<Result<Source>>),
     Opened(Box<Edit>, PathBuf),
     Saved(PathBuf, bool, SavedProject),
@@ -230,7 +236,7 @@ enum Response {
     Dialog(Dialog, Vec<PathBuf>),
     ExportSettings(Result<export::Settings>),
     Replacement(Option<PathBuf>),
-    ExportPath(Container, export::Mode, Arc<Edit>, Option<PathBuf>),
+    ExportPath(Container, export::Mode, Arc<Edit>, u64, Option<PathBuf>),
 }
 
 /// Single outstanding worker with cancellation and completion ownership.
@@ -250,6 +256,7 @@ struct RateChange {
 
 /// Desktop controller owning playback, timeline interaction and task state.
 pub struct Editor {
+    management: management::Management,
     tools: productivity::Tools,
     pub session: Session,
     pub preview: Preview,
@@ -310,6 +317,7 @@ impl Editor {
             ctx,
             task: None,
             info: false,
+            management: Default::default(),
             removal: None,
             saved: SavedProject::default(),
             closing: false,
@@ -395,6 +403,18 @@ impl Editor {
         };
         let task = self.task.take().unwrap();
         let _ = task.worker.join();
+        if task.cancel.load(Ordering::Relaxed)
+            && matches!(
+                response,
+                Ok(Response::Batch(_)
+                    | Response::Imported(_)
+                    | Response::Matches(..)
+                    | Response::Relinked(..))
+            )
+        {
+            self.session.status = "Operation cancelled".into();
+            return;
+        }
         match response {
             Err(message) => {
                 if let Some(settings) = &mut self.export_settings {
@@ -420,10 +440,17 @@ impl Editor {
                     self.refresh_export(settings);
                 }
             }
-            Ok(Response::ExportPath(format, mode, edit, path)) => {
-                self.export_to_path(format, mode, edit, path)
+            Ok(Response::ExportPath(format, mode, edit, revision, path)) => {
+                if revision == self.session.revision {
+                    self.export_to_path(format, mode, edit, path)
+                } else {
+                    self.session.status = "Timeline changed. Review export settings again.".into();
+                    self.open_export_settings();
+                }
             }
             Ok(Response::Opened(edit, path)) => {
+                self.management.matches.clear();
+                self.management.inspector = None;
                 self.project_path = Some(path);
                 self.timeline.cancel();
                 egui::DragAndDrop::clear_payload(&self.ctx);
@@ -437,6 +464,39 @@ impl Editor {
                 if remember || self.project_path.is_none() {
                     self.project_path = Some(path);
                     self.saved = saved;
+                }
+            }
+            Ok(Response::Matches(items, errors)) => {
+                self.session.status = format!("{} unresolved source(s)", items.len());
+                self.management.matches = items;
+                self.management.errors = errors;
+            }
+            Ok(Response::Batch(items)) => {
+                if items.iter().any(|(id, original, _)| {
+                    self.session
+                        .edit
+                        .sources
+                        .get(id)
+                        .is_none_or(|s| s.path != *original || s.cached_media().is_ok())
+                }) {
+                    self.session.status = "Sources changed. Search again.".into();
+                    return;
+                }
+                let result = self
+                    .session
+                    .edit
+                    .relink_batch(items.into_iter().map(|(id, _, s)| (id, s)).collect());
+                let success = result.is_ok();
+                let fit = self.session.spans.is_empty();
+                self.edit_result(result);
+                if success {
+                    self.management.matches.clear();
+                    if fit && !self.session.spans.is_empty() {
+                        self.timeline.fit();
+                    }
+                    if self.session.status.is_empty() {
+                        self.session.status = "Selected media relinked".into();
+                    }
                 }
             }
             Ok(Response::Relinked(id, source)) => {
@@ -468,8 +528,9 @@ impl Editor {
                 self.session.status = if errors.is_empty() {
                     format!("Imported {imported} source(s)")
                 } else {
-                    format!("Imported {imported} source(s). {}", errors.join(" · "))
+                    format!("Imported {imported} source(s). {} failed", errors.len())
                 };
+                self.management.errors = errors;
                 if imported != 0
                     && self.session.edit.sequence.clips.is_empty()
                     && !self.session.playing
@@ -500,18 +561,9 @@ impl Editor {
         if paths.is_empty() {
             return;
         }
+        let descending = self.management.descending;
         self.start_task("Inspecting media…", false, move |cancel| {
-            let mut records = Vec::with_capacity(paths.len());
-            for path in paths {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("Operation cancelled".into());
-                }
-                let record = inspect_source(&path, cancel);
-                records.push(if atomic { Ok(record?) } else { record });
-            }
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Operation cancelled".into());
-            }
+            let records = management::batch(paths, descending, atomic, cancel)?;
             Ok(Response::Imported(records))
         });
     }
@@ -538,7 +590,8 @@ impl Editor {
             return;
         };
         match dialog {
-            Dialog::Import => self.import_media(paths, false),
+            Dialog::Find => self.find_missing(path),
+            Dialog::Folder | Dialog::Import => self.import_media(paths, false),
             Dialog::Open => self.open(path),
             Dialog::SaveAs | Dialog::SaveCopy => {
                 let activate = matches!(dialog, Dialog::SaveAs);
@@ -575,6 +628,9 @@ impl Editor {
             let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
             let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
             let paths = match dialog {
+                Dialog::Folder | Dialog::Find => {
+                    rfd::FileDialog::new().pick_folder().into_iter().collect()
+                }
                 Dialog::Import => media()
                     .set_title("Import Media")
                     .pick_files()
@@ -615,13 +671,12 @@ impl Editor {
             return;
         }
         let edit = Arc::new(self.snapshot());
-        self.refresh_export(ExportSettings::new(edit));
+        self.refresh_export(ExportSettings::new(edit, self.session.revision));
     }
 
     /// Re-probe on each policy change before enabling Save As.
-    fn refresh_export(&mut self, settings: ExportSettings) {
-        let mut next = ExportSettings::new(settings.edit);
-        next.mode = settings.mode;
+    fn refresh_export(&mut self, mut next: ExportSettings) {
+        next.invalidate();
         let snapshot = next.edit.clone();
         let mode = next.mode.clone();
         self.start_task("Checking export formats…", false, move |cancel| {
@@ -637,6 +692,21 @@ impl Editor {
     /// Cancels the pending probe or advances an eligible container to its
     /// native Save As picker while retaining the original snapshot.
     fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
+        // A rate change also invalidates pending probe results and any
+        // encoding consent. Drain the single worker before taking a new snapshot.
+        if self
+            .export_settings
+            .as_ref()
+            .is_some_and(|s| s.revision != self.session.revision)
+        {
+            if let Some(task) = &self.task {
+                task.cancel.store(true, Ordering::Relaxed);
+                return;
+            }
+            self.export_settings = None;
+            self.open_export_settings();
+            return;
+        }
         let Some(action) = self
             .export_settings
             .as_mut()
@@ -652,8 +722,8 @@ impl Editor {
                     .set_parent(frame)
                     .set_title("Choose exact-length 24-bit PCM")
                     .add_filter("PCM", &["wav", "mov", "mkv", "mka"]);
-                let mut pending = ExportSettings::new(settings.edit);
-                pending.mode = settings.mode;
+                let mut pending = settings;
+                pending.invalidate();
                 self.export_settings = Some(pending);
                 self.start_task("Choosing replacement…", true, move |_| {
                     Ok(Response::Replacement(picker.pick_file()))
@@ -678,6 +748,7 @@ impl Editor {
                         format,
                         settings.mode,
                         settings.edit,
+                        settings.revision,
                         picker.save_file(),
                     ))
                 });
@@ -876,6 +947,8 @@ impl Editor {
                 for (label, action) in [
                     ("Save As…", Dialog::SaveAs),
                     ("Import Media…", Dialog::Import),
+                    ("Import Folder…", Dialog::Folder),
+                    ("Find Missing Media…", Dialog::Find),
                     ("Open Project…", Dialog::Open),
                     ("Save Copy…", Dialog::SaveCopy),
                 ] {
@@ -884,6 +957,10 @@ impl Editor {
                         self.dialog(action);
                     }
                 }
+                ui.menu_button("Import order", |ui| {
+                    ui.radio_value(&mut self.management.descending, false, "Filename A–Z");
+                    ui.radio_value(&mut self.management.descending, true, "Filename Z–A");
+                });
                 if ui
                     .add_enabled(
                         self.can_export() && !self.busy(),
@@ -948,6 +1025,10 @@ impl Editor {
                 ui.checkbox(&mut self.timeline.thumbnails, "Timeline thumbnails");
             });
             ui.menu_button("Help", |ui| {
+                if ui.button("About SpoolCut…").clicked() {
+                    self.management.about = true;
+                    ui.close();
+                }
                 if ui.button("System Information").clicked() {
                     self.info = true;
                     ui.close();
@@ -993,12 +1074,14 @@ impl Editor {
                 self.undo(true);
             }
             ui.separator();
-            if ui
-                .add_enabled(self.can_export() && !self.busy(), button("Export…"))
-                .clicked()
-            {
-                self.open_export_settings();
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(self.can_export() && !self.busy(), button("Export…"))
+                    .clicked()
+                {
+                    self.open_export_settings();
+                }
+            });
         });
     }
 
@@ -1021,7 +1104,14 @@ impl Editor {
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 78.0).max(60.0))
             .show(ui, |ui| {
-                for (id, source) in &self.session.edit.sources {
+                // Numeric IDs preserve batch order beyond source-9.
+                let mut rows: Vec<_> = self.session.edit.sources.iter().collect();
+                rows.sort_by_key(|(id, _)| {
+                    id.strip_prefix("source-")
+                        .and_then(|s| s.parse::<u64>().ok())
+                });
+                for (id, source) in rows {
+                    let (badge, reason) = self.compatibility(id);
                     let unavailable = source.missing() || source.changed();
                     let name = filename(&source.path);
                     let label = if source.changed() {
@@ -1033,7 +1123,12 @@ impl Editor {
                     };
                     let selected_item = self.session.bin_active
                         && self.session.selected_source.as_ref() == Some(id);
-                    let response = bin_row(ui, &label, selected_item, unavailable);
+                    let response = bin_row(
+                        ui,
+                        &format!("{label} · {badge}"),
+                        selected_item,
+                        unavailable,
+                    );
                     response.context_menu(|ui| {
                         if ui
                             .button(actions::removal_label(self.session.edit.instances(id)))
@@ -1062,7 +1157,7 @@ impl Editor {
                             width: response.rect.width(),
                         });
                     }
-                    response.on_hover_text(source.path.display().to_string());
+                    response.on_hover_text(format!("{}\n{reason}", source.path.display()));
                 }
                 if self.session.edit.sources.is_empty() {
                     ui.label("Drop video files here");
@@ -1105,6 +1200,9 @@ impl Editor {
                 if ui.button("Add to Timeline").clicked() {
                     self.add_selected(self.session.edit.sequence.clips.len());
                 }
+            }
+            if ui.button("Inspect compatibility…").clicked() {
+                self.management.inspector = self.session.selected_source.clone();
             }
             if ui.button("Relink…").clicked()
                 && let Some(id) = self.session.selected_source.clone()
@@ -1410,6 +1508,7 @@ impl eframe::App for Editor {
                     .show(ui, |ui| self.bin(ui));
             });
         egui::CentralPanel::default().show(ui, |ui| self.preview_panel(ui, frame));
+        self.management_windows(&ctx);
         self.productivity_windows(&ctx);
         self.confirm_removal(&ctx);
         self.confirm_rate(&ctx);

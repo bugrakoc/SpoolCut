@@ -8,7 +8,7 @@ It copies audio by default and offers explicit audio encoding for speed changes.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-**Latest stable release: [SpoolCut 0.9.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.9.0)**.
+**Latest stable release: [SpoolCut 0.10.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.10.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
 ## Features
@@ -30,13 +30,15 @@ Available for Linux x86-64 and Windows 11 x86-64.
   eligible speed changes from 0.4× to 2× with original video packets.
 - Export Settings with a resolution, frame rate, codec and duration summary,
   plus compatible MKV, MP4 and MOV choices and reasons for disabled formats.
+- Ordered multi-file and recursive folder import, compatibility inspection,
+  reviewed bulk relinking and a bounded persistent inspection cache.
 - JSON project files with Save As, undo/redo, timeline clipboard shortcuts,
   source relinking, Reveal file location and command-line inspection,
   planning and export.
 - Independent staged-output verification and safe rejection of unsupported
   media or timing combinations.
 
-See the [0.9.0 release notes](docs/RELEASE_NOTES_0.9.0.md) for changes,
+See the [0.10.0 release notes](docs/RELEASE_NOTES_0.10.0.md) for changes,
 qualification evidence and known limitations, and the
 [project roadmap](ROADMAP.md) for future development.
 
@@ -47,21 +49,21 @@ qualification evidence and known limitations, and the
 
 ## Download and run
 
-| Platform | SpoolCut 0.9.0 | SHA-256 checksum |
+| Platform | SpoolCut 0.10.0 | SHA-256 checksum |
 | --- | --- | --- |
-| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Linux-x86_64.AppImage.sha256) |
-| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.9.0/SpoolCut-0.9.0-Windows-x86_64.zip.sha256) |
+| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Linux-x86_64.AppImage.sha256) |
+| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Windows-x86_64.zip.sha256) |
 
 Both packages include libmpv, FFmpeg and FFprobe. Matching source archives
 and their checksums are available on the
-[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.9.0).
+[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.10.0).
 For future versions, see the [latest release](https://github.com/bugrakoc/SpoolCut/releases/latest).
 
 **Linux:** Make the downloaded AppImage executable and launch it:
 
 ```sh
-chmod +x SpoolCut-0.9.0-Linux-x86_64.AppImage
-./SpoolCut-0.9.0-Linux-x86_64.AppImage
+chmod +x SpoolCut-0.10.0-Linux-x86_64.AppImage
+./SpoolCut-0.10.0-Linux-x86_64.AppImage
 ```
 
 If FUSE is unavailable, launch with `--appimage-extract-and-run`.
@@ -78,13 +80,31 @@ fall back to bundled Mesa if system OpenGL is unsupported. To select
 software video preview on Linux, run the AppImage as follows.
 
 ```sh
-# Replace 0.9.0 with the version of the downloaded AppImage.
-SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.9.0-Linux-x86_64.AppImage
+# Replace 0.10.0 with the version of the downloaded AppImage.
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.10.0-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
 [rendering and diagnostics](docs/BUILD.md#rendering-and-diagnostics)
 for the available renderer settings.
+
+## Media management in 0.10.0
+
+Choose **File → Import order** for ascending or descending filename order.
+Select multiple files or use **Import Folder** to scan nested MKV, MP4
+and MOV files. The picker keeps successful imports and lists failures.
+Cancelling before installation leaves the bin unchanged. Drag-and-drop
+still rejects a batch on inspection errors.
+
+Hover over a bin row for its current timeline assessment. Select it and
+choose **Inspect compatibility** for the reference streams and timing.
+Use **File → Find Missing Media** to search a moved folder, review exact
+filenames and choose between duplicate matches. Uncheck a proposed
+match with **Leave unresolved**. Use individual **Relink** for renamed files.
+
+Click a marker name to seek. Use the adjacent pencil icon to rename it.
+The scrollbar shows the visible span and the red playhead across the
+whole timeline. **Help → About SpoolCut** shows the running version.
 
 ## Edit and export
 
@@ -187,7 +207,12 @@ refer to it. On the timeline, **Delete** or right-click → **Remove**
 removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
-**Export Settings** starts in copy mode each time. Choose one option per export.
+**Export Settings** defaults to copying all streams for native-speed clips
+with audio. If any clip is retimed, the default is **Video only**. Choose
+an encoding option explicitly to keep the retimed audio. The editor shows
+these options only for retimed timelines with source audio. Silent timelines
+default to video only. You can supply exact-length replacement PCM at any
+speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
 
 | Selection | CLI option | Output |
 | --- | --- | --- |
@@ -219,12 +244,11 @@ or multitrack editing. Source In/Out selection before insertion is not yet
 available; some sources with safe subintervals may therefore be rejected.
 Projects containing new recovery fields may
 not open in older versions. Long-GOP reverse preview can be uneven and
-stalled on the tested 4K HEVC footage. Interactive Windows qualification
-of the new controls, physical desktop and audio acceptance, and real-camera
-240 fps export remain unverified in the 0.9.0 qualification. Legacy GPU,
+stalled on the tested 4K HEVC footage. Windows VM qualification covered media management and export; native hardware,
+physical audio and real-camera 240 fps export remain incompletely verified. Legacy GPU,
 broad real-camera VFR and mixed-DPI coverage also remain limited.
 See the [compatibility matrix](docs/COMPATIBILITY.md) and
-[release notes](docs/RELEASE_NOTES_0.9.0.md) for details.
+[release notes](docs/RELEASE_NOTES_0.10.0.md) for details.
 
 ## Command line
 

@@ -1006,39 +1006,46 @@ and real-camera 240 fps remain open.
 
 ## 0.10.0 — Media management
 
-- [ ] Add batch file and folder import with explicit import ordering
+Maintainer approved rc.2 for stable publication on 2026-12-17.
+See the [stable release notes](docs/RELEASE_NOTES_0.10.0.md) for the
+qualification evidence and outstanding coverage limits.
+
+[0.10.0-rc.1 qualification](docs/0.10.0-rc.1-QUALIFICATION.md) records
+the tested source, package results and limits of hosted desktop coverage.
+
+- [x] Add batch file and folder import with explicit import ordering
   (e.g. filename or recording date), responsive inspection, cancellation
   and clear per-source failures. Retain existing compatibility and
   project-state safety rules.
-- [ ] Add media-bin compatibility indicators for the current timeline,
+- [x] Add media-bin compatibility indicators for the current timeline,
   with accessible distinctions and explanations for compatible footage,
   supported retiming and incompatible/unknown cases. Refresh as the
   timeline rate or stream configuration changes.
-- [ ] Add a compatibility inspector exposing the authoritative validator's
+- [x] Add a compatibility inspector exposing the authoritative validator's
   differing stream properties, timing constraints and actionable reasons.
-- [ ] Extend the existing relinking workflow to find and validate multiple
+- [x] Extend the existing relinking workflow to find and validate multiple
   missing sources, including moved folders. Require disambiguation for
   ambiguous matches and validate every replacement against existing cuts
   and timing before committing; keep unresolved sources identifiable.
-- [ ] Add a bounded persistent media inspection cache with reliable source
+- [x] Add a bounded persistent media inspection cache with reliable source
   identity/change detection, schema and backend version invalidation,
   safe writes and graceful recovery from corrupt/stale records. Treat the
   cache as an optimization, not a substitute for authoritative export
   and source replacement checks.
-- [ ] Test large batches, Unicode and long paths, changed/replaced media,
+- [x] Test large batches, Unicode and long paths, changed/replaced media,
   partial failures, cache invalidation, bulk relinking and exact project
   cut preservation on both platforms.
 
 ### Desktop UI improvements
 
-- [ ] Add an "About SpoolCut..." entry under Help that opens an About
+- [x] Add an "About SpoolCut..." entry under Help that opens an About
   dialog showing the application name and current version from canonical
   version metadata.
-- [ ] Make clicking a marker in the Markers list seek the timeline
+- [x] Make clicking a marker in the Markers list seek the timeline
   playhead to that marker's exact timeline position and update the preview.
   Bring the position into view when necessary; retain existing marker
   name, color and removal controls without unintended edits or seeks.
-- [ ] Improve the horizontal timeline scrollbar at the bottom-left of the
+- [x] Improve the horizontal timeline scrollbar at the bottom-left of the
   window. Widen its usable track for easier interaction. Scale the
   draggable thumb inversely with timeline zoom: enlarge it when zooming
   out and shrink it when zooming in, reflecting the visible fraction of
@@ -1047,11 +1054,41 @@ and real-camera 240 fps remain open.
   indicator in the same red color as the timeline playhead. Keep the
   thumb and indicator synchronized with scrolling, zoom, seeking,
   playback, timeline edits and window resizing.
-- [ ] Move the existing Export button to the far right of its current
+- [x] Move the existing Export button to the far right of its current
   row, preserving its action and enabled/disabled behavior.
-- [ ] Verify the About dialog, marker navigation, scrollbar geometry and
+- [x] Verify the About dialog, marker navigation, scrollbar geometry and
   playhead indicator across zoom levels and window sizes, and Export
   button alignment on Linux and Windows.
+
+### Release-candidate hardening — 0.10.0-rc.2
+
+The [rc.2 qualification report](docs/0.10.0-rc.2-QUALIFICATION.md) covers
+the maintainer findings from rc.1 testing and the limits of desktop checks.
+
+- [x] Fix progressively widening marker rows. Use consistent, bounded row
+  widths regardless of insertion order or label content. Keep edit and
+  delete controls accessible when resizing the Markers panel; test multiple
+  markers, long names, narrow panels and repeated resizing.
+- [x] Replace the marker label edit button's `...` text with a compact
+  pencil icon and an accessible "Edit marker name" tooltip or label.
+- [x] Complete the About SpoolCut dialog with the application icon and a
+  clickable repository link (https://github.com/bugrakoc/SpoolCut) opening
+  in the default browser. Retain the canonical application version.
+- [x] Use the Save icon for Save As… instead of the Export icon, consistently
+  wherever the action is represented.
+- [x] Make Export Settings retiming-aware. When all timeline clips are at
+  exactly native speed (1.00×), hide Encode audio options but retain the
+  explicit 24-bit PCM replacement option where applicable. When any clip
+  is retimed, show applicable audio encoding options and default to a
+  valid retiming-compatible option rather than Copy all timeline streams.
+  Recalculate on opening Export Settings and when timeline retiming changes;
+  prevent stale invalid selections. Respect audio presence and authoritative
+  stream/container capability checks, preserve explicit audio encoding
+  consent, and keep video export stream-copy-only.
+- [x] Qualify these fixes on Linux and Windows, including marker layout and
+  controls, About and Save As presentation, native-speed and retimed
+  timelines (including mixed speeds and video-only cases), option visibility,
+  default selection, stale settings and lossless video export regression.
 
 ## 0.11.0 — Project management and reliability
 

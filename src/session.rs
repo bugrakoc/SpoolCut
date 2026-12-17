@@ -388,7 +388,20 @@ impl Session {
     /// Resolves a timeline seek to a retained frame or safe key boundary.
     /// The exclusive end is not a picture: snap within the selected interval.
     pub fn seek(&mut self, player: &Player, time: Time, keys: bool) {
+        self.seek_inner(player, time, keys, false);
+    }
+
+    /// Decode the nearest available picture while keeping the exact rational
+    /// marker clock, including positions between pictures or at the end.
+    pub fn seek_marker(&mut self, player: &Player, time: Time) {
+        self.pause(player);
+        self.bin_active = false;
+        self.seek_inner(player, time, false, true);
+    }
+
+    fn seek_inner(&mut self, player: &Player, time: Time, keys: bool, exact: bool) {
         let time = time.clamp(Time::ZERO, self.duration());
+        let requested = time;
         let Some((index, pts)) = self.at(time) else {
             self.position = time;
             return;
@@ -460,7 +473,7 @@ impl Session {
             self.status = error;
         } else {
             self.source_clock = None;
-            self.position = time;
+            self.position = if exact { requested } else { time };
         }
     }
 
@@ -897,7 +910,7 @@ mod tests {
     /// Replacement of B must be rejected synchronously while playback is
     /// paused in A, before any timer tick or load of B can observe it.
     #[test]
-    fn playback_resume_rejects_and_latches_replaced_nonactive_source() {
+    fn marker_seek_keeps_exact_time_and_resume_rejects_replaced_nonactive_source() {
         use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
         use std::{
             path::Path,
@@ -923,6 +936,14 @@ mod tests {
         let cuts = edit.sequence.clips.clone();
         let mut session = Session::default();
         session.replace(&player, edit);
+        // Exercise marker navigation on the same native client as playback.
+        // The desktop owns one libmpv instance. Avoid concurrent native
+        // initialization and DLL teardown across independent test threads.
+        let target = Time::new(1001, 3000).unwrap();
+        session.seek_marker(&player, target);
+        assert_eq!(session.position, target);
+        assert_eq!(session.active.as_ref().unwrap().source, first);
+        assert!(!session.playing);
         session.toggle(&player);
         assert!(session.playing);
         assert_eq!(session.active.as_ref().unwrap().source, first);

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.10.0 — 2026-12-17
+
+- Ordered multi-file and recursive folder import, cancellation and per-file diagnostics.
+- Media Bin compatibility indicators and inspector, bulk relinking and bounded persistent inspection cache.
+- Marker seek, aligned marker rows and pencil controls; timeline overview scrollbar with playhead indicator.
+- About artwork and repository link, matching Save As icon, right-aligned Export.
+- Retiming-aware export settings with explicit audio encoding and lossless video copy.
+
+See the [stable release notes](docs/RELEASE_NOTES_0.10.0.md).
+
+## 0.10.0-rc.2 — Testing candidate
+
+- Marker names truncate within aligned rows. The pencil opens the name editor.
+- About shows the app icon and repository link. Save As uses the Save icon.
+- Retimed timelines default to video only. Audio encoding requires an explicit
+  choice, and native-speed timelines retain the PCM replacement option.
+
+## 0.10.0-rc.1 — Testing candidate
+
+- Ordered multi-file and recursive folder import with per-file diagnostics.
+- Timeline compatibility indicators, stream inspection and reviewed bulk relinking.
+- Bounded local inspection cache, marker navigation, timeline overview,
+  right-aligned Export and a versioned About dialog.
+
+See the [candidate testing guide](docs/RELEASE_NOTES_0.10.0-rc.1.md).
+
 ## 0.9.0
 
 - Group editing, timeline markers, join inspection and customizable shortcuts.

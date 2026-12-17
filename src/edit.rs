@@ -401,6 +401,28 @@ impl Sequence {
         Ok(())
     }
 
+    /// During partial recovery compare all known streams too. A third,
+    /// still-missing source must not mask a mismatch between replacements.
+    fn resolve_replacements(&mut self, sources: &BTreeMap<String, Source>) -> Result<()> {
+        self.resolve(sources)?;
+        if self.recovering {
+            let mut reference = None;
+            let mut checked = HashSet::new();
+            for clip in &self.clips {
+                if checked.insert(&clip.source)
+                    && let Ok(media) = sources[&clip.source].cached_media()
+                {
+                    if let Some(first) = reference {
+                        crate::media::compatible(first, media)?;
+                    } else {
+                        reference = Some(media);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_resolved_clip(
         &self,
         clip: &Clip,
@@ -603,12 +625,13 @@ impl Edit {
         self.insert_clip(clip, index)
     }
 
-    fn full_clip(&self, source: &str) -> Result<(Clip, &Media)> {
-        let media = self
-            .sources
-            .get(source)
-            .ok_or("Select a source")?
-            .available()?;
+    fn full_clip(&self, source: &str, live: bool) -> Result<(Clip, &Media)> {
+        let media = self.sources.get(source).ok_or("Select a source")?;
+        let media = if live {
+            media.available()?
+        } else {
+            media.cached_media()?
+        };
         let start = *media.boundaries.first().ok_or("Source has no safe cut")?;
         let end = media.end;
         let clip = Clip {
@@ -623,14 +646,30 @@ impl Edit {
     /// Check a full-source insertion without allocating a clip ID or changing
     /// the sequence. The committed insertion still validates the whole edit.
     pub fn preview_insert(&self, source: &str, duration: Time) -> Result<(Clip, Span)> {
-        let (clip, media) = self.full_clip(source)?;
+        self.check_insert(source, duration, true)
+    }
+
+    /// Paint-time equivalent of preview_insert using the periodically refreshed
+    /// identities. Committing an edit always rechecks the actual files.
+    pub fn bin_speed(&self, source: &str, duration: Time) -> Result<Time> {
+        self.check_insert(source, duration, false)
+            .map(|(_, span)| span.speed)
+    }
+
+    fn check_insert(&self, source: &str, duration: Time, live: bool) -> Result<(Clip, Span)> {
+        let (clip, media) = self.full_clip(source, live)?;
         if self.sequence.legacy_speeds.is_some() {
             return Err(
                 "Relink the original sources before adding clips to a legacy project".into(),
             );
         }
         if let Some(first) = self.sequence.clips.first() {
-            let reference = self.sources[&first.source].available()?;
+            let reference = &self.sources[&first.source];
+            let reference = if live {
+                reference.available()?
+            } else {
+                reference.cached_media()?
+            };
             crate::media::compatible(reference, media)?;
         }
         let rate = self
@@ -981,12 +1020,61 @@ impl Edit {
         }
     }
 
-    /// Validates a replacement against saved clock units, clipboard cuts and
-    /// every current, undo and redo sequence before publishing the replacement.
     /// A successful relink changes the source record for all its instances.
-    pub fn relink(&mut self, id: &str, mut source: Source) -> Result<()> {
+    pub fn relink(&mut self, id: &str, source: Source) -> Result<()> {
+        self.relink_batch(vec![(id.to_owned(), source)])
+    }
+
+    /// Validate the entire selection against saved clocks, clipboard cuts and
+    /// every current, undo and redo sequence before publishing any binding.
+    pub fn relink_batch(&mut self, items: Vec<(String, Source)>) -> Result<()> {
+        let mut updated = self.sources.clone();
+        for other in updated.values_mut() {
+            other.refresh();
+        }
+        let mut ids = HashSet::new();
+        for (id, mut source) in items {
+            if !ids.insert(id.clone()) {
+                return Err("Duplicate replacement".into());
+            }
+            self.validate_replacement(&id, &mut source)
+                .map_err(|reason| format!("{}: {reason}", source.path.display()))?;
+            updated.insert(id, source);
+        }
+        let mut sequence = self.sequence.clone();
+        let mut past = self.past.clone();
+        let mut future = self.future.clone();
+        sequence.resolve_replacements(&updated)?;
+        for entry in &mut future {
+            entry.sequence.resolve_replacements(&updated)?;
+        }
+        // Walk backwards, restoring the sources that existed at each edit.
+        let mut historical = updated.clone();
+        for entry in past.iter_mut().rev() {
+            if let Some((key, item)) = &entry.removed {
+                let mut item = item.clone();
+                item.refresh();
+                historical.insert(key.clone(), item);
+            }
+            entry.sequence.resolve_replacements(&historical)?;
+        }
+        for id in ids {
+            updated[&id].available()?;
+        }
+        self.sequence = sequence;
+        self.past = past;
+        self.future = future;
+        self.sources = updated;
+        Ok(())
+    }
+
+    /// Reject unavailable or preview-only replacements before resolving edits.
+    fn validate_replacement(&self, id: &str, source: &mut Source) -> Result<()> {
         source.refresh();
         let media = source.cached_media()?;
+        if let Some(reason) = &media.preview_only {
+            return Err(reason.clone());
+        }
         let prior = self.sources.get(id).ok_or("Source no longer exists")?;
         if let Some(clock) = prior.known_clock()
             && clock != (media.base, media.nominal)
@@ -1001,35 +1089,6 @@ impl Edit {
         {
             validate_cut(clip, media)?;
         }
-        // Stage source and history changes together. Checking only the
-        // current sequence could allow undo to resurrect incompatible cuts.
-        let mut updated = self.sources.clone();
-        for other in updated.values_mut() {
-            other.refresh();
-        }
-        updated.insert(id.into(), source);
-        let mut sequence = self.sequence.clone();
-        let mut past = self.past.clone();
-        let mut future = self.future.clone();
-        sequence.resolve(&updated)?;
-        for entry in &mut future {
-            entry.sequence.resolve(&updated)?;
-        }
-        // Walk backwards, restoring the sources that existed at each edit.
-        let mut historical = updated.clone();
-        for entry in past.iter_mut().rev() {
-            if let Some((key, item)) = &entry.removed {
-                let mut item = item.clone();
-                item.refresh();
-                historical.insert(key.clone(), item);
-            }
-            entry.sequence.resolve(&historical)?;
-        }
-        updated[id].available()?;
-        self.sequence = sequence;
-        self.past = past;
-        self.future = future;
-        self.sources = updated;
         Ok(())
     }
 }
@@ -1233,6 +1292,42 @@ mod tests {
             None,
         ));
         (edit, id)
+    }
+
+    /// A failure on the second source must leave both paths unresolved,
+    /// including an earlier replacement whose individual cuts were valid.
+    #[test]
+    fn bulk_relink_preserves_exact_cuts_and_rate() {
+        let (mut edit, a) = example();
+        let b = "second".to_owned();
+        let good = edit.sources[&a].clone();
+        edit.sources.insert(b.clone(), good.clone());
+        edit.insert(&a, 0).unwrap();
+        edit.insert(&b, 1).unwrap();
+        edit.trim(1, true, 24).unwrap();
+        let cuts = edit.sequence.clips.clone();
+        let rate = edit.sequence.rate(&edit.sources);
+        let dir = tempfile::tempdir().unwrap();
+        for id in [&a, &b] {
+            edit.sources
+                .insert(id.clone(), Source::new(dir.path().join(id), None, None));
+        }
+        let mut bad = good.clone();
+        Arc::make_mut(bad.media.as_mut().unwrap())
+            .boundaries
+            .remove(1);
+        let batch = |other| vec![(a.clone(), good.clone()), (b.clone(), other)];
+        assert!(edit.relink_batch(batch(bad)).is_err());
+        assert!(edit.sources.values().all(Source::missing));
+        edit.relink_batch(batch(good.clone())).unwrap();
+        assert_eq!(edit.sequence.clips, cuts);
+        assert_eq!(edit.sequence.rate(&edit.sources), rate);
+        assert_eq!(edit.bin_speed(&a, Time::ZERO).unwrap(), Time::ONE);
+        edit.set_rate(Time::integer(30).into()).unwrap();
+        assert_eq!(
+            edit.bin_speed(&a, Time::ZERO).unwrap(),
+            Time::new(5, 4).unwrap()
+        );
     }
 
     /// Reverse click order must not reverse the copied intervals. Every
