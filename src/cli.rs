@@ -12,7 +12,7 @@ use std::{
 // Signal handlers only request cancellation; normal execution performs cleanup.
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
-const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut plan PROJECT.json\n  spoolcut export PROJECT.json OUTPUT.{mkv,mp4,mov} [--video-only | --audio-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
+const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut save-as PROJECT OUTPUT.spoolcut\n  spoolcut plan PROJECT.spoolcut\n  spoolcut export PROJECT.spoolcut OUTPUT.{mkv,mp4,mov} [--video-only | --audio-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
 
 /// Recognizes console actions that must bypass desktop renderer startup.
 pub fn is_action(action: &str) -> bool {
@@ -114,6 +114,11 @@ fn dispatch(args: &[OsString]) -> Result<()> {
         Some("inspect") if args.len() == 2 => {
             let value = plan::inspect(&path(1)?, &CANCELLED)?;
             print_json(&value)
+        }
+        Some("save-as") if args.len() == 3 => {
+            // The planner omits unused bin entries. Saving must retain them.
+            let edit = project::open(&path(1)?, &CANCELLED)?;
+            project::save(&project::save_name(path(2)?), &edit)
         }
         Some("plan") if args.len() == 2 => {
             let edit = project::open_for_cli(&path(1)?, &CANCELLED)?;

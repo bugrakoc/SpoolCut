@@ -237,6 +237,32 @@ the sample rate exactly. Correct any mismatch in your audio editor.
 SpoolCut verifies sample bytes and does not stretch or fit replacement audio.
 Allow extra temporary disk space for uncompressed audio.
 
+
+### Project management in 0.11.0-rc.1
+
+New projects use `.spoolcut` with the existing JSON schema. Open also accepts
+legacy `.spoolcut.json` files. **Save** keeps the associated filename.
+**Save As** and CLI `save-as` add the new extension when needed and refuse
+to overwrite an existing file. No system file association is installed.
+
+**File → Recent Projects** remembers up to ten paths. Choose **Locate**
+for a missing file or **Forget** to remove its entry. **Edit → Undo History**
+shows retained states. Selecting one applies the corresponding undo or redo
+steps. Making a new edit from an earlier state clears the redo branch.
+
+Every minute the editor checks for unsaved changes, including in untitled
+projects. It keeps one atomic snapshot per active dirty project in the
+application data directory. After an interruption, choose **Restore** to
+open an unsaved copy, **Discard** to delete that snapshot, or **Decide later**
+to keep it under **File → Recover Projects**. Relink missing sources before
+exporting. Save a restored project under a new name. Discarding changes on
+exit also removes the active snapshot.
+
+Ten recovery slots are shared across running editors and interrupted sessions.
+If all are occupied, autosave pauses for new sessions until a slot is free.
+Hover over **Recovery warning** for details. Changes since the last successful
+snapshot may be lost in a crash.
+
 ## Current limitations
 
 SpoolCut is designed for compatible footage, not general-purpose transcoding
@@ -259,10 +285,11 @@ Linux, or run `SpoolCut/bin/spoolcut-cli.exe` on Windows.
 ```sh
 spoolcut inspect camera-a.mp4
 spoolcut inspect camera-b.mkv
-spoolcut plan timeline.spoolcut.json
-spoolcut export timeline.spoolcut.json output.mkv
-spoolcut export timeline.spoolcut.json retimed.mov --encode-pcm-preserve-pitch
-spoolcut export timeline.spoolcut.json mastered.mkv --replace mix.wav
+spoolcut save-as old.spoolcut.json timeline.spoolcut
+spoolcut plan timeline.spoolcut
+spoolcut export timeline.spoolcut output.mkv
+spoolcut export timeline.spoolcut retimed.mov --encode-pcm-preserve-pitch
+spoolcut export timeline.spoolcut mastered.mkv --replace mix.wav
 ```
 
 A project stores the timeline rate as a rational value and each clip's

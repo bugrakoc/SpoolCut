@@ -452,6 +452,7 @@ impl Sequence {
 /// and explicit relinks must survive ordinary timeline undo.
 #[derive(Clone)]
 struct History {
+    action: &'static str,
     sequence: Sequence,
     removed: Option<(String, Source)>,
 }
@@ -570,7 +571,7 @@ impl Edit {
         next.markers = markers;
         next.validate_markers()?;
         if next.markers != self.sequence.markers {
-            self.finish(next);
+            self.finish(next, "Edit markers");
         }
         Ok(())
     }
@@ -596,13 +597,14 @@ impl Edit {
             .ok_or("Select a clip first".into())
     }
 
-    // Publish a validated (or deliberately recoverable) snapshot as one undo
-    // step. Only a committed edit discards redo history.
-    fn finish(&mut self, next: Sequence) {
+    /// Publish a validated (or deliberately recoverable) snapshot as one undo
+    /// step. Only a committed edit discards redo history.
+    fn finish(&mut self, next: Sequence, action: &'static str) {
         if self.past.len() == HISTORY_LIMIT {
             self.past.remove(0);
         }
         self.past.push(History {
+            action,
             sequence: std::mem::replace(&mut self.sequence, next),
             removed: None,
         });
@@ -611,11 +613,11 @@ impl Edit {
 
     /// Checks live source identities and validates complete candidate spans
     /// before publishing. A rejected candidate leaves sequence/history intact.
-    fn commit(&mut self, mut next: Sequence) -> Result<()> {
+    fn commit(&mut self, mut next: Sequence, action: &'static str) -> Result<()> {
         next.check_sources(&self.sources)?;
         next.spans(&self.sources)?;
         next.recovering = false;
-        self.finish(next);
+        self.finish(next, action);
         Ok(())
     }
 
@@ -699,11 +701,16 @@ impl Edit {
     // Reserve the next ID in the candidate, advancing the counter only after
     // commit succeeds. The first clip also establishes the automatic rate.
     fn insert_clip(&mut self, clip: Clip, index: usize) -> Result<()> {
-        self.insert_group(vec![clip], index)
+        self.insert_group(vec![clip], index, "Insert")
     }
 
     /// Allocate fresh IDs only once the entire candidate can commit.
-    fn insert_group(&mut self, mut clips: Vec<Clip>, index: usize) -> Result<()> {
+    fn insert_group(
+        &mut self,
+        mut clips: Vec<Clip>,
+        index: usize,
+        action: &'static str,
+    ) -> Result<()> {
         let mut next = self.sequence.clone();
         if next.legacy_speeds.is_some() {
             return Err(
@@ -734,7 +741,7 @@ impl Edit {
         }
         let slot = index.min(next.clips.len());
         next.clips.splice(slot..slot, clips);
-        self.commit(next)?;
+        self.commit(next, action)?;
         self.next_id = id;
         Ok(())
     }
@@ -749,7 +756,7 @@ impl Edit {
             .rposition(|c| self.sequence.contains_selection(c.id))
             .unwrap()
             + 1;
-        self.insert_group(clips, slot)
+        self.insert_group(clips, slot, "Duplicate")
     }
 
     /// Copies source cuts to the internal clip clipboard without editing.
@@ -821,7 +828,7 @@ impl Edit {
             next.others.clear();
         }
         if expected == 0 {
-            self.finish(next);
+            self.finish(next, "Remove source");
         } else {
             self.finish_removal(next, false)?;
         }
@@ -867,14 +874,14 @@ impl Edit {
         } else {
             false
         };
-        self.finish(next);
+        self.finish(next, if cut { "Cut" } else { "Delete" });
         Ok(())
     }
 
     /// Inserts copied intervals in timeline order with fresh IDs.
     pub fn paste(&mut self, index: usize) -> Result<()> {
         let clip = self.clipboard.clone().ok_or("Clip clipboard is empty")?;
-        self.insert_group(clip, index)
+        self.insert_group(clip, index, "Paste")
     }
 
     /// Moves an instance or selected group to a pre-removal insertion slot.
@@ -895,7 +902,7 @@ impl Edit {
             .collect();
         if rest != next.clips {
             next.clips = rest;
-            self.commit(next)?;
+            self.commit(next, "Move")?;
         }
         Ok(())
     }
@@ -919,7 +926,7 @@ impl Edit {
             next.others.clear();
             next.selected = Some(clip.id);
             next.clips[index] = trimmed;
-            self.commit(next)?;
+            self.commit(next, "Trim")?;
         }
         Ok(())
     }
@@ -950,7 +957,7 @@ impl Edit {
         next.others.clear();
         next.selected = Some(right.id);
         next.clips.insert(index + 1, right);
-        self.commit(next)?;
+        self.commit(next, "Split")?;
         self.next_id = id;
         Ok(())
     }
@@ -993,9 +1000,42 @@ impl Edit {
     pub fn set_rate(&mut self, rate: Option<Time>) -> Result<()> {
         if self.sequence.manual_rate != rate {
             let next = self.prepare_rate(rate)?;
-            self.finish(next);
+            self.finish(next, "Change timeline FPS");
         }
         Ok(())
+    }
+
+    /// Each entry carries the action crossing that history boundary,
+    /// even when undo swaps the stored sequence with the current one.
+    pub fn history(&self) -> (usize, Vec<String>) {
+        let mut labels = vec!["Oldest retained state".to_owned()];
+        for step in self.past.iter().chain(self.future.iter().rev()) {
+            labels.push(match &step.removed {
+                Some((_, source)) => format!(
+                    "Remove {}",
+                    source
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                ),
+                None => step.action.to_owned(),
+            });
+        }
+        (self.past.len(), labels)
+    }
+
+    /// Replay ordinary transitions to preserve bin restoration and relinks.
+    pub fn go_to_history(&mut self, index: usize) {
+        if index > self.past.len() + self.future.len() {
+            return;
+        }
+        while self.past.len() > index {
+            self.undo();
+        }
+        while self.past.len() < index {
+            self.redo();
+        }
     }
 
     /// Restore deleted bin entries alongside their cuts.
@@ -1414,6 +1454,42 @@ mod tests {
         );
         edit.set_rate(None).unwrap();
         assert_eq!(edit.sequence.markers, [m]);
+    }
+
+    /// Crossing several boundaries must replay source removal as well as
+    /// exact trims, then discard only the redo branch after a new edit.
+    #[test]
+    fn history_navigation_replays_bin_and_timing() {
+        let (mut edit, id) = example();
+        edit.insert(&id, 0).unwrap();
+        edit.trim(0, true, 24).unwrap();
+        let cuts = edit.sequence.clips.clone();
+        let rate = Time::new(30000, 1001);
+        edit.set_rate(rate).unwrap();
+        edit.remove_source(&id, 1).unwrap();
+        let (end, labels) = edit.history();
+        assert_eq!(end, 4);
+        assert_eq!(labels[2], "Trim");
+        edit.go_to_history(0);
+        assert!(edit.sources.contains_key(&id));
+        assert_eq!(edit.history(), (0, labels));
+        edit.go_to_history(3);
+        assert_eq!(edit.sequence.clips, cuts);
+        assert_eq!(edit.sequence.manual_rate, rate);
+        edit.redo();
+        assert!(!edit.sources.contains_key(&id));
+        edit.go_to_history(2);
+        edit.duplicate().unwrap();
+        assert_eq!(edit.history().1.len(), 4);
+        edit.redo();
+        assert_eq!(edit.sequence.clips.len(), 2);
+        for index in 0..=HISTORY_LIMIT {
+            edit.set_rate(Some(Time::integer(24 + (index % 2) as i64)))
+                .unwrap();
+        }
+        assert_eq!(edit.history().0, HISTORY_LIMIT);
+        edit.go_to_history(0);
+        assert_eq!(edit.history().1.len(), HISTORY_LIMIT + 1);
     }
 
     /// Removing a repeated source is one transaction, even across
