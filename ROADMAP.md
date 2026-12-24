@@ -1155,6 +1155,23 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## Before 1.0 — broader validation and stability
 
+### Timeline readability
+
+- [ ] Format timeline ruler time labels as elapsed time with hundredths:
+  `0:00.00` through `59:59.99`, then `1:00:00.00` and onward for
+  positions at or beyond one hour. Use `M:SS.hh` below one hour and
+  `H:MM:SS.hh` thereafter, based on each label's position rather than
+  total timeline duration. Preserve exact internal timing and cut semantics.
+  Verify minute/hour rollover and long timelines at different zoom levels.
+- [ ] Hide the entire timeline keyframe-marker layer when zoomed out far
+  enough that keyframe markers become too densely spaced to be useful,
+  instead of selectively omitting individual markers. Restore the layer
+  automatically when zooming back in to a readable scale. Use a consistent
+  screen-space readability threshold; preserve keyframe navigation,
+  snapping, validated cut points and other timeline markers. Verify zoom
+  transitions and dense/irregular keyframe spacing on Linux and Windows.
+
+
 - [ ] Expand community hardware, graphics driver and real-footage coverage;
   test physical Windows 11 OpenGL, mixed-DPI displays, removable media
   and exFAT publication semantics where available.
