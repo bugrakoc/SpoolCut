@@ -1118,7 +1118,10 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## 0.12.0 — Export productivity
 
-- [ ] Overhaul the Export Settings dialog with an editable full output
+**Implemented for 0.12.0-rc.1.** See the [qualification record](docs/0.12.0-rc.1-QUALIFICATION.md)
+for tested scope and remaining gaps. Stable publication is pending.
+
+- [x] Overhaul the Export Settings dialog with an editable full output
   path (directory and filename) and a Browse button for optional native
   Save As selection. Replace Continue to Save As with a direct Export
   action; users can enter or edit the destination without a mandatory
@@ -1126,30 +1129,30 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
   collisions and writable destination using the existing safe-publication
   policy; never silently overwrite or change formats. Integrate destination
   selection with preflight, space checks and queued-job settings.
-- [ ] Add export preflight using the authoritative export planner and
+- [x] Add export preflight using the authoritative export planner and
   capability checks. Show actionable problems before starting, and
   revalidate at execution.
-- [ ] Estimate output file size from retained media payloads and relevant
+- [x] Estimate output file size from retained media payloads and relevant
   container overhead; distinguish estimates from verified final size.
-- [ ] Estimate required temporary and destination disk space and warn
+- [x] Estimate required temporary and destination disk space and warn
   about insufficient capacity. Account for staging and joining strategy.
-- [ ] Add a sequential export queue for multiple jobs/projects using the
+- [x] Add a sequential export queue for multiple jobs/projects using the
   existing planner, cancellation, verification and safe publication
   mechanisms. Capture job inputs/settings consistently, recheck sources
   when executing and handle failures without damaging other jobs.
-- [ ] Add individual timeline clip export, preserving the edited clip
+- [x] Add individual timeline clip export, preserving the edited clip
   intervals, retiming and selected stream policy with safe output naming.
-- [ ] Expose lossless verification results in a user-facing export report
+- [x] Expose lossless verification results in a user-facing export report
   with optional file export. Distinguish actual stream-copy verification
   from explicitly encoded audio and accurately disclose verification scope.
-- [ ] Add editing of supported descriptive container metadata such as
+- [x] Add editing of supported descriptive container metadata such as
   title, author and description, with format capability checks.
-- [ ] Export timeline markers as optional chapter metadata in supported
+- [x] Export timeline markers as optional chapter metadata in supported
   containers. Validate chapter positions and container representation.
-- [ ] Add chapter-based individual file export from timeline markers.
+- [x] Add chapter-based individual file export from timeline markers.
   Make chapter boundaries and any required safe-cut snapping explicit;
   preserve exact authorized cut points and report unrepresentable cases.
-- [ ] Test queued cancellation/failure, destination collisions, insufficient
+- [x] Test queued cancellation/failure, destination collisions, insufficient
   disk space, metadata/chapter representation, individual exports and
   report accuracy. Reuse the full lossless export regression suites.
 

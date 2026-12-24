@@ -11,6 +11,9 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.11.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
+The development branch includes [0.12.0-rc.1 export controls](#export-productivity-in-0120-rc1).
+The stable downloads below still use the 0.11.0 Save As workflow.
+
 ## Features
 
 - Automatic recovery snapshots for unsaved work, recent projects and a navigable undo history.
@@ -136,10 +139,44 @@ whole timeline. **Help → About SpoolCut** shows the running version.
    replacements also require explicit relinking, including after reopening
    a project saved with a source-change marker.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   Export Settings shows the output summary and explains disabled formats
-   before **Continue to Save As**. The status bar shows planning, copying,
-   joining and verification. **Cancel operation** stops the active export
-   or media inspection.
+   In 0.11.0, select **Continue to Save As**. In 0.12.0-rc.1, enter the
+   destination, click **Preflight**, review the results and click **Export**.
+
+### Export productivity in 0.12.0-rc.1
+
+Enter an absolute output path with the selected extension or use **Browse…**.
+Choose a new name in an existing directory. **Preflight** checks each file,
+including the muxer, stream policy, cuts, destination and available space.
+Editing the settings requires a new check. Estimates include retained media
+and an allowance for container headers and packet indexes. The destination
+volume also holds temporary segments, extracted or rendered audio and the
+staged output. Free space can change. SpoolCut rechecks each job and never
+replaces an existing output.
+
+- **Timeline** writes one file. **Each clip** writes the edited intervals in
+  order. **Each chapter** includes the opening interval from zero and starts
+  another file at each subsequent marker. Use exact safe cuts or clip joins.
+  Unsafe positions stop preflight without snapping. Both individual modes
+  turn `film.mkv` into `film-001.mkv`, `film-002.mkv` and so on. Replacement
+  audio requires a single timeline export.
+- Title, author and description use the container title, artist and comment
+  fields. **Embed markers as chapters** is available for MKV. Other formats
+  would introduce an additional chapter track outside the verified stream
+  layout. Each marker starts a chapter that ends at the next marker or file
+  end. Positions must precede the timeline end and chapter endpoints must
+  be exactly representable in nanoseconds. Individual files use local times
+  for the markers they contain. Embedding alone does not cut the video.
+- **Export** runs the current batch. **Add to queue** holds a snapshot.
+  Close the queue window to open another project and add more jobs.
+  Choose **File → Export queue and reports… → Run queue** to process them
+  in order. A failed file leaves later jobs eligible to run. **Cancel current
+  and pause** stops the active job and keeps unstarted jobs. Previously
+  published files remain intact. Waiting jobs and reports last until exit.
+- **Save reports…** saves a text record to a new file. Successful reports
+  distinguish measured file size from estimates and list the checks for
+  copied packets or samples. Explicitly encoded PCM is verified against the
+  rendered track. These checks do not evaluate perceptual quality or certify
+  playback on a particular player. Review local paths and tags before sharing.
 
 ### Supported footage
 

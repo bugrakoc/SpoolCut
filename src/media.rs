@@ -470,7 +470,8 @@ fn open_source(path: &Path) -> std::io::Result<File> {
 }
 
 #[cfg(windows)]
-fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
+/// Volume serial followed by the file ID, with a legacy layout fallback.
+pub(crate) fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
     use std::os::windows::io::AsRawHandle;
 
     #[link(name = "kernel32")]

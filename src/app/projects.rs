@@ -17,8 +17,16 @@ const INTERVAL: Duration = Duration::from_secs(60);
 /// A slot remains locked from selection through loading and subsequent
 /// edits. A failed restore drops the lock without removing the record.
 pub(super) struct Slot {
-    _lock: File,
+    lock: File,
     path: PathBuf,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // A concurrent fork can hold another descriptor until exec. Release
+        // the shared file lock now so an immediate rescan can claim the slot.
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Slot {
@@ -47,7 +55,7 @@ impl Slot {
             }
         }
         Ok(Some(Self {
-            _lock: lock,
+            lock,
             path: dir.join("snapshot.recovery"),
         }))
     }
@@ -506,6 +514,20 @@ mod tests {
         assert!(manual.is_none() && projects.restored);
         projects.clear_snapshot();
         assert!(Candidate::scan(root).unwrap().is_empty());
+    }
+
+    /// A duplicate models the brief inherited descriptor lifetime between
+    /// fork and exec of a media tool on Linux.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn released_slot_is_visible_while_a_duplicate_handle_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Slot::claim(dir.path(), 0).unwrap().unwrap();
+        let duplicate = slot.lock.try_clone().unwrap();
+        assert!(Slot::claim(dir.path(), 0).unwrap().is_none());
+        drop(slot);
+        assert!(Slot::claim(dir.path(), 0).unwrap().is_some());
+        drop(duplicate);
     }
 
     /// Exhaustion must never evict another editor or an unreviewed crash.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0-rc.1 — Export productivity
+
+- Edit the destination directly and preflight format, path, size and staging space.
+- Queue project snapshots or export individual clips and exact marker ranges.
+- Write descriptive tags and optional Matroska chapters, verified before publication.
+- Review and save verification reports for each batch.
+
 ## 0.11.0 — 2026-12-24
 
 - New projects use `.spoolcut`. Existing `.spoolcut.json` files still open and save under their original names.

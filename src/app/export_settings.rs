@@ -3,7 +3,7 @@
 use eframe::egui;
 use spoolcut::{
     edit::Edit,
-    export::{Container, Mode, Settings, Summary},
+    export::{Container, Job, Metadata, Mode, Scope, Settings, Summary},
     process::Result,
     timing::Time,
 };
@@ -14,11 +14,12 @@ pub(super) enum ExportAction {
     Cancel,
     Refresh,
     Replace,
-    Continue(Container),
+    Browse(Container),
+    Check(Container),
+    Start(Container, bool),
 }
 
-/// Retains the snapshot across settings and Save As, including pending or
-/// failed capability checks.
+/// Retains the snapshot and binds preflight approval to unchanged fields.
 pub(super) struct ExportSettings {
     pub mode: Mode,
     pub revision: u64,
@@ -27,6 +28,11 @@ pub(super) struct ExportSettings {
     pub edit: Arc<Edit>,
     options: Option<Result<Settings>>,
     selected: Option<Container>,
+    pub path: String,
+    pub metadata: Metadata,
+    pub scope: Scope,
+    pub checked: Option<Result<Vec<Job>>>,
+    pub waiting: bool,
 }
 
 impl ExportSettings {
@@ -60,11 +66,17 @@ impl ExportSettings {
             edit,
             options: None,
             selected: None,
+            path: String::new(),
+            scope: Scope::Timeline,
+            metadata: Metadata::default(),
+            checked: None,
+            waiting: false,
         }
     }
 
     /// Never carry a container approval across a policy change or file picker.
     pub fn invalidate(&mut self) {
+        self.checked = None;
         self.options = None;
         self.selected = None;
     }
@@ -75,6 +87,24 @@ impl ExportSettings {
             .as_ref()
             .ok()
             .and_then(|settings| settings.preferred_container(remembered));
+        if self.path.is_empty()
+            && let Some(format) = self.selected
+        {
+            let dir = self
+                .edit
+                .sequence
+                .clips
+                .first()
+                .and_then(|c| self.edit.sources.get(&c.source))
+                .and_then(|s| s.path.parent());
+            if let Some(dir) = dir {
+                self.path = dir
+                    .join(format!("SpoolCut-export.{}", format.extension()))
+                    .to_str()
+                    .unwrap_or_default()
+                    .into();
+            }
+        }
         self.options = Some(result);
     }
 
@@ -128,71 +158,201 @@ impl ExportSettings {
         None
     }
 
+    /// Invalidate the entire prepared batch on any change to an output field.
+    fn fields(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
+        let mut action = self.stream_choices(ui);
+        ui.separator();
+        match &self.options {
+            None => {
+                ui.spinner();
+                ui.label("Checking export formats…");
+            }
+            Some(Err(reason)) => {
+                ui.strong("The timeline cannot be exported");
+                ui.label(reason);
+            }
+            Some(Ok(settings)) => {
+                ui.horizontal_wrapped(|ui| {
+                    for format in Container::ALL {
+                        let reason = settings.unavailable(format);
+                        if ui
+                            .add_enabled(
+                                reason.is_none(),
+                                egui::RadioButton::new(
+                                    self.selected == Some(format),
+                                    format.label(),
+                                ),
+                            )
+                            .clicked()
+                        {
+                            let path = std::path::Path::new(&self.path);
+                            if path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .and_then(Container::from_extension)
+                                == self.selected
+                            {
+                                self.path = path
+                                    .with_extension(format.extension())
+                                    .display()
+                                    .to_string();
+                            }
+                            self.selected = Some(format);
+                            self.checked = None;
+                        }
+                    }
+                });
+                for format in Container::ALL {
+                    if let Some(reason) = settings.unavailable(format) {
+                        ui.small(format!("{} — {reason}", format.label()));
+                    }
+                }
+                output_summary(ui, &settings.summary, &self.mode);
+                ui.separator();
+                ui.strong("Output path");
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.path)
+                                .desired_width((ui.available_width() - 90.).max(100.)),
+                        )
+                        .changed();
+                    if let Some(format) = self.selected
+                        && ui.button("Browse…").clicked()
+                    {
+                        action = Some(ExportAction::Browse(format));
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (scope, name) in [
+                        (Scope::Timeline, "Timeline"),
+                        (Scope::Clips, "Each clip"),
+                        (Scope::Chapters, "Each chapter"),
+                    ] {
+                        changed |= ui.radio_value(&mut self.scope, scope, name).changed();
+                    }
+                });
+                if self.scope != Scope::Timeline {
+                    ui.small(
+                        "Numbered files (-001, -002, …). Replacement audio requires one timeline.",
+                    );
+                }
+                if self.scope == Scope::Chapters {
+                    ui.label("Starts at zero and each marker. Exact safe cuts only. No snapping.");
+                    for m in &self.edit.sequence.markers {
+                        ui.small(format!("{} s · {}", m.position, m.name));
+                    }
+                }
+                changed |= ui
+                    .checkbox(
+                        &mut self.metadata.chapters,
+                        "Embed markers as chapters (MKV only)",
+                    )
+                    .changed();
+                let width = (ui.available_width() - 100.).max(80.);
+
+                for (label, text) in [
+                    ("Title", &mut self.metadata.title),
+                    ("Author", &mut self.metadata.author),
+                    ("Description", &mut self.metadata.description),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([80., 18.], egui::Label::new(label));
+                        changed |= ui
+                            .add(egui::TextEdit::singleline(text).desired_width(width))
+                            .changed();
+                    });
+                }
+                if changed {
+                    self.checked = None;
+                }
+                match &self.checked {
+                    Some(Err(e)) => {
+                        ui.colored_label(ui.visuals().error_fg_color, e);
+                    }
+                    Some(Ok(jobs)) => {
+                        ui.strong("Preflight passed · estimated sizes");
+                        for job in jobs {
+                            let size = job.estimate();
+                            ui.label(format!(
+                                "{} · output {} + temporary {}",
+                                job.target().display(),
+                                bytes(size.output),
+                                bytes(size.temporary)
+                            ));
+                        }
+                    }
+                    None => {
+                        ui.small("Check destinations, cuts and space before exporting.");
+                    }
+                }
+            }
+        }
+        action
+    }
+
     /// Displays pending, failed or ready states and emits one modal outcome.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<ExportAction> {
         let modal = egui::Modal::new(egui::Id::unique("export-settings")).show(ctx, |ui| {
-            ui.set_width(400.0);
+            ui.set_width(530.0_f32.min(ctx.content_rect().width() - 48.));
+            // Reserve the same viewport while a worker runs. Changing the
+            // centered modal height would move controls under the pointer.
+            let height = (ctx.content_rect().height() - 150.).clamp(90., 520.);
+            ui.set_height(height + 68.);
             ui.heading("Export Settings");
-            if let Some(action) = self.stream_choices(ui) {
-                return Some(action);
-            }
+            let mut action = egui::ScrollArea::vertical()
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.waiting {
+                        ui.spinner();
+                        ui.label("Waiting for selection or preflight…");
+                        None
+                    } else {
+                        self.fields(ui)
+                    }
+                })
+                .inner;
             ui.separator();
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 320.).max(80.))
-                .auto_shrink([false, true])
-                .show(ui, |ui| match &self.options {
-                    None => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Checking export formats…");
-                        });
-                    }
-                    Some(Err(reason)) => {
-                        ui.strong("The timeline cannot be exported");
-                        ui.label(reason);
-                    }
-                    Some(Ok(settings)) => {
-                        ui.strong("Container");
-                        for format in Container::ALL {
-                            let reason = settings.unavailable(format);
-                            let radio = egui::RadioButton::new(
-                                self.selected == Some(format),
-                                format.label(),
-                            );
-                            if ui.add_enabled(reason.is_none(), radio).clicked() {
-                                self.selected = Some(format);
-                            }
-                            if let Some(reason) = reason {
-                                ui.indent(format.extension(), |ui| ui.label(reason));
-                            }
-                        }
-                        ui.separator();
-                        output_summary(ui, &settings.summary, &self.mode);
-                    }
-                });
-            ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Cancel").clicked() {
-                    Some(ExportAction::Cancel)
-                } else if ui
+                    action = Some(ExportAction::Cancel);
+                }
+                if ui
                     .add_enabled(
-                        self.selected.is_some(),
-                        egui::Button::new("Continue to Save As…"),
+                        !self.waiting && self.selected.is_some(),
+                        egui::Button::new("Preflight"),
                     )
                     .clicked()
                 {
-                    self.selected.map(ExportAction::Continue)
-                } else {
-                    None
+                    action = self.selected.map(ExportAction::Check);
                 }
-            })
-            .inner
+                let ready = !self.waiting && matches!(self.checked, Some(Ok(_)));
+                for (label, queue) in [("Add to queue", true), ("Export", false)] {
+                    if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                        action = self.selected.map(|f| ExportAction::Start(f, queue));
+                    }
+                }
+            });
+            action
         });
         if modal.should_close() {
             Some(ExportAction::Cancel)
         } else {
             modal.inner
         }
+    }
+}
+
+/// Binary units keep long paths and large camera files readable together.
+pub(super) fn bytes(value: u64) -> String {
+    if value >= 1 << 30 {
+        format!("{:.2} GiB", value as f64 / 1073741824.)
+    } else if value >= 1 << 20 {
+        format!("{:.2} MiB", value as f64 / 1048576.)
+    } else {
+        format!("{:.1} KiB", value as f64 / 1024.)
     }
 }
 
@@ -254,7 +414,7 @@ mod tests {
     use std::{path::Path, sync::atomic::AtomicBool};
 
     #[test]
-    fn modal_gates_continue_and_supports_cancel_and_format_selection() {
+    fn modal_gates_preflight_and_supports_cancel_and_format_selection() {
         let mut edit = Edit::default();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
         let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
@@ -277,7 +437,8 @@ mod tests {
 
         frame(&ctx, &mut modal, vec![]);
         let (_, loading) = frame(&ctx, &mut modal, vec![]);
-        let (_, continue_button) = control(&loading, "Continue to Save As…");
+        assert!(control(&loading, "Export").1.is_disabled());
+        let (_, continue_button) = control(&loading, "Preflight");
         assert!(continue_button.is_disabled());
 
         let options = export::settings_for(&modal.edit, &modal.mode, &AtomicBool::new(false));
@@ -300,14 +461,35 @@ mod tests {
         let (mp4, _) = control(&ready, "MP4 (.mp4)");
         frame(&ctx, &mut modal, vec![click(mp4)]);
         assert_eq!(modal.selected, Some(Container::Mp4));
-        let (proceed, proceed_button) = control(&ready, "Continue to Save As…");
+        let (proceed, proceed_button) = control(&ready, "Preflight");
         assert!(!proceed_button.is_disabled());
         let (action, _) = frame(&ctx, &mut modal, vec![click(proceed)]);
+        assert!(matches!(action, Some(ExportAction::Check(Container::Mp4))));
+
+        assert!(control(&ready, "Export").1.is_disabled());
+        assert!(modal.path.ends_with(".mp4"));
+        let dir = tempfile::tempdir().unwrap();
+        modal.path = dir.path().join("typed.mp4").display().to_string();
+        modal.checked = Some(export::preflight(
+            modal.edit.clone(),
+            Container::Mp4,
+            Path::new(&modal.path),
+            &modal.mode,
+            &modal.metadata,
+            modal.scope,
+            &AtomicBool::new(false),
+        ));
+        let (_, approved) = frame(&ctx, &mut modal, vec![]);
+        let (export, button) = control(&approved, "Export");
+        assert!(!button.is_disabled());
+        let (action, _) = frame(&ctx, &mut modal, vec![click(export)]);
         assert!(matches!(
             action,
-            Some(ExportAction::Continue(Container::Mp4))
+            Some(ExportAction::Start(Container::Mp4, false))
         ));
-
+        let (clips, _) = control(&approved, "Each clip");
+        frame(&ctx, &mut modal, vec![click(clips)]);
+        assert!(modal.checked.is_none());
         let (cancel, _) = control(&ready, "Cancel");
         let (action, _) = frame(&ctx, &mut modal, vec![click(cancel)]);
         assert!(matches!(action, Some(ExportAction::Cancel)));

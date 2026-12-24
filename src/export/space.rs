@@ -1,0 +1,150 @@
+//! Peak storage on the destination filesystem. Publication links or moves
+//! the staged join, and the tail retry removes its predecessor first.
+use super::*;
+
+/// Approximate byte counts. Actual muxer overhead varies with interleaving.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Estimate {
+    pub output: u64,
+    pub temporary: u64,
+}
+
+impl Estimate {
+    /// Joint peak for the staged output and its working files.
+    pub fn peak(self) -> u64 {
+        self.output.saturating_add(self.temporary)
+    }
+
+    pub(super) fn check(self, available: u64) -> Result<()> {
+        if self.peak() > available {
+            return Err(format!(
+                "Insufficient disk space. Estimated peak {} bytes, available {available} bytes",
+                self.peak()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Budget ISO sample tables/fragments, container indexes and per-file headers.
+/// Even audio-only exports stage video. Extracted PCM files coexist with
+/// segments, and encoded audio can require a full clip beside the raw track.
+pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Estimate> {
+    // A small fixed header plus per-packet tables is closer for short
+    // individual files. Keep conservative scratch space for filesystem blocks.
+    let mut output = 4096u128 + extra as u128;
+    let mut temporary = 65536u128 + extra as u128;
+    let overhead = if format == Container::Matroska {
+        24
+    } else {
+        40
+    };
+    for clip in &plan.clips {
+        let index = &plan.sources[&clip.clip.source];
+        let bytes = |packets: &[Packet]| {
+            packets
+                .iter()
+                .try_fold(0u128, |sum, p| Ok::<_, String>(sum + p.bytes()? as u128))
+        };
+        let video = bytes(&index.video_packets[clip.video.clone()])?;
+        let audio = if let Some(pcm) = &clip.pcm {
+            let size = pcm.count as u128 * index.pcm_block as u128;
+            temporary += size;
+            size
+        } else {
+            bytes(&index.audio_packets[clip.audio.clone()])?
+        };
+        temporary += 65536 + video + audio + 48 * (clip.video.len() + clip.audio.len()) as u128;
+        if plan.mode != Mode::Audio {
+            output += video + overhead * clip.video.len() as u128;
+        }
+        output += audio + overhead * clip.audio.len() as u128;
+    }
+    if let Some(track) = &plan.track {
+        let raw = track.samples as u128 * track.channels as u128 * 3;
+        output += raw + overhead * (track.samples as u128).div_ceil(1024);
+        temporary += raw
+            * if matches!(plan.mode, Mode::Encode { .. }) {
+                2
+            } else {
+                1
+            };
+    }
+    if output + temporary > u64::MAX as u128 {
+        return Err("Export size overflow".into());
+    }
+    Ok(Estimate {
+        output: output as u64,
+        temporary: temporary as u64,
+    })
+}
+
+/// Use blocks available to the current user, excluding reserved blocks.
+#[cfg(unix)]
+pub(super) fn available(parent: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(parent.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut stat = std::mem::MaybeUninit::uninit();
+    // SAFETY: path is NUL terminated and stat points to writable storage.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: statvfs initialized the structure on success.
+    let stat = unsafe { stat.assume_init() };
+    Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// Query the destination directory so mounted volumes and quotas are respected.
+#[cfg(windows)]
+pub(super) fn available(parent: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            available: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let path: Vec<_> = parent.as_os_str().encode_wide().chain([0]).collect();
+    let mut bytes = 0;
+    // SAFETY: the directory buffer is terminated and live, bytes is writable,
+    // and the two optional result pointers may be null.
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut bytes,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(bytes)
+}
+
+/// Filesystem identity for grouping waiting jobs, including mounted volumes.
+pub(super) type Volume = u64;
+
+#[cfg(unix)]
+pub(super) fn volume(parent: &Path) -> Result<Volume> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(parent)
+        .map(|m| m.dev())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+pub(super) fn volume(parent: &Path) -> Result<Volume> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Open the directory itself with FILE_FLAG_BACKUP_SEMANTICS to get its
+    // volume serial, including directories mounted beneath a drive root.
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0x02000000)
+        .open(parent)
+        .map_err(|e| e.to_string())?;
+    Ok(media::windows_file_identity(&dir)?.0[0])
+}

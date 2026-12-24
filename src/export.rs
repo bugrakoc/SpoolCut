@@ -11,9 +11,15 @@ use crate::{
     video,
 };
 pub(crate) mod audio;
+mod jobs;
+mod metadata;
 mod settings;
+mod space;
 pub use audio::Mode;
+pub use jobs::{Job, Scope, preflight};
+pub use metadata::Metadata;
 pub use settings::settings_for;
+pub use space::Estimate;
 
 pub use settings::{Container, Settings, Summary, settings};
 use settings::{available_muxers, check_format};
@@ -33,6 +39,8 @@ const MICROS: i64 = 1_000_000;
 /// Successful publication summary and any codec declaration promotion.
 pub struct Export {
     pub message: String,
+    /// Verification evidence for the published file.
+    pub report: String,
     pub promotion: Option<serde_json::Value>,
 }
 
@@ -63,6 +71,28 @@ pub fn export_selected(
     mode: &Mode,
     cancel: &AtomicBool,
 ) -> Result<Export> {
+    export_with(
+        edit,
+        format,
+        target,
+        mode,
+        &Metadata::default(),
+        None,
+        cancel,
+    )
+}
+
+/// Recheck queued replacement identity against the same handle used for
+/// the end-of-export check. Timeline media have their own sticky identities.
+fn export_with(
+    edit: &Edit,
+    format: Container,
+    target: &Path,
+    mode: &Mode,
+    metadata: &Metadata,
+    expected: Option<&media::SourceIdentity>,
+    cancel: &AtomicBool,
+) -> Result<Export> {
     media::check_cancel(cancel)?;
     format.check_extension(target)?;
     match target.symlink_metadata() {
@@ -81,6 +111,9 @@ pub fn export_selected(
     } else {
         None
     };
+    if expected.is_some() && replacement.as_ref().map(|(_, id)| id) != expected {
+        return Err("Queued replacement audio changed".into());
+    }
     let mut plan = plan::prepare_mode(edit, true, cancel, mode)?;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     let reference = &plan.sources[&plan.clips[0].clip.source];
@@ -99,6 +132,9 @@ pub fn export_selected(
         .path()
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    let annotations = metadata.prepare(edit, format, &plan)?;
+    let estimate = space::estimate(&plan, format, annotations.overhead())?;
+    estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
     let mut listing = File::create(&manifest).map_err(|error| error.to_string())?;
     listing
@@ -159,6 +195,7 @@ pub fn export_selected(
     let prepared = plan.track.take();
     let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
     join(
+        &annotations,
         &plan,
         &manifest,
         &output,
@@ -183,6 +220,7 @@ pub fn export_selected(
         }
         fs::remove_file(&output).map_err(|error| error.to_string())?;
         join(
+            &annotations,
             &plan,
             &manifest,
             &output,
@@ -203,6 +241,8 @@ pub fn export_selected(
             return Err(error);
         }
     }
+    annotations.verify(&output, cancel)?;
+    let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
     // Recheck source identity after copying and before publication.
     for (id, source) in &plan.sources {
         source.check_source(&edit.sources[id].path)?;
@@ -225,7 +265,47 @@ pub fn export_selected(
             }
         })
         .sum();
+    let pictures: usize = plan.clips.iter().map(|c| c.video.len()).sum();
+    let video = if *mode == Mode::Audio {
+        "omitted".to_string()
+    } else {
+        format!("{pictures} copied packets, payload hashes, configuration and timing checked")
+    };
+    let audio = match mode {
+        Mode::Encode { preserve_pitch } => format!(
+            "encoded 48 kHz PCM (preserve pitch {preserve_pitch}), sample clock and bytes checked against rendered PCM, not source identity"
+        ),
+        Mode::Replace(_) => {
+            "replacement PCM, sample clock and bytes checked against replacement".into()
+        }
+        _ if reference.audio.is_none() => "omitted".into(),
+        _ if reference.pcm_block != 0 => {
+            "copied PCM, sample coverage and sample bytes checked".into()
+        }
+        _ => "copied AAC, retained packet hashes and timing checked".into(),
+    };
+    let chapters = if metadata.chapters {
+        edit.sequence.markers.len()
+    } else {
+        0
+    };
+    let report = format!(
+        "Published {}\n{} · {} clips · {} FPS · {} s\nEstimated {} bytes · verified file {} bytes\nVideo — {video}\nAudio — {audio}\nDeclaration promotion — {}\nVerified chapter count for requested markers — {chapters}\nTitle — {}\nAuthor — {}\nDescription — {}\nStaged media verified before publication. No playback or perceptual quality test.\n",
+        target.display(),
+        format.label(),
+        plan.clips.len(),
+        plan.rate,
+        plan.exact_duration,
+        estimate.output,
+        size,
+        plan.promotion()
+            .map_or_else(|| "none".into(), |v| v.to_string()),
+        metadata.title,
+        metadata.author,
+        metadata.description
+    );
     Ok(Export {
+        report,
         message: match mode {
             Mode::Encode { .. } => format!(
                 "{count} video packets copied. Audio encoded to 24-bit PCM. Saved {}",
@@ -310,22 +390,11 @@ fn ffmpeg_time(micros: i64) -> String {
     )
 }
 
-/// Common stream-copy options omit unrelated metadata and chapters and
-/// prevent automatic negative timestamp shifting.
+/// Prevent automatic negative timestamp shifting. Each caller selects
+/// metadata and chapter mapping explicitly.
 fn output_options(command: &mut Command, format: &str, path: &Path) {
     command
-        .args([
-            "-c",
-            "copy",
-            "-map_metadata",
-            "-1",
-            "-map_chapters",
-            "-1",
-            "-avoid_negative_ts",
-            "disabled",
-            "-f",
-            format,
-        ])
+        .args(["-c", "copy", "-avoid_negative_ts", "disabled", "-f", format])
         .arg(path);
 }
 
@@ -345,6 +414,7 @@ fn copy_source(
     aac_durations_set: bool,
     cancel: &AtomicBool,
 ) -> Result<()> {
+    command.args(["-map_metadata", "-1", "-map_chapters", "-1"]);
     output_options(&mut command, format, path);
     let diagnostics = process::diagnostics(
         command,
@@ -620,7 +690,9 @@ fn write_pcm(
 }
 
 /// Concatenates staged segments without automatic codec conversion.
+#[allow(clippy::too_many_arguments)]
 fn join(
+    annotations: &metadata::Annotations,
     plan: &Plan,
     manifest: &Path,
     output: &Path,
@@ -647,6 +719,9 @@ fn join(
     ]);
     if let Some(track) = track {
         track.input(&mut command);
+    }
+    annotations.apply(&mut command, output, track.is_some())?;
+    if track.is_some() {
         command.args([
             "-map",
             "0:v:0",
