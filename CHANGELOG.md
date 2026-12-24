@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0-rc.2 — Windows qualification fixes
+
+- Sample the retained preview inside its actual bounds after restoring the window (#16).
+- Handle Windows error 1005 on mapped export drives and recheck queued output directories (#17).
+- Keep long marker labels clear of nearby labels and ruler times.
+
 ## 0.12.0-rc.1 — Export productivity
 
 - Edit the destination directly and preflight format, path, size and staging space.

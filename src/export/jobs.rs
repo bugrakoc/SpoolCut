@@ -23,11 +23,11 @@ pub struct Job {
     replacement: Option<media::SourceIdentity>,
     estimate: Estimate,
     available: u64,
-    volume: space::Volume,
+    directory: space::Directory,
 }
 
 impl Job {
-    /// Canonical parent and an unmodified, unoccupied filename.
+    /// Resolved parent and an unmodified, unoccupied filename.
     pub fn target(&self) -> &Path {
         &self.target
     }
@@ -49,7 +49,7 @@ impl Job {
             {
                 return Err(format!("Already queued: {}", self.target.display()));
             }
-            if self.volume == prior.volume {
+            if self.directory.volume == prior.directory.volume {
                 free = free.saturating_sub(prior.estimate.output);
             }
         }
@@ -58,6 +58,11 @@ impl Job {
 
     /// Replan and verify independently of any earlier job's outcome.
     pub fn run(&self, cancel: &AtomicBool) -> Result<Export> {
+        // A mapped drive may have been reconnected while waiting.
+        let parent = self.target.parent().ok_or("Missing output directory")?;
+        if space::directory(parent)? != self.directory {
+            return Err("Output directory changed since preflight".into());
+        }
         export_with(
             &self.edit,
             self.format,
@@ -179,10 +184,7 @@ fn destination(path: &Path, format: Container) -> Result<PathBuf> {
     {
         return Err("Invalid Windows output filename".into());
     }
-    let parent = path
-        .parent()
-        .ok_or("Missing output directory")?
-        .canonicalize()
+    let parent = process::resolved_path(path.parent().ok_or("Missing output directory")?)
         .map_err(|e| format!("Output directory: {e}"))?;
     Ok(parent.join(name))
 }
@@ -217,7 +219,7 @@ pub fn preflight(
     let muxers = available_muxers(cancel)?;
     let mut jobs = Vec::new();
     let mut free = space::available(parent)?;
-    let volume = space::volume(parent)?;
+    let directory = space::directory(parent)?;
     for (i, edit) in parts(edit, scope, metadata.chapters)?
         .into_iter()
         .enumerate()
@@ -259,7 +261,7 @@ pub fn preflight(
         let estimate = check().map_err(|e| format!("{}: {e}", target.display()))?;
         jobs.push(Job {
             available: free,
-            volume,
+            directory,
             edit,
             target,
             format,
@@ -407,6 +409,28 @@ mod tests {
             )));
             assert!(job.run(&RUN).is_err());
         }
+    }
+
+    /// A mounted drive can point somewhere else between preflight and Run.
+    #[test]
+    fn queued_job_refuses_a_replaced_output_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let jobs = preflight(
+            Arc::new(fixture(dir.path())),
+            Container::Matroska,
+            &output.join("test.mkv"),
+            &Mode::Video,
+            &Metadata::default(),
+            Scope::Timeline,
+            &RUN,
+        )
+        .unwrap();
+        fs::rename(&output, dir.path().join("old")).unwrap();
+        fs::create_dir(&output).unwrap();
+        assert!(matches!(jobs[0].run(&RUN), Err(e) if e.contains("directory changed")));
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
     }
 
     #[test]

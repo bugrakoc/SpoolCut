@@ -53,7 +53,7 @@ available MKV, MP4 or MOV container. Enter the full destination with the
 matching extension or use **Browse…**. Select **Preflight**, review the
 estimated sizes and choose **Export** or **Add to queue**. The editor
 remembers the confirmed format when it is compatible. See the
-[export guide](../README.md#export-productivity-in-0120-rc1) for
+[export guide](../README.md#export-productivity-in-0120) for
 individual files, metadata, reports and queue behavior.
 
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also

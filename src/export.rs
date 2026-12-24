@@ -128,10 +128,7 @@ fn export_with(
         .prefix(".spoolcut-")
         .tempdir_in(parent)
         .map_err(|error| error.to_string())?;
-    let parent = stage
-        .path()
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
+    let parent = process::resolved_path(stage.path()).map_err(|error| error.to_string())?;
     let annotations = metadata.prepare(edit, format, &plan)?;
     let estimate = space::estimate(&plan, format, annotations.overhead())?;
     estimate.check(space::available(&parent)?)?;
@@ -342,8 +339,7 @@ fn publish(staged: &Path, target: &Path) -> Result<()> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let destination = parent
-        .canonicalize()
+    let destination = process::resolved_path(parent)
         .map_err(|error| error.to_string())?
         .join(target.file_name().ok_or("Missing output file name")?);
     let path = |name: &Path| {

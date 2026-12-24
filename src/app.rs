@@ -260,6 +260,13 @@ struct RateChange {
     clips: Vec<String>,
 }
 
+/// Keep the previous render target's proportions when resizing at EOF.
+pub(crate) fn fit_texture(bounds: egui::Rect, [width, height]: [u32; 2]) -> egui::Rect {
+    let size = egui::vec2(width as f32, height as f32);
+    let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
+    egui::Rect::from_center_size(bounds.center(), size * scale)
+}
+
 /// Desktop controller owning playback, timeline interaction and task state.
 pub struct Editor {
     management: management::Management,
@@ -267,7 +274,8 @@ pub struct Editor {
     pub session: Session,
     pub preview: Preview,
     pub timeline: Timeline,
-    pub preview_rect: egui::Rect,
+    /// Painted texture bounds, including any padding rendered by libmpv.
+    pub texture_rect: egui::Rect,
     pub initial: Instant,
     ctx: egui::Context,
     task: Option<Task>,
@@ -320,7 +328,7 @@ impl Editor {
             session,
             preview,
             timeline: Timeline::default(),
-            preview_rect: egui::Rect::NOTHING,
+            texture_rect: egui::Rect::NOTHING,
             initial,
             ctx,
             task: None,
@@ -1280,7 +1288,7 @@ impl Editor {
             (ui.available_height() - 36.0).max(1.0),
         );
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        self.preview_rect = rect;
+        self.texture_rect = egui::Rect::NOTHING;
         ui.painter().rect_filled(rect, 3.0, egui::Color32::BLACK);
         match self.preview.draw(
             ui.ctx(),
@@ -1292,10 +1300,8 @@ impl Editor {
             Ok(Some(id)) if self.session.has_frame => {
                 // An ended timeline has no live render target. Fit the retained
                 // picture inside the new bounds without stretching it.
-                let [width, height] = self.preview.size;
-                let ratio = egui::vec2(width as f32, height as f32);
-                let scale = (rect.width() / ratio.x).min(rect.height() / ratio.y);
-                let picture = egui::Rect::from_center_size(rect.center(), ratio * scale);
+                let picture = fit_texture(rect, self.preview.size);
+                self.texture_rect = picture;
                 ui.painter().image(
                     id,
                     picture,

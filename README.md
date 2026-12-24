@@ -11,7 +11,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.11.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-The development branch includes [0.12.0-rc.1 export controls](#export-productivity-in-0120-rc1).
+The development branch includes [0.12.0-rc.2 export controls](#export-productivity-in-0120).
 The stable downloads below still use the 0.11.0 Save As workflow.
 
 ## Features
@@ -139,10 +139,10 @@ whole timeline. **Help → About SpoolCut** shows the running version.
    replacements also require explicit relinking, including after reopening
    a project saved with a source-change marker.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   In 0.11.0, select **Continue to Save As**. In 0.12.0-rc.1, enter the
+   In 0.11.0, select **Continue to Save As**. In 0.12.0-rc.2, enter the
    destination, click **Preflight**, review the results and click **Export**.
 
-### Export productivity in 0.12.0-rc.1
+### Export productivity in 0.12.0
 
 Enter an absolute output path with the selected extension or use **Browse…**.
 Choose a new name in an existing directory. **Preflight** checks each file,

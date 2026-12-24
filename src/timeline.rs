@@ -4,6 +4,15 @@ mod paint;
 
 const PLAYHEAD: Color32 = Color32::from_rgb(245, 134, 111);
 
+/// Leave a gutter on both sides of each marker line. A dense cluster may
+/// have room only for the lines. The marker list retains the full names.
+fn marker_bounds(rect: Rect, x: f32, next: f32) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(x + 3., rect.top()),
+        egui::pos2(next.min(rect.right()) - 3., rect.top() + MARKER_HEIGHT),
+    )
+}
+
 /// Return the thumb width and playhead offset in track points. The minimum
 /// grab width affects thumb travel only, never the absolute time indicator.
 fn scroll_geometry(
@@ -39,6 +48,7 @@ use spoolcut::{
 };
 use std::{collections::HashMap, sync::Arc};
 
+const MARKER_HEIGHT: f32 = 17.;
 const RULER_HEIGHT: f32 = 27.0;
 const MIN_TRACK_HEIGHT: f32 = 86.0;
 const MISSING_WIDTH: f64 = 125.0;
@@ -227,12 +237,19 @@ impl Timeline {
         editing: bool,
         busy: bool,
     ) {
-        let height = (ui.available_height() - 28.0).max(RULER_HEIGHT + MIN_TRACK_HEIGHT);
+        let labels = if s.edit.sequence.markers.is_empty() {
+            0.
+        } else {
+            MARKER_HEIGHT
+        };
+        let height = (ui.available_height() - 28.0).max(labels + RULER_HEIGHT + MIN_TRACK_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             Sense::click_and_drag(),
         );
-        let ruler_y = rect.top() + RULER_HEIGHT;
+        let mut ruler = rect;
+        ruler.min.y += labels;
+        let ruler_y = ruler.top() + RULER_HEIGHT;
         let track = Rect::from_min_max(egui::pos2(rect.left(), ruler_y), rect.right_bottom());
         self.view.width = f64::from(rect.width().max(1.0));
         let duration = s.duration();
@@ -541,7 +558,7 @@ impl Timeline {
             ruler_y,
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
-        self.paint_ruler(&paint, rect, ui.visuals().weak_text_color());
+        self.paint_ruler(&paint, ruler, ui.visuals().weak_text_color());
         let track_paint = paint.with_clip_rect(track);
         self.paint_track(
             ui,
@@ -557,14 +574,23 @@ impl Timeline {
             },
         );
 
-        for marker in &s.edit.sequence.markers {
+        // Project validation guarantees increasing marker positions.
+        let mut markers = s.edit.sequence.markers.iter().peekable();
+        while let Some(marker) = markers.next() {
             let x = rect.left() + self.view.x(marker.position) as f32;
             if rect.x_range().contains(x) {
                 let [r, g, b] = marker.color;
                 let color = Color32::from_rgb(r, g, b);
                 paint.vline(x, rect.y_range(), Stroke::new(1., color));
-                paint.text(
-                    egui::pos2(x + 3., rect.top()),
+                let next = markers.peek().map_or(rect.right(), |m| {
+                    rect.left() + self.view.x(m.position) as f32
+                });
+                let bounds = marker_bounds(rect, x, next);
+                if !bounds.is_positive() {
+                    continue;
+                }
+                paint.with_clip_rect(bounds).text(
+                    bounds.left_top(),
                     egui::Align2::LEFT_TOP,
                     &marker.name,
                     egui::FontId::proportional(12.),
@@ -882,4 +908,13 @@ fn scrollbar_scales_with_visible_fraction_and_independent_clock() {
         assert_eq!(geometry(600.), (track / 2., track / 4.));
         assert_eq!(geometry(1e9), (24., track / 4.));
     }
+}
+
+#[test]
+fn marker_labels_stop_before_neighbors_ticks_and_viewport_edges() {
+    let rect = Rect::from_min_size(egui::pos2(50., 10.), egui::vec2(400., 150.));
+    let first = marker_bounds(rect, 60., 100.);
+    assert!(first.right() < 100. && first.bottom() <= rect.top() + MARKER_HEIGHT);
+    assert!(!marker_bounds(rect, 100., 103.).is_positive());
+    assert!(marker_bounds(rect, 103., 600.).right() <= rect.right());
 }

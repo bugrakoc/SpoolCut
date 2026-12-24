@@ -1118,8 +1118,10 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## 0.12.0 — Export productivity
 
-**Implemented for 0.12.0-rc.1.** See the [qualification record](docs/0.12.0-rc.1-QUALIFICATION.md)
-for tested scope and remaining gaps. Stable publication is pending.
+**0.12.0-rc.2 is ready for retesting.** See the [rc.2 checks](docs/0.12.0-rc.2-QUALIFICATION.md),
+[rc.1 Linux record](docs/0.12.0-rc.1-QUALIFICATION.md) and
+[rc.1 Windows report](docs/0.12.0-rc.1-WINDOWS-QUALIFICATION.md).
+Windows EOF and VirtIO retests and stable publication remain pending.
 
 - [x] Overhaul the Export Settings dialog with an editable full output
   path (directory and filename) and a Browse button for optional native

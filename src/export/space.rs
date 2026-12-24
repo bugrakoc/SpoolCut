@@ -126,18 +126,25 @@ pub(super) fn available(parent: &Path) -> Result<u64> {
 }
 
 /// Filesystem identity for grouping waiting jobs, including mounted volumes.
-pub(super) type Volume = u64;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Directory {
+    pub volume: u64,
+    file_id: [u64; 2],
+}
 
 #[cfg(unix)]
-pub(super) fn volume(parent: &Path) -> Result<Volume> {
+pub(super) fn directory(parent: &Path) -> Result<Directory> {
     use std::os::unix::fs::MetadataExt;
     fs::metadata(parent)
-        .map(|m| m.dev())
+        .map(|m| Directory {
+            volume: m.dev(),
+            file_id: [m.ino(), 0],
+        })
         .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
-pub(super) fn volume(parent: &Path) -> Result<Volume> {
+pub(super) fn directory(parent: &Path) -> Result<Directory> {
     use std::os::windows::fs::OpenOptionsExt;
     // Open the directory itself with FILE_FLAG_BACKUP_SEMANTICS to get its
     // volume serial, including directories mounted beneath a drive root.
@@ -146,5 +153,9 @@ pub(super) fn volume(parent: &Path) -> Result<Volume> {
         .custom_flags(0x02000000)
         .open(parent)
         .map_err(|e| e.to_string())?;
-    Ok(media::windows_file_identity(&dir)?.0[0])
+    let ([volume, low, high], _) = media::windows_file_identity(&dir)?;
+    Ok(Directory {
+        volume,
+        file_id: [low, high],
+    })
 }

@@ -406,7 +406,8 @@ impl Validation {
         let (send, receive) = mpsc::channel();
         self.screenshot = Some(receive);
         let scale = ctx.pixels_per_point();
-        let rect = app.preview_rect;
+        // At EOF the retained texture can be smaller than the panel.
+        let rect = app.texture_rect;
         let request = ctx.clone();
         // Check the actual composed image, not merely the decoder buffer.
         // Send the result back to the state machine and wake the UI.
@@ -491,6 +492,12 @@ impl Validation {
 /// Checks color diversity and fixture orientation in the actual preview
 /// rectangle; this is a rendering smoke check, not pixel-exact comparison.
 fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &str) -> bool {
+    if !rect.is_positive() {
+        return false;
+    }
+    // libmpv fits the 16:9 fixture inside the render target before egui
+    // fits that target inside the current (possibly resized) panel.
+    let rect = crate::app::fit_texture(rect, [16, 9]);
     let pixel = |x: f32, y: f32| {
         let x = ((rect.left() + x) * scale) as usize;
         let y = ((rect.top() + y) * scale) as usize;
@@ -501,10 +508,6 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
             .unwrap_or(egui::Color32::BLACK)
     };
     let (width, height) = (rect.width(), rect.height());
-    // Fixtures are 16:9. Locate the picture within the letterboxed preview
-    // before sampling the upper and lower regions for orientation.
-    let video_h = height.min(width * 9.0 / 16.0);
-    let video_w = video_h * 16.0 / 9.0;
     let palette = (2..18)
         .flat_map(|x| {
             (2..18).map(move |y| pixel(width * x as f32 / 20.0, height * y as f32 / 20.0))
@@ -516,8 +519,8 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
             for y in -2..=2 {
                 sum += u32::from(
                     pixel(
-                        (width - video_w) / 2.0 + video_w * (0.1 + x as f32 * 0.02),
-                        (height - video_h) / 2.0 + video_h * (relative + y as f32 * 0.02),
+                        width * (0.1 + x as f32 * 0.02),
+                        height * (relative + y as f32 * 0.02),
                     )
                     .r(),
                 );
@@ -559,4 +562,27 @@ fn check_pixels(image: &egui::ColorImage, rect: egui::Rect, scale: f32, name: &s
         }
     }
     valid
+}
+
+/// Reproduce the Windows restore geometry from #16. The old panel-based
+/// corner samples land on padding outside the 409 × 230 picture.
+#[test]
+fn restored_hevc_frame_checks_the_picture_inside_the_retained_texture() {
+    let panel = egui::Rect::from_min_size(egui::pos2(199., 67.), egui::vec2(783., 302.));
+    let texture = crate::app::fit_texture(panel, [409, 302]);
+    let mut image = egui::ColorImage::filled([990, 620], egui::Color32::BLACK);
+    for y in 103..333 {
+        for x in 386..795 {
+            image[(x, y)] = egui::Color32::from_rgb(if y > 218 { 70 } else { 0 }, x as u8, y as u8);
+        }
+    }
+    let check = |image: &egui::ColorImage| check_pixels(image, texture, 1., "test-retained");
+    assert!(check(&image));
+    assert!(!check_pixels(&image, panel, 1., "test-unfitted"));
+    for pixel in image.pixels_mut().iter_mut() {
+        *pixel = egui::Color32::from_rgb(70 - pixel.r(), pixel.g(), pixel.b());
+    }
+    assert!(!check(&image));
+    image.pixels_mut().fill(egui::Color32::BLACK);
+    assert!(!check(&image));
 }

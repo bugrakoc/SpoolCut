@@ -37,10 +37,20 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   **Help → System Information** for **Virtual machine (QEMU/KVM)**.
   Confirm preview still defaults to software and the report exposes no
   raw hardware identifiers.
-- [ ] **Media bin scrollbar.** Import a file with a long name, then narrow
-  the bin until the horizontal scrollbar appears. Scroll far enough to
-  read the complete filename and codec/FPS line. Widen the bin or remove
-  the long row and check that the scrollbar disappears when all text fits.
+- [ ] **Wrapped media bin filenames.** Narrow the bin until a long filename
+  wraps. Select and deselect the row. Check that all lines stay readable,
+  the diamond clears the text and the row height stays fixed. Widen the bin
+  and repeat with a single line.
+- [ ] **Marker labels.** Put a long label before another marker. Zoom out
+  and pan across both. Labels must stay clear of their neighbors and the
+  time scale. Zoom back in and confirm the full stored names are unchanged.
+- [ ] **Windows EOF preview.** Repeat [#16](https://github.com/bugrakoc/SpoolCut/issues/16)
+  with software rendering. Check the restored HEVC picture and confirm the
+  smoke log reaches source-only EOF and `smoke_pass`.
+- [ ] **Windows mapped output.** Repeat [#17](https://github.com/bugrakoc/SpoolCut/issues/17)
+  on VirtIO and NTFS with local inputs. Verify CLI and queued MKV outputs,
+  packet hashes and staging cleanup. Create a sentinel after preflight and
+  confirm it survives the queued export attempt.
 - [ ] **Trim at a fixed zoom.** On a multi-clip timeline, shorten a clip
   at a safe cut and extend it again. Repeat on both edges and at a zoomed
   and panned position. The time ruler must keep the same pixels per second.
