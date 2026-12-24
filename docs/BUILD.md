@@ -5,7 +5,7 @@ Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.10.0 roadmap](../ROADMAP.md#0100--media-management)
+See the [0.11.0 roadmap](../ROADMAP.md#0110--project-management-and-reliability)
 for qualification progress.
 
 ```sh
@@ -72,8 +72,8 @@ Run `target/release/spoolcut` from a source build, the AppImage with
 
 ```sh
 spoolcut inspect source.mp4
-spoolcut plan project.spoolcut.json
-spoolcut export project.spoolcut.json output.mkv
+spoolcut plan project.spoolcut
+spoolcut export project.spoolcut output.mkv
 ```
 
 Press Ctrl+C to cancel. Set `SPOOLCUT_FFMPEG` or `SPOOLCUT_FFPROBE` to

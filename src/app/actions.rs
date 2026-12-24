@@ -29,7 +29,7 @@ impl SavedProject {
         }
     }
 
-    fn matches(&self, edit: &Edit) -> bool {
+    pub(super) fn matches(&self, edit: &Edit) -> bool {
         self.markers == edit.sequence.markers
             && self.clips == edit.sequence.clips
             && self.rate == edit.sequence.manual_rate
@@ -127,7 +127,7 @@ impl Editor {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.discard
             && !self.diagnostics
-            && (self.dialog_active() || !self.saved.matches(&self.session.edit))
+            && (self.dialog_active() || self.dirty())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.dialog_active() {

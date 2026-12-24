@@ -3,6 +3,7 @@
 mod actions;
 mod management;
 mod productivity;
+mod projects;
 mod reveal;
 use actions::{SavedProject, button};
 mod export_settings;
@@ -188,6 +189,7 @@ pub fn run(run: Run, gui: Gui, mode: Mode) -> eframe::Result {
             );
             if !diagnostic && let Some(storage) = cc.storage {
                 editor.tools.restore(storage);
+                editor.projects.load_recent(storage);
                 editor.timeline.animations =
                     storage.get_string("timeline_animations").as_deref() != Some("false");
                 editor.timeline.thumbnails =
@@ -219,6 +221,7 @@ enum Dialog {
     Find,
     Import,
     Open,
+    Locate(PathBuf),
     SaveAs,
     SaveCopy,
     Relink(String),
@@ -229,7 +232,7 @@ enum Response {
     Matches(Vec<management::Replacement>, Vec<String>),
     Batch(Vec<(String, PathBuf, Source)>),
     Imported(Vec<Result<Source>>),
-    Opened(Box<Edit>, PathBuf),
+    Opened(Box<Edit>, projects::Origin, u64),
     Saved(PathBuf, bool, SavedProject),
     Relinked(String, Source),
     Message(String),
@@ -268,6 +271,7 @@ pub struct Editor {
     info: bool,
     removal: Option<actions::Removal>,
     saved: SavedProject,
+    projects: projects::Projects,
     closing: bool,
     discard: bool,
     rate_change: Option<RateChange>,
@@ -320,6 +324,7 @@ impl Editor {
             management: Default::default(),
             removal: None,
             saved: SavedProject::default(),
+            projects: projects::Projects::new(diagnostics),
             closing: false,
             discard: false,
             rate_change: None,
@@ -448,20 +453,35 @@ impl Editor {
                     self.open_export_settings();
                 }
             }
-            Ok(Response::Opened(edit, path)) => {
+            Ok(Response::Opened(edit, origin, revision)) => {
+                if revision != self.session.revision {
+                    self.session.status = "Project changed while opening. Please try again.".into();
+                    return;
+                }
+                self.projects.install(origin, &mut self.project_path);
+
                 self.management.matches.clear();
                 self.management.inspector = None;
-                self.project_path = Some(path);
                 self.timeline.cancel();
                 egui::DragAndDrop::clear_payload(&self.ctx);
-                self.session.status = "Project opened".into();
+                self.session.status = if self.projects.restored {
+                    "Recovered unsaved copy. Use Save As to keep it."
+                } else {
+                    "Project opened"
+                }
+                .into();
                 self.session.replace(&self.preview.player, *edit);
                 self.saved = SavedProject::capture(&self.session.edit);
                 self.timeline.fit();
             }
             Ok(Response::Saved(path, remember, saved)) => {
                 self.session.status = format!("Saved {}", path.display());
-                if remember || self.project_path.is_none() {
+                self.projects.remember(&path);
+                if remember || (self.project_path.is_none() && !self.projects.restored) {
+                    self.projects.restored = false;
+                    if saved.matches(&self.session.edit) {
+                        self.projects.clear_snapshot();
+                    }
                     self.project_path = Some(path);
                     self.saved = saved;
                 }
@@ -542,13 +562,9 @@ impl Editor {
         }
     }
 
-    /// Treats a single JSON path as a project; other paths are media imports.
+    /// Accept native projects and legacy JSON alongside media imports.
     pub fn import(&mut self, paths: Vec<PathBuf>) {
-        if paths.len() == 1
-            && paths[0]
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        {
+        if paths.len() == 1 && project::is_project(&paths[0]) {
             self.open(paths.into_iter().next().unwrap());
             return;
         }
@@ -569,10 +585,7 @@ impl Editor {
     }
 
     pub fn open(&mut self, path: PathBuf) {
-        self.start_task("Opening project…", false, move |cancel| {
-            let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-            project::open(&path, cancel).map(|edit| Response::Opened(Box::new(edit), path))
-        });
+        self.request_open(projects::Origin::File(path, None));
     }
 
     /// Copies only sources and the sequence for save/export; no undo history
@@ -593,7 +606,9 @@ impl Editor {
             Dialog::Find => self.find_missing(path),
             Dialog::Folder | Dialog::Import => self.import_media(paths, false),
             Dialog::Open => self.open(path),
+            Dialog::Locate(old) => self.request_open(projects::Origin::File(path, Some(old))),
             Dialog::SaveAs | Dialog::SaveCopy => {
+                let path = project::save_name(path);
                 let activate = matches!(dialog, Dialog::SaveAs);
                 let edit = self.snapshot();
                 self.start_task("Saving project…", false, move |_| {
@@ -626,7 +641,7 @@ impl Editor {
     fn dialog(&mut self, dialog: Dialog) {
         self.start_task("Waiting for file dialog…", true, move |_| {
             let media = || rfd::FileDialog::new().add_filter("Video", &["mp4", "mov", "mkv"]);
-            let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["json"]);
+            let project = || rfd::FileDialog::new().add_filter("SpoolCut project", &["spoolcut"]);
             let paths = match dialog {
                 Dialog::Folder | Dialog::Find => {
                     rfd::FileDialog::new().pick_folder().into_iter().collect()
@@ -635,7 +650,8 @@ impl Editor {
                     .set_title("Import Media")
                     .pick_files()
                     .unwrap_or_default(),
-                Dialog::Open => project()
+                Dialog::Open | Dialog::Locate(_) => project()
+                    .add_filter("Legacy JSON project", &["json"])
                     .set_title("Open Project")
                     .pick_file()
                     .into_iter()
@@ -646,7 +662,7 @@ impl Editor {
                     } else {
                         "Save Project Copy"
                     })
-                    .set_file_name("Untitled.spoolcut.json")
+                    .set_file_name("Untitled.spoolcut")
                     .save_file()
                     .into_iter()
                     .collect(),
@@ -776,7 +792,8 @@ impl Editor {
     }
 
     fn dialog_active(&self) -> bool {
-        self.tools.settings
+        self.projects.modal()
+            || self.tools.settings
             || self.removal.is_some()
             || self.closing
             || self.rate_change.is_some()
@@ -957,6 +974,7 @@ impl Editor {
                         self.dialog(action);
                     }
                 }
+                self.project_menu(ui);
                 ui.menu_button("Import order", |ui| {
                     ui.radio_value(&mut self.management.descending, false, "Filename A–Z");
                     ui.radio_value(&mut self.management.descending, true, "Filename Z–A");
@@ -978,6 +996,7 @@ impl Editor {
                 }
             });
             ui.menu_button("Edit", |ui| {
+                self.history_menu(ui);
                 if ui.button("Undo").clicked() {
                     self.undo(false);
                     ui.close();
@@ -1358,6 +1377,10 @@ impl Editor {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            if let Some(error) = &self.projects.error {
+                ui.colored_label(ui.visuals().warn_fg_color, "Recovery warning")
+                    .on_hover_text(error);
+            }
             if let Some(task) = &self.task {
                 ui.spinner();
                 if !task.dialog && ui.button("Cancel").clicked() {
@@ -1390,6 +1413,7 @@ impl eframe::App for Editor {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if !self.diagnostics {
             self.tools.save(storage);
+            self.projects.save_recent(storage);
             storage.set_string("timeline_waveforms", self.timeline.waveforms.to_string());
             storage.set_string("markers_visible", self.tools.markers.to_string());
             storage.set_string("timeline_animations", self.timeline.animations.to_string());
@@ -1405,6 +1429,7 @@ impl eframe::App for Editor {
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
         self.guard_close(ctx);
+        self.autosave(ctx);
         #[cfg(target_os = "linux")]
         if let Some(result) = self
             .wayland_drop
@@ -1415,7 +1440,7 @@ impl eframe::App for Editor {
             // needs dispatch even when a drag generates no winit events.
             ctx.request_repaint_after(Duration::from_millis(125));
             match result {
-                Ok(paths) if !self.dialog_active() => self.import_media(paths, true),
+                Ok(paths) if !self.dialog_active() => self.drop_paths(paths),
                 Ok(_) => {}
                 Err(error) => self.session.status = error,
             }
@@ -1432,7 +1457,9 @@ impl eframe::App for Editor {
             }
             ctx.request_repaint_after(self.next_source_check.saturating_duration_since(now));
         }
-        if let Some(paths) = self.project_import.take() {
+        if !self.projects.modal()
+            && let Some(paths) = self.project_import.take()
+        {
             self.import(paths);
         }
         self.session.tick(
@@ -1451,6 +1478,7 @@ impl eframe::App for Editor {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
         let ctx = ui.ctx().clone();
+        self.project_dialogs(&ctx);
         self.confirm_close(&ctx);
         self.shortcuts(&ctx);
         let dropped = ctx.input(|i| {
@@ -1461,7 +1489,7 @@ impl eframe::App for Editor {
                 .collect::<Vec<_>>()
         });
         if !self.dialog_active() {
-            self.import_media(dropped, true);
+            self.drop_paths(dropped);
         }
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -1566,6 +1594,10 @@ impl eframe::App for Editor {
     // Join thumbnail and media work before GL teardown; native dialogs
     // may remain blocked, so do not synchronously join a picker on exit.
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.projects.finish_write();
+        if self.discard || !self.dirty() {
+            self.projects.clear_snapshot();
+        }
         self.timeline.shutdown();
         #[cfg(target_os = "linux")]
         drop(self.wayland_drop.take());

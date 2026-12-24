@@ -3,9 +3,9 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. The maintainer approved 0.10.0-rc.2 for publication as
-  [SpoolCut 0.10.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.10.0).
-  See the [stable release notes](docs/RELEASE_NOTES_0.10.0.md) for
+  roadmap. The maintainer approved 0.11.0-rc.1 for publication as
+  [SpoolCut 0.11.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0).
+  See the [stable release notes](docs/RELEASE_NOTES_0.11.0.md) for
   qualification evidence and coverage limits.
 - `main` is the canonical Rust development branch. Base feature and fix
   branches on `main` and target it for integration; use

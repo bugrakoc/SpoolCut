@@ -1092,7 +1092,9 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## 0.11.0 — Project management and reliability
 
-- [ ] Adopt `*.spoolcut` as the default project filename extension instead
+**Approved for [stable publication](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0) on 2026-12-24.** See the [release notes](docs/RELEASE_NOTES_0.11.0.md) and [Windows qualification report](docs/0.11.0-rc.1-WINDOWS-QUALIFICATION.md) for coverage and remaining gaps.
+
+- [x] Adopt `*.spoolcut` as the default project filename extension instead
   of `*.spoolcut.json`, allowing a dedicated application file association.
   Keep the existing JSON serialization and schema unchanged. Update project
   Open/Save As filters, default naming and extension handling; retain loading
@@ -1100,17 +1102,17 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
   Verify GUI and CLI project loading/saving on Linux and Windows, including
   backward compatibility and preservation of exact cuts and timeline timing.
   OS-level file association registration is outside this extension-only task.
-- [ ] Add periodic autosave to separate recovery files, using safe atomic
+- [x] Add periodic autosave to separate recovery files, using safe atomic
   writes and bounded recovery retention. Include unsaved new projects.
-- [ ] Add crash recovery with explicit restore/discard choices; never
+- [x] Add crash recovery with explicit restore/discard choices; never
   silently overwrite the user's manually saved project. Handle corrupted
   or incomplete recovery records and missing sources safely.
-- [ ] Add recent projects with convenient reopening and handling of
+- [x] Add recent projects with convenient reopening and handling of
   missing or moved project files.
-- [ ] Add compact visual undo history via a popover or collapsible panel.
+- [x] Add compact visual undo history via a popover or collapsible panel.
   Allow navigation to retained history states with consistent undo/redo
   semantics and minimal permanent UI space.
-- [ ] Qualify interrupted writes, simulated crashes, recovery selection,
+- [x] Qualify interrupted writes, simulated crashes, recovery selection,
   backward-compatible project loading, history navigation, and
   preservation of exact source cuts and timeline timing.
 
@@ -1152,6 +1154,23 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
   report accuracy. Reuse the full lossless export regression suites.
 
 ## Before 1.0 — broader validation and stability
+
+### Timeline readability
+
+- [ ] Format timeline ruler time labels as elapsed time with hundredths:
+  `0:00.00` through `59:59.99`, then `1:00:00.00` and onward for
+  positions at or beyond one hour. Use `M:SS.hh` below one hour and
+  `H:MM:SS.hh` thereafter, based on each label's position rather than
+  total timeline duration. Preserve exact internal timing and cut semantics.
+  Verify minute/hour rollover and long timelines at different zoom levels.
+- [ ] Hide the entire timeline keyframe-marker layer when zoomed out far
+  enough that keyframe markers become too densely spaced to be useful,
+  instead of selectively omitting individual markers. Restore the layer
+  automatically when zooming back in to a readable scale. Use a consistent
+  screen-space readability threshold; preserve keyframe navigation,
+  snapping, validated cut points and other timeline markers. Verify zoom
+  transitions and dense/irregular keyframe spacing on Linux and Windows.
+
 
 - [ ] Expand community hardware, graphics driver and real-footage coverage;
   test physical Windows 11 OpenGL, mixed-DPI displays, removable media

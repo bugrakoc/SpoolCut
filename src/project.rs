@@ -12,6 +12,7 @@ use crate::{
     timing::Time,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     io::Write,
@@ -21,6 +22,20 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+/// Recognize desktop project arguments, including older JSON filenames.
+pub fn is_project(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("spoolcut") || ext.eq_ignore_ascii_case("json"))
+}
+
+/// Preserve explicit legacy filenames and dotted project titles.
+pub fn save_name(mut path: PathBuf) -> PathBuf {
+    if !is_project(&path) {
+        path.as_mut_os_string().push(".spoolcut");
+    }
+    path
+}
 
 /// On-disk schema, kept separate from runtime media and undo history.
 #[derive(Deserialize, Serialize)]
@@ -94,7 +109,7 @@ struct Entry {
     in_pts: i64,
     out_pts: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    // Read only for legacy projects; new files store a timeline rate instead.
+    // Legacy imports and their private snapshots retain per-clip speeds.
     speed_percent: Option<u16>,
 }
 
@@ -117,6 +132,48 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let data = std::fs::read(&path).map_err(|error| error.to_string())?;
     let project: Document = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
+    decode(&path, project, cli, cancel)
+}
+
+/// Separate envelope for private snapshots. The title is display-only and
+/// cannot supply a destination for Save. The digest detects accidental
+/// corruption of cuts or paths even when the JSON still parses.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recovery {
+    title: String,
+    document: String,
+    digest: Vec<u8>,
+}
+
+fn recovery(path: &Path) -> Result<(String, Document)> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let record: Recovery = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    if Sha256::digest(record.document.as_bytes()).to_vec() != record.digest {
+        return Err("Recovery checksum mismatch".into());
+    }
+    let document = serde_json::from_str(&record.document).map_err(|e| e.to_string())?;
+    Ok((record.title, document))
+}
+
+/// Summarize a complete snapshot without probing its media.
+pub fn recovery_description(path: &Path) -> Result<String> {
+    let (title, doc) = recovery(path)?;
+    Ok(format!(
+        "{title} · {} clips · {} sources",
+        doc.clips.len(),
+        doc.sources.len()
+    ))
+}
+
+/// Reuse project validation and missing-media handling after verifying integrity.
+pub fn restore(path: &Path, cancel: &AtomicBool) -> Result<Edit> {
+    let (_, document) = recovery(path)?;
+    decode(path, document, false, cancel)
+}
+
+/// Interpret relative sources against the file that actually contained them.
+fn decode(path: &Path, project: Document, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
     let explicit_fps = project.timeline_fps.is_some();
     // A recovery record must refer to a declared source, never create a new
     // implicit ID that could alter the meaning of a saved cut.
@@ -256,16 +313,23 @@ fn load(path: &Path, cli: bool, cancel: &AtomicBool) -> Result<Edit> {
 
 /// Writes a new project file without replacing an existing destination.
 pub fn save(path: &Path, edit: &Edit) -> Result<()> {
-    write(path, edit, false)
+    write(path, edit, false, None)
 }
 
 /// Explicitly replaces a project file after staging the complete new document.
 pub fn replace(path: &Path, edit: &Edit) -> Result<()> {
-    write(path, edit, true)
+    write(path, edit, true, None)
 }
 
-fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
-    if edit.sequence.legacy_speeds.is_some() {
+/// Atomically replace a private snapshot. Unresolved legacy projects retain
+/// their per-clip speeds until the original media can be inspected again.
+pub fn autosave(path: &Path, edit: &Edit, title: &str) -> Result<()> {
+    write(path, edit, true, Some(title))
+}
+
+fn write(path: &Path, edit: &Edit, replace: bool, title: Option<&str>) -> Result<()> {
+    let legacy = edit.sequence.legacy_speeds.as_ref();
+    if title.is_none() && legacy.is_some() {
         return Err(
             "Relink the original sources to resolve legacy timeline rates before saving".into(),
         );
@@ -293,14 +357,14 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
             source: clip.source.clone(),
             in_pts: clip.start,
             out_pts: clip.end,
-            speed_percent: None,
+            speed_percent: legacy.and_then(|speeds| speeds.get(&clip.id).copied()),
         })
         .collect();
     let rate = edit.sequence.rate(&edit.sources);
-    if !edit.sequence.clips.is_empty() && rate.is_none() {
+    if legacy.is_none() && !edit.sequence.clips.is_empty() && rate.is_none() {
         return Err("Cannot save this project before resolving its timeline FPS".into());
     }
-    let timeline_fps = Some(FrameRate {
+    let timeline_fps = legacy.is_none().then_some(FrameRate {
         mode: if edit.sequence.manual_rate.is_some() {
             "manual"
         } else {
@@ -341,7 +405,18 @@ fn write(path: &Path, edit: &Edit, replace: bool) -> Result<()> {
         .prefix(".spoolcut-project-")
         .tempfile_in(parent)
         .map_err(|e| e.to_string())?;
-    serde_json::to_writer_pretty(&mut stage, &document).map_err(|e| e.to_string())?;
+    if let Some(title) = title {
+        let document = serde_json::to_string(&document).map_err(|e| e.to_string())?;
+        let record = Recovery {
+            title: title.to_owned(),
+            digest: Sha256::digest(document.as_bytes()).to_vec(),
+            document,
+        };
+        serde_json::to_writer(&mut stage, &record)
+    } else {
+        serde_json::to_writer_pretty(&mut stage, &document)
+    }
+    .map_err(|e| e.to_string())?;
     stage
         .write_all(b"\n")
         .and_then(|_| stage.as_file().sync_all())
@@ -630,6 +705,53 @@ mod tests {
         );
         assert!(loaded.set_rate(Some(Time::integer(241))).is_err());
         assert_eq!(loaded.sequence.markers, edit.sequence.markers);
+    }
+
+    /// Missing media must not make the loader round large integer PTS or
+    /// substitute a nominal rate when crossing the private snapshot format.
+    #[test]
+    fn recovery_preserves_exact_legacy_json_and_detects_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("source.spoolcut.json");
+        let snapshot = dir.path().join("snapshot.recovery");
+        let native = save_name(dir.path().join("copy.v2"));
+        assert!(native.ends_with("copy.v2.spoolcut"));
+        assert_eq!(save_name(original.clone()), original);
+        assert!(is_project(Path::new("TEST.SPOOLCUT")));
+        let json = r#"{"timeline_fps":{"mode":"manual","rate":"30000/1001"},"sources":{"a":"missing.mp4"},"clips":[{"source":"a","in_pts":9007199254740993,"out_pts":9007199254740994}]}"#;
+        let cancel = AtomicBool::new(false);
+        std::fs::write(&original, json).unwrap();
+        let edit = open(&original, &cancel).unwrap();
+        autosave(&snapshot, &edit, "source").unwrap();
+        let restored = restore(&snapshot, &cancel).unwrap();
+        save(&native, &restored).unwrap();
+        for path in [&native, &original] {
+            let loaded = open_for_cli(path, &cancel).unwrap();
+            assert_eq!(loaded.sequence.clips, edit.sequence.clips);
+            assert_eq!(loaded.sequence.manual_rate, Time::new(30000, 1001));
+        }
+        let payload = std::fs::read_to_string(&snapshot).unwrap();
+        std::fs::write(
+            &snapshot,
+            payload.replace("9007199254740993", "9007199254740992"),
+        )
+        .unwrap();
+        assert!(restore(&snapshot, &cancel).is_err());
+        assert_eq!(std::fs::read_to_string(original).unwrap(), json);
+    }
+
+    #[test]
+    fn legacy_speed_survives_autosave_before_relink() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("legacy.spoolcut.json");
+        let snapshot = dir.path().join("autosave");
+        let cancel = AtomicBool::new(false);
+        std::fs::write(&file,r#"{"sources":{"a":"missing.mp4"},"clips":[{"source":"a","in_pts":0,"out_pts":24,"speed_percent":50}]}"#).unwrap();
+        let edit = open(&file, &cancel).unwrap();
+        autosave(&snapshot, &edit, "legacy").unwrap();
+        let copy = restore(&snapshot, &cancel).unwrap();
+        assert_eq!(copy.sequence.legacy_speeds, edit.sequence.legacy_speeds);
+        assert!(save(&dir.path().join("manual.spoolcut"), &copy).is_err());
     }
 
     // PTS values above the exact integer range of f64 must round-trip unchanged.
