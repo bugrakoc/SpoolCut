@@ -1092,6 +1092,8 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## 0.11.0 — Project management and reliability
 
+**Status: rc.1 Windows delta qualification passed for exercised paths (2026-12-19); release qualification remains open.** See the [Windows qualification report](docs/0.11.0-rc.1-WINDOWS-QUALIFICATION.md) for candidate `2538eda22d8975f37383bdc847790417e3f400f7`, package hashes and evidence. Native/legacy project loading and saving, autosave, forced-termination recovery, original-file protection, recent projects, history navigation and targeted lossless export regression passed. No confirmed new release-blocking defect was found. Native ten-slot saturation, corrupted recovery UI, retention limits, source-removal/history variants, project drag-and-drop and genuine OS power loss remain unverified on Windows. The existing long marker-label overlap is outside the delta. Do not interpret this as exhaustive qualification or release approval.
+
 - [ ] Adopt `*.spoolcut` as the default project filename extension instead
   of `*.spoolcut.json`, allowing a dedicated application file association.
   Keep the existing JSON serialization and schema unchanged. Update project
