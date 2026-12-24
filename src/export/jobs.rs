@@ -430,7 +430,10 @@ mod tests {
         let mut later = prepare(Scope::Timeline).unwrap();
         later[0].available = later[0].estimate.peak();
         assert!(later[0].check_waiting(jobs.iter()).is_err());
-        assert_eq!(jobs[0].target(), dir.path().join("out-001.mkv"));
+        assert_eq!(
+            jobs[0].target(),
+            dir.path().canonicalize().unwrap().join("out-001.mkv")
+        );
         assert_eq!(jobs[1].edit.sequence.clips[0], edit.sequence.clips[1]);
         assert!(jobs[0].run(&AtomicBool::new(true)).is_err());
         assert!(!jobs[0].target().exists());
