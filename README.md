@@ -8,11 +8,12 @@ It copies audio by default and offers explicit audio encoding for speed changes.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-**Latest stable release: [SpoolCut 0.10.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.10.0)**.
+**Latest stable release: [SpoolCut 0.11.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
 ## Features
 
+- Automatic recovery snapshots for unsaved work, recent projects and a navigable undo history.
 - Magnetic timeline: drag clips to insert or reorder them, ripple-trim
   clip edges, snap to safe cut boundaries and see live displacement.
   The timeline stays gapless; Escape cancels a gesture and completed
@@ -38,7 +39,7 @@ Available for Linux x86-64 and Windows 11 x86-64.
 - Independent staged-output verification and safe rejection of unsupported
   media or timing combinations.
 
-See the [0.10.0 release notes](docs/RELEASE_NOTES_0.10.0.md) for changes,
+See the [0.11.0 release notes](docs/RELEASE_NOTES_0.11.0.md) for changes,
 qualification evidence and known limitations, and the
 [project roadmap](ROADMAP.md) for future development.
 
@@ -49,21 +50,21 @@ qualification evidence and known limitations, and the
 
 ## Download and run
 
-| Platform | SpoolCut 0.10.0 | SHA-256 checksum |
+| Platform | SpoolCut 0.11.0 | SHA-256 checksum |
 | --- | --- | --- |
-| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Linux-x86_64.AppImage.sha256) |
-| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.10.0/SpoolCut-0.10.0-Windows-x86_64.zip.sha256) |
+| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Linux-x86_64.AppImage.sha256) |
+| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Windows-x86_64.zip.sha256) |
 
 Both packages include libmpv, FFmpeg and FFprobe. Matching source archives
 and their checksums are available on the
-[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.10.0).
+[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0).
 For future versions, see the [latest release](https://github.com/bugrakoc/SpoolCut/releases/latest).
 
 **Linux:** Make the downloaded AppImage executable and launch it:
 
 ```sh
-chmod +x SpoolCut-0.10.0-Linux-x86_64.AppImage
-./SpoolCut-0.10.0-Linux-x86_64.AppImage
+chmod +x SpoolCut-0.11.0-Linux-x86_64.AppImage
+./SpoolCut-0.11.0-Linux-x86_64.AppImage
 ```
 
 If FUSE is unavailable, launch with `--appimage-extract-and-run`.
@@ -80,8 +81,8 @@ fall back to bundled Mesa if system OpenGL is unsupported. To select
 software video preview on Linux, run the AppImage as follows.
 
 ```sh
-# Replace 0.10.0 with the version of the downloaded AppImage.
-SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.10.0-Linux-x86_64.AppImage
+# Replace 0.11.0 with the version of the downloaded AppImage.
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.11.0-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
@@ -238,7 +239,7 @@ SpoolCut verifies sample bytes and does not stretch or fit replacement audio.
 Allow extra temporary disk space for uncompressed audio.
 
 
-### Project management in 0.11.0-rc.1
+### Project management in 0.11.0
 
 New projects use `.spoolcut` with the existing JSON schema. Open also accepts
 legacy `.spoolcut.json` files. **Save** keeps the associated filename.
@@ -274,7 +275,7 @@ stalled on the tested 4K HEVC footage. Windows VM qualification covered media ma
 physical audio and real-camera 240 fps export remain incompletely verified. Legacy GPU,
 broad real-camera VFR and mixed-DPI coverage also remain limited.
 See the [compatibility matrix](docs/COMPATIBILITY.md) and
-[release notes](docs/RELEASE_NOTES_0.10.0.md) for details.
+[release notes](docs/RELEASE_NOTES_0.11.0.md) for details.
 
 ## Command line
 

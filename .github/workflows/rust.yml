@@ -316,9 +316,9 @@ jobs:
           if-no-files-found: error
 
   # One-time maintainer-approved stable publication. Never publish RCs or
-  # unrelated pushes; this job runs only for the explicit 0.10.0 merge.
-  publish_0100:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release SpoolCut 0.10.0')
+  # unrelated pushes; this job runs only for the explicit 0.11.0 merge.
+  publish_0110:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release SpoolCut 0.11.0')
     needs: [linux, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -329,7 +329,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: SpoolCut-0.10.0-*
+          pattern: SpoolCut-0.11.0-*
           path: release-artifacts
       - name: Verify and publish all matching release assets
         env:
@@ -337,13 +337,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')" = "0.10.0"
+          test "$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')" = "0.11.0"
           mkdir publish
-          for file in SpoolCut-0.10.0-Linux-x86_64.AppImage SpoolCut-0.10.0-Windows-x86_64.zip SpoolCut-0.10.0-Linux-sources.tar.zst SpoolCut-0.10.0-Windows-sources.tar.zst; do
+          for file in SpoolCut-0.11.0-Linux-x86_64.AppImage SpoolCut-0.11.0-Windows-x86_64.zip SpoolCut-0.11.0-Linux-sources.tar.zst SpoolCut-0.11.0-Windows-sources.tar.zst; do
             mapfile -t matches < <(find release-artifacts -type f -name "$file")
             test "${#matches[@]}" -eq 1
             cp "${matches[0]}" "publish/$file"
             cp "${matches[0]}.sha256" "publish/$file.sha256"
           done
           (cd publish && sha256sum -c *.sha256)
-          gh release create v0.10.0 --target "$GITHUB_SHA" --title "SpoolCut 0.10.0" --latest --notes-file docs/RELEASE_NOTES_0.10.0.md publish/*
+          gh release create v0.11.0 --target "$GITHUB_SHA" --title "SpoolCut 0.11.0" --latest --notes-file docs/RELEASE_NOTES_0.11.0.md publish/*

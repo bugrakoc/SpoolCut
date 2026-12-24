@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 — 2026-12-24
+
+- New projects use `.spoolcut`. Existing `.spoolcut.json` files still open and save under their original names.
+- Recover unsaved work from separate snapshots, including untitled projects.
+- Reopen recent projects, locate moved files and navigate undo history.
+
+See the [stable release notes](docs/RELEASE_NOTES_0.11.0.md).
+
 ## 0.10.0 — 2026-12-17
 
 - Ordered multi-file and recursive folder import, cancellation and per-file diagnostics.
