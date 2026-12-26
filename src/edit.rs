@@ -461,6 +461,8 @@ struct History {
 /// history. Media inspection is shared rather than duplicated per snapshot.
 #[derive(Default)]
 pub struct Edit {
+    /// Exact timeline cursor carried by project snapshots, outside undo history.
+    pub saved_playhead: Option<Time>,
     pub sources: BTreeMap<String, Source>,
     pub sequence: Sequence,
     pub clipboard: Option<Vec<Clip>>,

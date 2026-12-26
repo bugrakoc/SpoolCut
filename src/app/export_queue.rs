@@ -8,10 +8,25 @@ pub(super) struct Queue {
     pub open: bool,
     pending: VecDeque<Arc<export::Job>>,
     remaining: usize,
+    total: usize,
+    published: usize,
+    processed: usize,
     reports: Vec<String>,
 }
 
 impl Queue {
+    pub fn count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Track processed files separately from verified publications.
+    fn begin(&mut self, total: usize) {
+        self.total = total;
+        self.remaining = total;
+        self.published = 0;
+        self.processed = 0;
+    }
+
     pub fn running(&self) -> bool {
         self.remaining > 0
     }
@@ -20,7 +35,7 @@ impl Queue {
         if wait {
             self.pending.extend(jobs.into_iter().map(Arc::new));
         } else {
-            self.remaining = jobs.len();
+            self.begin(jobs.len());
             for job in jobs.into_iter().rev() {
                 self.pending.push_front(Arc::new(job));
             }
@@ -30,11 +45,32 @@ impl Queue {
 
     /// Avoid accidental reuse of a waiting destination. Publication still
     /// enforces filesystem alias and race safety.
-    pub fn check(&self, jobs: Vec<export::Job>) -> Result<Vec<export::Job>> {
+    pub fn check(
+        &self,
+        jobs: Vec<export::Job>,
+        editing: Option<usize>,
+    ) -> Result<Vec<export::Job>> {
+        if let Some(index) = editing
+            && (jobs.len() != 1 || index >= self.pending.len())
+        {
+            return Err("Select one pending output to edit".into());
+        }
         for job in &jobs {
-            job.check_waiting(self.pending.iter().map(Arc::as_ref))?;
+            job.check_waiting(
+                self.pending
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| Some(*i) != editing)
+                    .map(|(_, job)| job.as_ref()),
+            )?;
         }
         Ok(jobs)
+    }
+
+    /// Commit one validated replacement in place, preserving queue order.
+    pub fn replace(&mut self, index: usize, job: export::Job) {
+        self.pending[index] = Arc::new(job);
+        self.open = true;
     }
 
     /// Failures advance to the next independent job. Cancellation pauses
@@ -42,8 +78,12 @@ impl Queue {
     pub fn finish(&mut self, result: Result<export::Export>, cancelled: bool) -> String {
         let job = self.pending.pop_front().expect("running queue has a head");
         self.remaining = if cancelled { 0 } else { self.remaining - 1 };
+        self.processed += 1;
         let (message, report) = match result {
-            Ok(done) => (done.message, done.report),
+            Ok(done) => {
+                self.published += 1;
+                (done.message, done.report)
+            }
             Err(e) => {
                 let message = format!("{} — {e}", job.target().display());
                 (
@@ -104,16 +144,41 @@ impl Editor {
             ui.set_width(540_f32.min(ctx.content_rect().width() - 40.));
             ui.heading("Export queue and reports");
             ui.small("This session only. Close to open another project or add jobs.");
+            if running {
+                let processed = self.queue.processed;
+                ui.add(
+                    egui::ProgressBar::new(processed as f32 / self.queue.total as f32).text(
+                        format!(
+                            "{processed} of {} processed · {} published · {} failed",
+                            self.queue.total,
+                            self.queue.published,
+                            processed - self.queue.published
+                        ),
+                    ),
+                );
+            }
+            if !running && self.queue.total > 0 {
+                ui.label(format!(
+                    "Last run · {} of {} processed · {} published",
+                    self.queue.processed, self.queue.total, self.queue.published
+                ));
+            }
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 190.).max(90.))
                 .show(ui, |ui| {
                     let mut remove = None;
+                    let mut edit = None;
                     for (i, job) in self.queue.pending.iter().enumerate() {
                         ui.horizontal(|ui| {
                             if running && i == 0 {
                                 ui.spinner();
-                            } else if !running && ui.button("Remove").clicked() {
-                                remove = Some(i);
+                            } else if !running && !self.busy() {
+                                if ui.button("Edit").clicked() {
+                                    edit = Some(i);
+                                }
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(i);
+                                }
                             }
                             ui.add(
                                 egui::Label::new(format!(
@@ -125,7 +190,10 @@ impl Editor {
                             );
                         });
                     }
-                    if let Some(i) = remove {
+                    if let Some(i) = edit {
+                        self.queue.open = false;
+                        self.refresh_export(ExportSettings::queued(i, &self.queue.pending[i]));
+                    } else if let Some(i) = remove {
                         self.queue.pending.remove(i);
                     }
                     for report in self.queue.reports.iter().rev() {
@@ -148,7 +216,7 @@ impl Editor {
                         )
                         .clicked()
                     {
-                        self.queue.remaining = self.queue.pending.len();
+                        self.queue.begin(self.queue.pending.len());
                         ctx.request_repaint();
                     }
                     if ui
@@ -211,10 +279,25 @@ mod tests {
         };
         let mut queue = Queue::default();
         queue.add(prepare("a.mp4"), true);
-        assert!(queue.check(prepare("a.mp4")).is_err());
+        assert!(queue.check(prepare("a.mp4"), None).is_err());
         queue.add(prepare("b.mp4"), true);
         queue.add(prepare("c.mp4"), true);
-        queue.remaining = queue.pending.len();
+        // Editing may reuse its own destination, never a sibling's.
+        let original = queue.pending[1].clone();
+        let draft = ExportSettings::queued(1, &original);
+        assert!(Arc::ptr_eq(&draft.edit, &original.settings_snapshot().0));
+        assert_eq!(draft.path, original.target().to_str().unwrap());
+        drop(draft);
+        assert!(Arc::ptr_eq(&queue.pending[1], &original));
+        assert!(queue.check(prepare("a.mp4"), Some(1)).is_err());
+        let replacement = queue
+            .check(prepare("b.mp4"), Some(1))
+            .unwrap()
+            .pop()
+            .unwrap();
+        queue.replace(1, replacement);
+        assert_eq!(queue.count(), 3);
+        queue.begin(queue.count());
         let first = dir.path().join("a.mp4");
         std::fs::write(&first, b"keep").unwrap();
         let result = queue.pending[0].run(&cancel);
@@ -227,12 +310,15 @@ mod tests {
         queue.finish(result, true);
         assert_eq!(queue.remaining, 0);
         assert!(!dir.path().join("b.mp4").exists());
-        queue.remaining = queue.pending.len();
+        assert_eq!(queue.processed, 2);
+        assert_eq!(queue.published, 0);
+        queue.begin(queue.count());
         let result = queue.pending[0].run(&cancel);
         assert!(result.is_ok());
         queue.finish(result, false);
         assert!(dir.path().join("c.mp4").exists());
         assert!(queue.pending.is_empty());
+        assert_eq!(queue.published, 1);
         assert_eq!(queue.reports.len(), 3);
     }
 }

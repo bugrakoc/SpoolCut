@@ -177,7 +177,10 @@ impl Session {
         match self.edit.sequence.spans(&self.edit.sources) {
             Ok(spans) => {
                 self.spans = spans;
-                if self.spans.is_empty() {
+                if let Some(time) = self.edit.saved_playhead.take() {
+                    // Restore even between frames, decoding the nearest picture.
+                    self.seek_inner(player, time, false, true);
+                } else if self.spans.is_empty() {
                     self.position = Time::ZERO;
                 } else {
                     self.seek(player, self.position, false);
@@ -935,7 +938,10 @@ mod tests {
         edit.insert(&second, 1).unwrap();
         let cuts = edit.sequence.clips.clone();
         let mut session = Session::default();
+        edit.saved_playhead = Time::new(1001, 30000);
         session.replace(&player, edit);
+        assert_eq!(Some(session.position), Time::new(1001, 30000));
+        assert_eq!(session.edit.sequence.clips, cuts);
         // Exercise marker navigation on the same native client as playback.
         // The desktop owns one libmpv instance. Avoid concurrent native
         // initialization and DLL teardown across independent test threads.
@@ -970,6 +976,14 @@ mod tests {
         session.changed(&player, result);
         session.toggle(&player);
         assert!(session.playing);
+        assert_eq!(session.edit.sequence.clips, cuts);
+
+        // Check endpoint clamping last. Replacing an in-flight preview
+        // queues its successor until the native client drains the load.
+        let mut edit = std::mem::take(&mut session.edit);
+        edit.saved_playhead = Some(Time::integer(i64::MAX));
+        session.replace(&player, edit);
+        assert_eq!(session.position, session.duration());
         assert_eq!(session.edit.sequence.clips, cuts);
     }
 

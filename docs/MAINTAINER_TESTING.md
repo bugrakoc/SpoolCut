@@ -6,7 +6,28 @@ candidate revision on both. A physical Windows 11 test is also welcome.
 For each platform, record the package, renderer, version and result. See
 the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
-## Retest the export regressions first
+## Before 1.0 review
+
+- [ ] Scroll and zoom across the one-minute and one-hour boundaries. Check
+  elapsed hundredths on the ruler and compare with Export Settings.
+  With irregular GOPs, zoom out until two visible keyframe lines would be
+  under six display points apart. All keyframe lines should disappear.
+  Zoom back in and check that they return together. Check snapping, keyframe
+  jumps, trim handles and named markers at both scales.
+- [ ] Save while paused between frames at a marker, move elsewhere and reopen.
+  Compare the saved rational playhead and cuts. Also open a project from
+  0.12.0 and check that the initial cursor is at zero.
+- [ ] In Export Settings, enable MKV chapters, then switch to MOV and MP4.
+  Check that chapters clear and disable. Edit a path rapidly while validation
+  runs. A collision must block both buttons until a free name passes.
+- [ ] Queue a split batch, switch projects and open **Queue**. Check the
+  count. Edit a pending row, cancel, then edit and save. Check its original
+  clips, queue order and metadata. Try a sibling filename and verify rejection.
+  Run the queue with a late destination collision, then cancel a running job.
+  Compare processed and published counts with the files and reports. Resume
+  the unstarted jobs and check the final count.
+
+## Retest the export regressions
 
 - [ ] **DJI cover art and trimmed AAC.** Use the original DJI HEVC/AAC
   file with embedded cover art. Trim to the verified 4.280 s keyframe

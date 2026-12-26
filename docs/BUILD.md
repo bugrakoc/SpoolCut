@@ -50,10 +50,10 @@ incompatible remainder for further repair.
 Choose **Export…** to open Export Settings. The dialog shows the planned
 resolution, exact timeline FPS, duration and retained streams. Choose an
 available MKV, MP4 or MOV container. Enter the full destination with the
-matching extension or use **Browse…**. Select **Preflight**, review the
+matching extension or use **Browse…**. Wait for automatic validation, review the
 estimated sizes and choose **Export** or **Add to queue**. The editor
 remembers the confirmed format when it is compatible. See the
-[export guide](../README.md#export-productivity-in-0120) for
+[export guide](../README.md#export-productivity) for
 individual files, metadata, reports and queue behavior.
 
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also

@@ -42,6 +42,8 @@ pub fn save_name(mut path: PathBuf) -> PathBuf {
 #[serde(deny_unknown_fields)]
 struct Document {
     #[serde(skip_serializing_if = "Option::is_none")]
+    playhead: Option<(i64, i64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     timeline_fps: Option<FrameRate>,
     #[serde(deserialize_with = "unique_sources")]
     sources: BTreeMap<String, PathBuf>,
@@ -308,6 +310,12 @@ fn decode(path: &Path, project: Document, cli: bool, cancel: &AtomicBool) -> Res
     if cancel.load(Ordering::Relaxed) {
         return Err("Operation cancelled".into());
     }
+    // Reconstruct through Time::new so malformed denominators never enter
+    // playback. The session clamps against validated spans after relinking.
+    edit.saved_playhead = project
+        .playhead
+        .and_then(|(n, d)| Time::new(n, d))
+        .map(|t| t.max(Time::ZERO));
     Ok(edit)
 }
 
@@ -375,6 +383,7 @@ fn write(path: &Path, edit: &Edit, replace: bool, title: Option<&str>) -> Result
     });
     edit.sequence.validate_markers()?;
     let document = Document {
+        playhead: edit.saved_playhead.map(Time::parts),
         markers: edit.sequence.markers.clone(),
         timeline_fps,
         sources,
@@ -684,6 +693,7 @@ mod tests {
         let path = dir.path().join("chapter.json");
         let mut edit = Edit::default();
         edit.set_rate(Time::new(30000, 1001)).unwrap();
+        edit.saved_playhead = Time::new(1001, 30000);
         edit.set_markers(vec![crate::edit::Marker {
             name: "Ön bölüm".into(),
             position: Time::new(1001, 30000).unwrap(),
@@ -692,6 +702,7 @@ mod tests {
         .unwrap();
         save(&path, &edit).unwrap();
         let loaded = open(&path, &AtomicBool::new(false)).unwrap();
+        assert_eq!(loaded.saved_playhead, edit.saved_playhead);
         assert_eq!(loaded.sequence.markers, edit.sequence.markers);
         assert_eq!(loaded.sequence.manual_rate, Time::new(30000, 1001));
         edit.set_rate(Some(Time::integer(240))).unwrap();

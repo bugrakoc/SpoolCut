@@ -221,6 +221,21 @@ def aac_roundtrip(root, cli):
     source = root / "AAC source.mp4"
     fixture(source, "hevc", 0, 30000)
     cuts = cli_json(cli, "inspect", source)["safe_in_pts"]
+    # A first packet at zero takes the non-fragmented ISO join path.
+    # A repeated cut leaves an AAC gap at the join. The last complete
+    # packet must remain visible through the output edit list.
+    aligned = root / "zero offset.json"
+    save_project(aligned, {"a": source.name}, [clip("a", *cuts[:2])] * 2)
+    bounds = cli_json(cli, "plan", aligned)["clips"][0]["audio_packets"]
+    original = selected(packets(source, "a:0"), bounds)
+    assert Decimal(original[0]["pts_time"]) == 0
+    for extension in ("mp4", "mov"):
+        output = root / f"zero offset.{extension}"
+        run(cli, "export", aligned, output)
+        assert [p["data_hash"] for p in packets(output, "a:0")] == [
+            p["data_hash"] for p in original
+        ] * 2
+
     project = root / "two cuts.json"
     save_project(project, {"a": source.name},
                  [clip("a", *cuts[1:3]), clip("a", *cuts[2:4])])
@@ -1302,18 +1317,49 @@ def audio_modes(root, cli):
     assert not failed.exists() and not list(root.glob(".spoolcut-*"))
 
 
+def camera_aac(root, cli, source):
+    """Exercise the DJI Action 4 cover-art sample with an incomplete AAC tail."""
+    info = cli_json(cli, "inspect", source)
+    assert info["video_end_pts"] == 124000 and 107000 in info["safe_in_pts"]
+    project = root / "camera.json"
+    failed = root / "full.mp4"
+    save_project(project, {"cam": str(source)}, [clip("cam", 0, 124000)])
+    run(cli, "export", project, failed, failure="Selected audio does not cover the clip")
+    assert not failed.exists()
+
+    # The 4.280 s cut retains 200 whole AAC packets. FFmpeg 7.1.6
+    # can omit the last one from a non-fragmented ISO edit list when
+    # the concat input reports no duration for the final packet.
+    save_project(project, {"cam": str(source)}, [clip("cam", 0, 107000)] * 2)
+    video = packets(source, "v:0")[:107]
+    audio = packets(source, "a:0")[:200]
+    for extension in ("mp4", "mov", "mkv"):
+        output = root / f"camera.{extension}"
+        run(cli, "export", project, output, timeout=180)
+        for stream, expected in (("v:0", video), ("a:0", audio)):
+            actual = packets(output, stream)
+            assert [p["data_hash"] for p in actual] == [p["data_hash"] for p in expected] * 2
+            for i, packet in enumerate(actual):
+                repeat, index = divmod(i, len(expected))
+                timestamp = Decimal(expected[index]["pts_time"]) + repeat * Decimal("4.28")
+                assert abs(Decimal(packet["pts_time"]) - timestamp) <= Decimal("0.001")
+        print(f"{extension}: 214 video and 400 AAC packets verified", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("audio", "avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming"))
+    parser.add_argument("case", choices=("audio", "avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming", "camera-aac"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, help="use the Qt core helper for the AVC long-path check")
-    parser.add_argument("--camera", type=Path, help="supplied HEVC source for camera-retiming")
+    parser.add_argument("--camera", type=Path, help="supplied HEVC source for the selected camera case")
     args = parser.parse_args()
-    if args.case == "camera-retiming" and not args.camera:
-        parser.error("camera-retiming requires --camera")
+    if args.case in ("camera-retiming", "camera-aac") and not args.camera:
+        parser.error(f"{args.case} requires --camera")
     cli = args.cli.resolve()
     with tempfile.TemporaryDirectory(prefix="spoolcut-stream-copy-") as tmp:
         root = Path(tmp)
+        if args.case == "camera-aac":
+            return camera_aac(root, cli, args.camera.resolve())
         if args.case == "interrupt":
             return interrupt(root, cli)
         if args.case == "audio":

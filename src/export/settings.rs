@@ -70,7 +70,7 @@ impl Container {
             Ok(())
         } else {
             Err(format!(
-                "Use a .{} filename for this export. Choose Export to try again.",
+                "Use a .{} filename for this export.",
                 self.extension()
             ))
         }

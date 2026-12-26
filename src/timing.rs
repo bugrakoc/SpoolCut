@@ -7,6 +7,32 @@ use std::{cmp::Ordering, fmt, str::FromStr};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Time(i64, i64);
 
+/// Display elapsed hundredths without wrapping long timelines at 24 hours.
+pub fn elapsed(hundredths: u64) -> String {
+    let seconds = hundredths / 100;
+    let minutes = seconds / 60;
+    let prefix = if minutes < 60 {
+        minutes.to_string()
+    } else {
+        format!("{}:{:02}", minutes / 60, minutes % 60)
+    };
+    format!("{prefix}:{:02}.{:02}", seconds % 60, hundredths % 100)
+}
+
+#[test]
+fn elapsed_rollovers() {
+    for (ticks, label) in [
+        (0, "0:00.00"),
+        (5999, "0:59.99"),
+        (6000, "1:00.00"),
+        (359999, "59:59.99"),
+        (360000, "1:00:00.00"),
+        (36000001, "100:00:00.01"),
+    ] {
+        assert_eq!(elapsed(ticks), label);
+    }
+}
+
 impl Default for Time {
     fn default() -> Self {
         Self::ZERO

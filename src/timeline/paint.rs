@@ -64,6 +64,7 @@ struct Picture<'a> {
     bounds: Rect,
     offset: f64,
     floating: bool,
+    marks: Vec<f64>,
     tiles: Range<usize>,
 }
 
@@ -279,6 +280,7 @@ impl Timeline {
                     bounds,
                     offset: animated[0] - world[0],
                     floating: false,
+                    marks: Vec::new(),
                     tiles: 0..0,
                 });
             }
@@ -292,8 +294,30 @@ impl Timeline {
                 bounds: clip_rect(track, self.view, world),
                 offset,
                 floating: true,
+                marks: Vec::new(),
                 tiles: 0..0,
             });
+        }
+        // Decide once for the whole viewport, including adjacent clips.
+        // Stop collecting immediately on dense material at low zoom.
+        let mut previous = None;
+        for picture in &mut pictures {
+            let Some(span) = picture.span else { continue };
+            let Ok(media) = s.edit.sources[&picture.clip.source].cached_media() else {
+                continue;
+            };
+            let mut view = self.view;
+            view.scroll -= picture.offset;
+            if !collect_marks(
+                boundary_marks(&picture.clip, span, media, view),
+                &mut previous,
+                &mut picture.marks,
+            ) {
+                for picture in &mut pictures {
+                    picture.marks.clear();
+                }
+                break;
+            }
         }
         let mut tiles = Vec::new();
         if self.thumbnails {
@@ -621,10 +645,8 @@ impl Timeline {
             }
             text.text(pos, Align2::LEFT_TOP, label, font, normal);
         }
-        if let (Some(span), Ok(media)) = (span, source.cached_media()) {
-            let mut view = self.view;
-            view.scroll -= offset;
-            for x in boundary_marks(clip, span, media, view) {
+        if span.is_some() && source.cached_media().is_ok() {
+            for &x in &picture.marks {
                 let x = paint.clip_rect().left() + x as f32;
                 // A translucent light line over a dark keyline stays legible
                 // over peaks and thumbnails without hiding the waveform.
@@ -660,18 +682,7 @@ impl Timeline {
         }
     }
     pub(super) fn paint_ruler(&self, paint: &egui::Painter, rect: Rect, color: Color32) {
-        let nominal = 78.0 / self.view.scale;
-        let order = 10.0_f64.powf(nominal.log10().floor());
-        let step = [order, 2.0 * order, 5.0 * order, 10.0 * order]
-            .into_iter()
-            .find(|s| *s >= nominal)
-            .unwrap_or(10.0 * order);
-        let mut tick = (self.view.scroll / self.view.scale / step).ceil() * step;
-        loop {
-            let x = (tick * self.view.scale - self.view.scroll) as f32;
-            if x > rect.width() {
-                break;
-            }
+        for (x, hundredths) in ruler_ticks(self.view, rect.width()) {
             let x = rect.left() + x;
             paint.vline(
                 x,
@@ -681,13 +692,31 @@ impl Timeline {
             paint.text(
                 egui::pos2(x + 3.0, rect.top() + 3.0),
                 Align2::LEFT_TOP,
-                format!("{:.2}s", tick),
+                spoolcut::timing::elapsed(hundredths),
                 FontId::monospace(11.0),
                 color,
             );
-            tick += step;
         }
     }
+}
+
+/// Choose a 1/2/5 interval wide enough for hour labels. Step in integer
+/// hundredths so floating-point accumulation cannot move a rollover.
+fn ruler_ticks(view: View, width: f32) -> impl Iterator<Item = (f32, u64)> {
+    let nominal = (9600. / view.scale).max(1.);
+    let order = 10_f64.powf(nominal.log10().floor());
+    let step = [order, 2. * order, 5. * order, 10. * order]
+        .into_iter()
+        .find(|s| *s >= nominal)
+        .unwrap_or(10. * order) as u64;
+    let first = (view.scroll / view.scale * 100. / step as f64).floor() as u64;
+    (first..)
+        .map_while(move |index| {
+            let ticks = index.checked_mul(step)?;
+            let x = (ticks as f64 / 100. * view.scale - view.scroll) as f32;
+            (x <= width).then_some((x, ticks))
+        })
+        .filter(|(x, _)| *x >= 0.)
 }
 
 pub fn paint_missing(paint: &egui::Painter, rect: Rect, selected: bool) {
@@ -763,8 +792,24 @@ fn clip_rect(track: Rect, view: View, world: [f64; 2]) -> Rect {
     )
 }
 
-/// Maps verified source cut ticks through the exact retimed timeline clock
-/// and limits the number of marks at dense zoom levels.
+/// A three-point keyline needs a clear gap before the next marker.
+/// Keep the last position across clip joins to catch short trailing GOPs.
+fn collect_marks(
+    points: impl Iterator<Item = f64>,
+    previous: &mut Option<f64>,
+    marks: &mut Vec<f64>,
+) -> bool {
+    for x in points {
+        if previous.is_some_and(|last| x - last < 6.) {
+            return false;
+        }
+        marks.push(x);
+        *previous = Some(x);
+    }
+    true
+}
+
+/// Map every visible verified cut through the exact retimed timeline clock.
 fn boundary_marks(clip: &Clip, span: Span, media: &Media, view: View) -> impl Iterator<Item = f64> {
     let low = edit::pts_at(clip, span, media, view.time(0.0)).unwrap_or(clip.start);
     let mut index = media
@@ -783,19 +828,6 @@ fn boundary_marks(clip: &Clip, span: Span, media: &Media, view: View) -> impl It
             }
             if x >= view.width {
                 return None;
-            }
-            if let Some(next) = edit::pts_at(clip, span, media, view.time(x + 3.0)) {
-                index +=
-                    media.boundaries[index..].partition_point(|&pts| pts < next.saturating_sub(1));
-            }
-            // The conversion from pixels rounds for hit testing. Require the exact
-            // mapped marker to meet the display spacing.
-            while let Some(&pts) = media.boundaries.get(index)
-                && pts < clip.end
-                && edit::timeline_at(clip, span, media, pts)
-                    .is_some_and(|time| view.x(time) - x < 3.0)
-            {
-                index += 1;
             }
             return Some(x);
         }
@@ -820,6 +852,20 @@ mod tests {
 
     /// Exercise the paint path itself: both selected instances and displaced
     /// survivors should animate toward the commit permutation without editing.
+    #[test]
+    fn hour_ticks_at_different_zooms() {
+        for scale in [1., 100., 8000.] {
+            let view = View {
+                scale,
+                scroll: 360000. * scale - 200.,
+                width: 500.,
+            };
+            let ticks: Vec<_> = ruler_ticks(view, 500.).collect();
+            assert!(ticks.contains(&(200., 36000000)));
+            assert!(ticks.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 95.9));
+        }
+    }
+
     #[test]
     fn group_preview_animates_and_cancels() {
         let path =
@@ -903,8 +949,16 @@ mod tests {
             assert!((seconds - tick / 24000.).abs() < 1e-9);
         }
         let marks: Vec<_> = boundary_marks(&clip, span, &media, view).collect();
-        let expected =
-            [12000, 24000].map(|pts| view.x(edit::timeline_at(&clip, span, &media, pts).unwrap()));
+        let expected = [12000, 12001, 24000]
+            .map(|pts| view.x(edit::timeline_at(&clip, span, &media, pts).unwrap()));
         assert_eq!(marks, expected);
+        assert!(!collect_marks(marks.into_iter(), &mut None, &mut vec![]));
+        for (scale, readable) in [(5., false), (6., true), (50., true), (3., false)] {
+            let mut previous = Some(0.);
+            assert_eq!(
+                collect_marks([scale, 3. * scale].into_iter(), &mut previous, &mut vec![]),
+                readable
+            );
+        }
     }
 }

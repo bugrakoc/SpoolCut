@@ -443,7 +443,7 @@ impl Editor {
             Err(message) => {
                 if let Some(settings) = &mut self.export_settings {
                     settings.waiting = false;
-                    settings.checked = None;
+                    settings.checked_result(Err(message.clone()));
                     settings.ready(Err(message), self.export_container);
                     self.session.status.clear();
                 } else {
@@ -483,7 +483,9 @@ impl Editor {
             Ok(Response::Checked(result)) => {
                 if let Some(settings) = &mut self.export_settings {
                     settings.waiting = false;
-                    settings.checked = Some(result.and_then(|jobs| self.queue.check(jobs)));
+                    settings.checked_result(
+                        result.and_then(|jobs| self.queue.check(jobs, settings.editing)),
+                    );
                     self.session.status.clear();
                 }
             }
@@ -633,6 +635,11 @@ impl Editor {
         let mut snapshot = Edit::default();
         snapshot.sources = self.session.edit.sources.clone();
         snapshot.sequence = self.session.edit.sequence.clone();
+        snapshot.saved_playhead = self
+            .session
+            .edit
+            .saved_playhead
+            .or(Some(self.session.position));
         snapshot
     }
 
@@ -751,7 +758,7 @@ impl Editor {
         if self
             .export_settings
             .as_ref()
-            .is_some_and(|s| s.revision != self.session.revision)
+            .is_some_and(|s| s.editing.is_none() && s.revision != self.session.revision)
         {
             if let Some(task) = &self.task {
                 task.cancel.store(true, Ordering::Relaxed);
@@ -784,6 +791,7 @@ impl Editor {
                 });
             }
             ExportAction::Cancel => {
+                self.queue.open = settings.editing.is_some();
                 if let Some(task) = &self.task {
                     task.cancel.store(true, Ordering::Relaxed);
                 }
@@ -820,12 +828,20 @@ impl Editor {
                     )))
                 });
                 let mut settings = settings;
-                settings.checked = None;
-                settings.waiting = self.busy();
+                if self.busy() {
+                    settings.begin_check();
+                } else {
+                    settings.checked_result(Err(self.session.status.clone()));
+                }
                 self.export_settings = Some(settings);
             }
             ExportAction::Start(format, wait) => {
-                if let Some(Ok(jobs)) = settings.checked {
+                if let Some(Ok(mut jobs)) = settings.checked {
+                    if let Some(index) = settings.editing {
+                        self.queue
+                            .replace(index, jobs.pop().expect("one validated output"));
+                        return;
+                    }
                     self.export_container = Some(format);
                     self.queue.add(jobs, wait);
                     self.advance_queue();
@@ -1150,6 +1166,15 @@ impl Editor {
                     .clicked()
                 {
                     self.open_export_settings();
+                }
+                if ui
+                    .add_enabled(
+                        !self.busy(),
+                        egui::Button::new(format!("Queue ({})", self.queue.count())),
+                    )
+                    .clicked()
+                {
+                    self.queue.open = true;
                 }
             });
         });

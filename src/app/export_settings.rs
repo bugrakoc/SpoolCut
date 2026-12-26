@@ -33,6 +33,12 @@ pub(super) struct ExportSettings {
     pub scope: Scope,
     pub checked: Option<Result<Vec<Job>>>,
     pub waiting: bool,
+    /// Queue rows are fixed while the settings modal owns input.
+    pub editing: Option<usize>,
+    preferred: Option<Container>,
+    checking: bool,
+    stale: bool,
+    retry_at: f64,
 }
 
 impl ExportSettings {
@@ -71,14 +77,47 @@ impl ExportSettings {
             metadata: Metadata::default(),
             checked: None,
             waiting: false,
+            editing: None,
+            preferred: None,
+            checking: false,
+            stale: false,
+            retry_at: 0.,
         }
+    }
+
+    /// Each pending row already represents one file, including split batches.
+    pub fn queued(index: usize, job: &Job) -> Self {
+        let (edit, format, mode, metadata) = job.settings_snapshot();
+        let mut settings = Self::new(edit, 0);
+        settings.editing = Some(index);
+        settings.preferred = Some(format);
+        settings.mode = mode;
+        settings.metadata = metadata;
+        settings.path = job.target().to_str().unwrap_or_default().into();
+        settings
+    }
+
+    /// Invalidate immediately, but let a burst of edits settle before probing.
+    fn changed(&mut self, now: f64) {
+        self.checked = None;
+        self.stale = self.checking;
+        self.retry_at = now + 0.3;
+    }
+
+    /// Edits during a probe require a new check even if the old one passed.
+    pub fn checked_result(&mut self, result: Result<Vec<Job>>) {
+        self.checking = false;
+        if !self.stale {
+            self.checked = Some(result);
+        }
+        self.stale = false;
     }
 
     /// Never carry a container approval across a policy change or file picker.
     pub fn invalidate(&mut self) {
         self.checked = None;
         self.options = None;
-        self.selected = None;
+        self.preferred = self.selected.take().or(self.preferred);
     }
 
     /// Installs the probe result and chooses an eligible remembered/default format.
@@ -86,7 +125,7 @@ impl ExportSettings {
         self.selected = result
             .as_ref()
             .ok()
-            .and_then(|settings| settings.preferred_container(remembered));
+            .and_then(|settings| settings.preferred_container(self.preferred.or(remembered)));
         if self.path.is_empty()
             && let Some(format) = self.selected
         {
@@ -112,7 +151,7 @@ impl ExportSettings {
     fn stream_choices(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
         let previous = self.mode.clone();
         let mut replace = false;
-        ui.add_enabled_ui(self.options.is_some(), |ui| {
+        ui.add_enabled_ui(self.options.is_some() && !self.checking, |ui| {
             if self.has_audio && !self.retimed {
                 ui.radio_value(&mut self.mode, Mode::Copy, "Copy all timeline streams");
             }
@@ -172,6 +211,7 @@ impl ExportSettings {
                 ui.label(reason);
             }
             Some(Ok(settings)) => {
+                let mut changed = false;
                 ui.horizontal_wrapped(|ui| {
                     for format in Container::ALL {
                         let reason = settings.unavailable(format);
@@ -198,7 +238,7 @@ impl ExportSettings {
                                     .to_string();
                             }
                             self.selected = Some(format);
-                            self.checked = None;
+                            changed = true;
                         }
                     }
                 });
@@ -210,7 +250,7 @@ impl ExportSettings {
                 output_summary(ui, &settings.summary, &self.mode);
                 ui.separator();
                 ui.strong("Output path");
-                let mut changed = false;
+
                 ui.horizontal(|ui| {
                     changed |= ui
                         .add(
@@ -219,20 +259,24 @@ impl ExportSettings {
                         )
                         .changed();
                     if let Some(format) = self.selected
-                        && ui.button("Browse…").clicked()
+                        && ui
+                            .add_enabled(!self.checking, egui::Button::new("Browse…"))
+                            .clicked()
                     {
                         action = Some(ExportAction::Browse(format));
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
-                    for (scope, name) in [
-                        (Scope::Timeline, "Timeline"),
-                        (Scope::Clips, "Each clip"),
-                        (Scope::Chapters, "Each chapter"),
-                    ] {
-                        changed |= ui.radio_value(&mut self.scope, scope, name).changed();
-                    }
-                });
+                if self.editing.is_none() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (scope, name) in [
+                            (Scope::Timeline, "Timeline"),
+                            (Scope::Clips, "Each clip"),
+                            (Scope::Chapters, "Each chapter"),
+                        ] {
+                            changed |= ui.radio_value(&mut self.scope, scope, name).changed();
+                        }
+                    });
+                }
                 if self.scope != Scope::Timeline {
                     ui.small(
                         "Numbered files (-001, -002, …). Replacement audio requires one timeline.",
@@ -244,12 +288,20 @@ impl ExportSettings {
                         ui.small(format!("{} s · {}", m.position, m.name));
                     }
                 }
+                let mkv = self.selected == Some(Container::Matroska);
+                if !mkv {
+                    self.metadata.chapters = false;
+                }
                 changed |= ui
-                    .checkbox(
-                        &mut self.metadata.chapters,
-                        "Embed markers as chapters (MKV only)",
+                    .add_enabled(
+                        mkv,
+                        egui::Checkbox::new(
+                            &mut self.metadata.chapters,
+                            "Embed markers as chapters (MKV only)",
+                        ),
                     )
                     .changed();
+                ui.separator();
                 let width = (ui.available_width() - 100.).max(80.);
 
                 for (label, text) in [
@@ -265,7 +317,7 @@ impl ExportSettings {
                     });
                 }
                 if changed {
-                    self.checked = None;
+                    self.changed(ui.input(|i| i.time));
                 }
                 match &self.checked {
                     Some(Err(e)) => {
@@ -284,12 +336,18 @@ impl ExportSettings {
                         }
                     }
                     None => {
-                        ui.small("Check destinations, cuts and space before exporting.");
+                        ui.small("Checking destinations, cuts and available space…");
                     }
                 }
             }
         }
         action
+    }
+
+    /// Only one preflight can own the media worker at a time.
+    pub fn begin_check(&mut self) {
+        self.checked = None;
+        self.checking = true;
     }
 
     /// Displays pending, failed or ready states and emits one modal outcome.
@@ -307,7 +365,7 @@ impl ExportSettings {
                 .show(ui, |ui| {
                     if self.waiting {
                         ui.spinner();
-                        ui.label("Waiting for selection or preflight…");
+                        ui.label("Waiting for selection…");
                         None
                     } else {
                         self.fields(ui)
@@ -319,22 +377,31 @@ impl ExportSettings {
                 if ui.button("Cancel").clicked() {
                     action = Some(ExportAction::Cancel);
                 }
-                if ui
-                    .add_enabled(
-                        !self.waiting && self.selected.is_some(),
-                        egui::Button::new("Preflight"),
-                    )
-                    .clicked()
-                {
-                    action = self.selected.map(ExportAction::Check);
-                }
                 let ready = !self.waiting && matches!(self.checked, Some(Ok(_)));
-                for (label, queue) in [("Add to queue", true), ("Export", false)] {
+                let buttons: &[_] = if self.editing.is_some() {
+                    &[("Save changes", true)]
+                } else {
+                    &[("Add to queue", true), ("Export", false)]
+                };
+                for &(label, queue) in buttons {
                     if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
                         action = self.selected.map(|f| ExportAction::Start(f, queue));
                     }
                 }
             });
+            if action.is_none()
+                && !self.waiting
+                && !self.checking
+                && self.checked.is_none()
+                && let Some(format) = self.selected
+            {
+                let delay = self.retry_at - ui.input(|i| i.time);
+                if delay <= 0. {
+                    action = Some(ExportAction::Check(format));
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(delay));
+                }
+            }
             action
         });
         if modal.should_close() {
@@ -390,9 +457,10 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
                 _ => &audio,
             },
         );
-        let seconds = summary.duration_us / 1_000_000;
-        let micros = summary.duration_us % 1_000_000;
-        row("Duration", &format!("{seconds}.{micros:06} s"));
+        row(
+            "Duration",
+            &spoolcut::timing::elapsed((summary.duration_us.max(0) as u64 + 5000) / 10000),
+        );
     });
 }
 
@@ -438,12 +506,19 @@ mod tests {
         frame(&ctx, &mut modal, vec![]);
         let (_, loading) = frame(&ctx, &mut modal, vec![]);
         assert!(control(&loading, "Export").1.is_disabled());
-        let (_, continue_button) = control(&loading, "Preflight");
-        assert!(continue_button.is_disabled());
-
         let options = export::settings_for(&modal.edit, &modal.mode, &AtomicBool::new(false));
         modal.ready(options, Some(Container::QuickTime));
-        let (_, ready) = frame(&ctx, &mut modal, vec![]);
+        let (action, ready) = frame(&ctx, &mut modal, vec![]);
+        assert!(matches!(
+            action,
+            Some(ExportAction::Check(Container::QuickTime))
+        ));
+        assert!(
+            control(&ready, "Embed markers as chapters (MKV only)")
+                .1
+                .is_disabled()
+        );
+        modal.begin_check();
         for label in [
             "Export Settings",
             "Video only · Lossless copy",
@@ -452,18 +527,26 @@ mod tests {
             "29.97 (30000/1001)",
             "H.264 (AVC) · Lossless copy",
             "None (video only)",
-            "0.800800 s",
+            "0:00.80",
         ] {
             control(&ready, label);
         }
         assert_eq!(modal.selected, Some(Container::QuickTime));
 
+        let (mkv, _) = control(&ready, "Matroska (.mkv)");
+        let (_, matroska) = frame(&ctx, &mut modal, vec![click(mkv)]);
+        let (chapters, button) = control(&matroska, "Embed markers as chapters (MKV only)");
+        assert!(!button.is_disabled());
+        frame(&ctx, &mut modal, vec![click(chapters)]);
+        assert!(modal.metadata.chapters);
         let (mp4, _) = control(&ready, "MP4 (.mp4)");
         frame(&ctx, &mut modal, vec![click(mp4)]);
         assert_eq!(modal.selected, Some(Container::Mp4));
-        let (proceed, proceed_button) = control(&ready, "Preflight");
-        assert!(!proceed_button.is_disabled());
-        let (action, _) = frame(&ctx, &mut modal, vec![click(proceed)]);
+        assert!(!modal.metadata.chapters);
+        modal.checked_result(Ok(vec![]));
+        assert!(modal.checked.is_none());
+        modal.retry_at = 0.;
+        let (action, _) = frame(&ctx, &mut modal, vec![]);
         assert!(matches!(action, Some(ExportAction::Check(Container::Mp4))));
 
         assert!(control(&ready, "Export").1.is_disabled());

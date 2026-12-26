@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.1 — Before 1.0 review
+
+- Restore the saved timeline playhead. Show elapsed time with hundredths on the ruler and in Export Settings.
+- Hide dense keyframe lines together while retaining all navigation and cut points.
+- Check exports automatically and enable chapter embedding only for MKV.
+- Open the queue from the toolbar, edit pending files in place and track processed and published files separately.
+- Preserve the last full AAC packet in MP4 and MOV when staged media reports no packet duration.
+
 ## 0.12.0 — 2026-12-26
 
 - Check output paths, cuts and disk space before export. Queue jobs across projects and save verification reports.

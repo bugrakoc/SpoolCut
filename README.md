@@ -11,7 +11,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-[Export controls](#export-productivity-in-0120) let you check destinations, queue jobs and save verification reports.
+[Export controls](#export-productivity) let you check destinations, queue jobs and save verification reports.
 
 ## Features
 
@@ -138,16 +138,28 @@ whole timeline. **Help → About SpoolCut** shows the running version.
    replacements also require explicit relinking, including after reopening
    a project saved with a source-change marker.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   Enter the
-   destination, click **Preflight**, review the results and click **Export**.
+   Enter the destination, review the automatic checks and click **Export**.
 
-### Export productivity in 0.12.0
+### Timeline and project changes in 1.0.0-rc.1
+
+Ruler labels and export duration show minutes, seconds and hundredths,
+adding hours from one hour onward. Zoom in to see keyframe lines when
+any visible pair is less than six display points apart. Navigation and
+safe cuts still use every verified boundary.
+
+Saving records the timeline playhead as a rational number of seconds.
+Moving it alone does not mark the project modified. Older projects open
+at zero. Use Save As to keep a copy for older builds that reject new fields.
+
+<a id="export-productivity-in-0120"></a>
+
+### Export productivity
 
 Enter an absolute output path with the selected extension or use **Browse…**.
 Choose a new name in an existing directory. **Preflight** checks each file,
 including the muxer, stream policy, cuts, destination and available space.
-Editing the settings requires a new check. Estimates include retained media
-and an allowance for container headers and packet indexes. The destination
+Checks repeat automatically after settings change. Estimates include retained
+media and an allowance for container headers and packet indexes. The destination
 volume also holds temporary segments, extracted or rendered audio and the
 staged output. Free space can change. SpoolCut rechecks each job and never
 replaces an existing output.
@@ -167,9 +179,13 @@ replaces an existing output.
   for the markers they contain. Embedding alone does not cut the video.
 - **Export** runs the current batch. **Add to queue** holds a snapshot.
   Close the queue window to open another project and add more jobs.
-  Choose **File → Export queue and reports… → Run queue** to process them
-  in order. A failed file leaves later jobs eligible to run. **Cancel current
-  and pause** stops the active job and keeps unstarted jobs. Previously
+  **Queue** beside Export shows the number of outstanding files.
+  Choose **Edit** to revise a pending file using its captured timeline.
+  **Save changes** replaces that row. **Cancel** keeps the original.
+  **Run queue** processes files in order. Progress counts processed files
+  and reports verified publications separately. A failed file leaves later jobs
+  eligible to run. **Cancel current and pause** stops the active job and keeps
+  unstarted jobs. Previously
   published files remain intact. Waiting jobs and reports last until exit.
 - **Save reports…** saves a text record to a new file. Successful reports
   distinguish measured file size from estimates and list the checks for

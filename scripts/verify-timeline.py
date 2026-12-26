@@ -45,6 +45,7 @@ def verify(executable, fixtures, xdotool):
                 "pcm": str(fixtures / "hevc-pcm.mov"),
             },
             "clips": initial,
+            "playhead": [1001, 30000],
         }), encoding="utf-8")
         env = dict(os.environ, SPOOLCUT_EGUI_GUI="opengl", SPOOLCUT_EGUI_VIDEO="software",
                    SPOOLCUT_EGUI_MUTE="1", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
@@ -118,6 +119,10 @@ def verify(executable, fixtures, xdotool):
 
             def sources():
                 return set(json.loads(project.read_text(encoding="utf-8"))["sources"])
+
+            # An off-frame rational must survive the initial paused preview.
+            check(initial, "restore timeline cursor without modifying cuts")
+            assert json.loads(project.read_text(encoding="utf-8"))["playhead"] == [1001, 30000]
 
             # Split inside the first clip at its first safe boundary and
             # verify that both halves retain the original outer cuts.

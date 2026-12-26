@@ -27,6 +27,16 @@ pub struct Job {
 }
 
 impl Job {
+    /// Reopen this individual output with its original (possibly split)
+    /// timeline. Approval and filesystem reservations must be recomputed.
+    pub fn settings_snapshot(&self) -> (Arc<Edit>, Container, Mode, Metadata) {
+        (
+            self.edit.clone(),
+            self.format,
+            self.mode.clone(),
+            self.metadata.clone(),
+        )
+    }
     /// Resolved parent and an unmodified, unoccupied filename.
     pub fn target(&self) -> &Path {
         &self.target

@@ -761,13 +761,13 @@ fn join(
                 .base
                 .checked_mul(Time::integer(first.clip.start))
                 .ok_or("Timestamp overflow")?;
+            // Fragmented parts can demux with unknown AAC durations, even
+            // at zero start offset. The ISO edit list can then exclude the
+            // last packet. Restore the planned whole-frame duration in
+            // sample ticks without rewriting PTS, DTS or gaps at joins.
+            command.args(["-bsf:a", "setts=duration=1024"]);
             if first_audio > first_video {
-                command.args([
-                    "-bsf:a",
-                    "setts=duration=1024",
-                    "-movflags",
-                    "+frag_keyframe+delay_moov+default_base_moof",
-                ]);
+                command.args(["-movflags", "+frag_keyframe+delay_moov+default_base_moof"]);
             }
         }
     }

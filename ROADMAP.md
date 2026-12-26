@@ -1159,9 +1159,12 @@ and [Windows retests](docs/0.12.0-rc.2-WINDOWS-QUALIFICATION.md).
 
 ## Before 1.0 — broader validation and stability
 
+**[1.0.0-rc.1 review](docs/1.0.0-rc.1-QUALIFICATION.md)** on `dev/1.0`.
+The keyframe layer is implemented. Windows zoom verification remains open.
+
 ### Timeline readability
 
-- [ ] Format timeline ruler time labels as elapsed time with hundredths:
+- [x] Format timeline ruler time labels as elapsed time with hundredths:
   `0:00.00` through `59:59.99`, then `1:00:00.00` and onward for
   positions at or beyond one hour. Use `M:SS.hh` below one hour and
   `H:MM:SS.hh` thereafter, based on each label's position rather than
@@ -1175,40 +1178,39 @@ and [Windows retests](docs/0.12.0-rc.2-WINDOWS-QUALIFICATION.md).
   snapping, validated cut points and other timeline markers. Verify zoom
   transitions and dense/irregular keyframe spacing on Linux and Windows.
 
-
 ### Project persistence
 
-- [ ] Save the timeline playhead position in project files and restore it
+- [x] Save the timeline playhead position in project files and restore it
   when reopening a saved project. Preserve exact timeline timing and
   cut points; accept older project files without a stored position and
   handle out-of-range positions safely.
 
 ### Export settings and queue usability
 
-- [ ] Gray out and disable "Embed markers as chapters (MKV only)" when
+- [x] Gray out and disable "Embed markers as chapters (MKV only)" when
   MP4 or MOV is selected in Export Settings. Prevent a previously checked
   MKV-only option from affecting non-MKV exports; re-enable the control
   when MKV is selected.
-- [ ] Add a Queue button next to Export on the main UI that opens the
+- [x] Add a Queue button next to Export on the main UI that opens the
   export queue directly, without opening Export Settings. Show the
   current number of queued items on the button and keep it up to date.
-- [ ] Run export preflight automatically instead of requiring a dedicated
+- [x] Run export preflight automatically instead of requiring a dedicated
   Preflight button. Refresh validation and estimates when relevant
   settings or inputs change; show actionable errors and prevent execution
   or queue submission with invalid or stale preflight results. Retain
   authoritative revalidation at execution.
-- [ ] Format the duration in Export Settings using the same elapsed-time
+- [x] Format the duration in Export Settings using the same elapsed-time
   convention as the timeline ruler specified above: `M:SS.hh` below one
   hour and `H:MM:SS.hh` from one hour onward. Preserve exact internal timing.
-- [ ] Add a horizontal separator immediately above the Title text box in
+- [x] Add a horizontal separator immediately above the Title text box in
   Export Settings, visually separating descriptive metadata from the
   preceding export options.
-- [ ] Add an Edit button beside Remove for each pending queue item. Open
+- [x] Add an Edit button beside Remove for each pending queue item. Open
   Export Settings with that item's captured project and existing settings,
   and allow changes to be saved back to the same item after validation.
   Cancel leaves the item unchanged; do not replace its captured project
   with the currently open project or add a duplicate queue item.
-- [ ] Show a progress bar while the export queue is running, reflecting
+- [x] Show a progress bar while the export queue is running, reflecting
   overall queue progress. Keep it synchronized with job execution and
   handle completion, failure and cancellation without reporting unfinished
   work as successfully exported.
