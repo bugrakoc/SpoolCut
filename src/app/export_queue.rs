@@ -1,7 +1,7 @@
 //! Session-local queue. Keep pending snapshots on the UI thread and send
 //! only the active job to the existing cancellable media worker.
 use super::*;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::atomic::AtomicU8};
 
 #[derive(Default)]
 pub(super) struct Queue {
@@ -11,6 +11,7 @@ pub(super) struct Queue {
     total: usize,
     published: usize,
     processed: usize,
+    active_percent: Arc<AtomicU8>,
     reports: Vec<String>,
 }
 
@@ -25,6 +26,13 @@ impl Queue {
         self.remaining = total;
         self.published = 0;
         self.processed = 0;
+    }
+
+    /// Each file has equal weight. The estimate shares no media state
+    /// with the worker and never increments the processed count.
+    fn progress(&self) -> f32 {
+        let active = self.active_percent.load(Ordering::Relaxed);
+        (self.processed as f32 + f32::from(active) / 100.) / self.total.max(1) as f32
     }
 
     pub fn running(&self) -> bool {
@@ -78,6 +86,7 @@ impl Queue {
     pub fn finish(&mut self, result: Result<export::Export>, cancelled: bool) -> String {
         let job = self.pending.pop_front().expect("running queue has a head");
         self.remaining = if cancelled { 0 } else { self.remaining - 1 };
+        self.active_percent.store(0, Ordering::Relaxed);
         self.processed += 1;
         let (message, report) = match result {
             Ok(done) => {
@@ -104,10 +113,18 @@ impl Editor {
             return;
         }
         let job = self.queue.pending[0].clone();
+        let progress = self.queue.active_percent.clone();
         self.start_task(
             &format!("Exporting {}", job.target().display()),
             false,
-            move |cancel| Ok(Response::Exported(job.run(cancel))),
+            move |cancel| {
+                Ok(Response::Exported(job.run_with_progress(
+                    cancel,
+                    |percent| {
+                        progress.store(percent, Ordering::Relaxed);
+                    },
+                )))
+            },
         );
         if !self.busy() {
             self.queue.remaining = 0;
@@ -146,16 +163,12 @@ impl Editor {
             ui.small("This session only. Close to open another project or add jobs.");
             if running {
                 let processed = self.queue.processed;
-                ui.add(
-                    egui::ProgressBar::new(processed as f32 / self.queue.total as f32).text(
-                        format!(
-                            "{processed} of {} processed · {} published · {} failed",
-                            self.queue.total,
-                            self.queue.published,
-                            processed - self.queue.published
-                        ),
-                    ),
-                );
+                ui.add(egui::ProgressBar::new(self.queue.progress()).text(format!(
+                    "{processed} of {} processed · {} published · {} failed",
+                    self.queue.total,
+                    self.queue.published,
+                    processed - self.queue.published
+                )));
             }
             if !running && self.queue.total > 0 {
                 ui.label(format!(
@@ -298,6 +311,8 @@ mod tests {
         queue.replace(1, replacement);
         assert_eq!(queue.count(), 3);
         queue.begin(queue.count());
+        queue.active_percent.store(60, Ordering::Relaxed);
+        assert!((queue.progress() - 0.2).abs() < 1e-6);
         let first = dir.path().join("a.mp4");
         std::fs::write(&first, b"keep").unwrap();
         let result = queue.pending[0].run(&cancel);
@@ -305,6 +320,7 @@ mod tests {
         queue.finish(result, false);
         assert_eq!(std::fs::read(first).unwrap(), b"keep");
         assert_eq!(queue.remaining, 2);
+        assert_eq!(queue.progress(), 1. / 3.);
         let result = queue.pending[0].run(&AtomicBool::new(true));
         assert!(result.is_err());
         queue.finish(result, true);
@@ -313,8 +329,11 @@ mod tests {
         assert_eq!(queue.processed, 2);
         assert_eq!(queue.published, 0);
         queue.begin(queue.count());
-        let result = queue.pending[0].run(&cancel);
+        let mut updates = Vec::new();
+        let result = queue.pending[0].run_with_progress(&cancel, |percent| updates.push(percent));
         assert!(result.is_ok());
+        assert!(updates.len() > 1 && updates.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(updates[0] > 0 && *updates.last().unwrap() < 100);
         queue.finish(result, false);
         assert!(dir.path().join("c.mp4").exists());
         assert!(queue.pending.is_empty());

@@ -68,6 +68,16 @@ impl Job {
 
     /// Replan and verify independently of any earlier job's outcome.
     pub fn run(&self, cancel: &AtomicBool) -> Result<Export> {
+        self.run_with_progress(cancel, |_| {})
+    }
+
+    /// Report estimated percentages on the worker thread. Only the returned
+    /// result confirms publication, so updates stay below 100.
+    pub fn run_with_progress(
+        &self,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(u8),
+    ) -> Result<Export> {
         // A mapped drive may have been reconnected while waiting.
         let parent = self.target.parent().ok_or("Missing output directory")?;
         if space::directory(parent)? != self.directory {
@@ -81,6 +91,7 @@ impl Job {
             &self.metadata,
             self.replacement.as_ref(),
             cancel,
+            &mut progress,
         )
     }
 }

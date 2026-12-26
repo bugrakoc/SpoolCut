@@ -221,7 +221,13 @@ class Desktop:
         until = time.monotonic() + 8
         while time.monotonic() < until:
             actual = json.loads(project.read_text(encoding="utf-8"))
-            if actual == expected:
+            # Seeking during control capture can change the saved position.
+            # Validate it separately while comparing every edit exactly.
+            position = actual.get("playhead")
+            if (isinstance(position, list) and len(position) == 2
+                    and all(type(part) is int for part in position)
+                    and position[0] >= 0 and position[1] > 0
+                    and actual == dict(expected, playhead=position)):
                 return
             time.sleep(0.1)
         raise RuntimeError(f"Saved timeline did not match {expected}. Actual: {actual}")

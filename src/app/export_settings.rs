@@ -249,6 +249,21 @@ impl ExportSettings {
                 }
                 output_summary(ui, &settings.summary, &self.mode);
                 ui.separator();
+                let width = (ui.available_width() - 100.).max(80.);
+
+                for (label, text) in [
+                    ("Title", &mut self.metadata.title),
+                    ("Author", &mut self.metadata.author),
+                    ("Description", &mut self.metadata.description),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([80., 18.], egui::Label::new(label));
+                        changed |= ui
+                            .add(egui::TextEdit::singleline(text).desired_width(width))
+                            .changed();
+                    });
+                }
+                ui.separator();
                 ui.strong("Output path");
 
                 ui.horizontal(|ui| {
@@ -302,20 +317,6 @@ impl ExportSettings {
                     )
                     .changed();
                 ui.separator();
-                let width = (ui.available_width() - 100.).max(80.);
-
-                for (label, text) in [
-                    ("Title", &mut self.metadata.title),
-                    ("Author", &mut self.metadata.author),
-                    ("Description", &mut self.metadata.description),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([80., 18.], egui::Label::new(label));
-                        changed |= ui
-                            .add(egui::TextEdit::singleline(text).desired_width(width))
-                            .changed();
-                    });
-                }
                 if changed {
                     self.changed(ui.input(|i| i.time));
                 }

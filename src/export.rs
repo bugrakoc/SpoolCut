@@ -79,11 +79,13 @@ pub fn export_selected(
         &Metadata::default(),
         None,
         cancel,
+        &mut |_| {},
     )
 }
 
 /// Recheck queued replacement identity against the same handle used for
 /// the end-of-export check. Timeline media have their own sticky identities.
+#[allow(clippy::too_many_arguments)]
 fn export_with(
     edit: &Edit,
     format: Container,
@@ -92,6 +94,7 @@ fn export_with(
     metadata: &Metadata,
     expected: Option<&media::SourceIdentity>,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u8),
 ) -> Result<Export> {
     media::check_cancel(cancel)?;
     format.check_extension(target)?;
@@ -114,8 +117,10 @@ fn export_with(
     if expected.is_some() && replacement.as_ref().map(|(_, id)| id) != expected {
         return Err("Queued replacement audio changed".into());
     }
+    progress(2);
     let mut plan = plan::prepare_mode(edit, true, cancel, mode)?;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
+    progress(20);
     let reference = &plan.sources[&plan.clips[0].clip.source];
     let muxer = format.muxer();
     let parent = target
@@ -183,6 +188,10 @@ fn export_with(
             ffmpeg_time(clip.duration)
         )
         .map_err(|error| error.to_string())?;
+        // Weight the copy phase by timeline duration. Reserve the rest
+        // for audio, joining, verification (including retries) and publication.
+        let fraction = (clip.start + clip.duration) as f64 / plan.duration as f64;
+        progress(20 + (35.0 * fraction) as u8);
     }
     listing.flush().map_err(|error| error.to_string())?;
     drop(listing);
@@ -191,6 +200,7 @@ fn export_with(
     let pcm_hash = pcm_hash.finalize();
     let prepared = plan.track.take();
     let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
+    progress(65);
     join(
         &annotations,
         &plan,
@@ -201,6 +211,7 @@ fn export_with(
         track.as_ref(),
         cancel,
     )?;
+    progress(80);
     // Only a duration mismatch permits an audio-bearing tail retry;
     // structural or payload errors fail immediately.
     if let Some(error) = verify(
@@ -238,6 +249,7 @@ fn export_with(
             return Err(error);
         }
     }
+    progress(95);
     annotations.verify(&output, cancel)?;
     let size = fs::metadata(&output).map_err(|e| e.to_string())?.len();
     // Recheck source identity after copying and before publication.

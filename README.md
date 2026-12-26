@@ -182,8 +182,9 @@ replaces an existing output.
   **Queue** beside Export shows the number of outstanding files.
   Choose **Edit** to revise a pending file using its captured timeline.
   **Save changes** replaces that row. **Cancel** keeps the original.
-  **Run queue** processes files in order. Progress counts processed files
-  and reports verified publications separately. A failed file leaves later jobs
+  **Run queue** processes files in order. The bar gives each file equal weight
+  and estimates progress during copying, joining and verification. The counts
+  track processed files and verified publications separately. A failed file leaves later jobs
   eligible to run. **Cancel current and pause** stops the active job and keeps
   unstarted jobs. Previously
   published files remain intact. Waiting jobs and reports last until exit.
