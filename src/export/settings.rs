@@ -323,7 +323,7 @@ mod tests {
         assert!(video.unavailable(Container::Mp4).is_none());
         assert!(video.summary.audio.is_none());
         let audio = scratch.path().join("audio.mov");
-        super::super::export_selected(
+        let audio_result = super::super::export_selected(
             &edit,
             Container::QuickTime,
             &audio,
@@ -331,6 +331,8 @@ mod tests {
             &cancel,
         )
         .unwrap();
+        assert!(audio_result.report.contains("Video — omitted"));
+        assert!(audio_result.report.contains("copied PCM"));
         let streams = media::metadata(&audio, &cancel).unwrap().streams;
         assert_eq!(streams.len(), 1);
         assert_eq!(streams[0].codec_name.as_deref(), Some("pcm_s24le"));
@@ -346,6 +348,23 @@ mod tests {
             Some("output already exists")
         );
         assert_eq!(fs::read(target).unwrap(), original);
+
+        // Encoded samples are checked against the rendered track. An
+        // encoding report must never imply source sample identity.
+        let mut retimed = edit;
+        retimed.sequence.manual_rate = Some(Time::integer(30));
+        let encoded = super::super::export_selected(
+            &retimed,
+            Container::Matroska,
+            &scratch.path().join("render.mkv"),
+            &super::super::Mode::Encode {
+                preserve_pitch: false,
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert!(encoded.report.contains("encoded 48 kHz PCM"));
+        assert!(encoded.report.contains("against rendered PCM"));
     }
 
     #[test]

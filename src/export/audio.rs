@@ -28,8 +28,8 @@ impl Mode {
 pub(crate) struct Track {
     path: PathBuf,
     rate: i64,
-    channels: usize,
-    samples: i64,
+    pub(super) channels: usize,
+    pub(super) samples: i64,
     digest: Vec<u8>,
 }
 

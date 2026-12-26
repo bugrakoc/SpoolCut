@@ -308,7 +308,7 @@ struct Packets {
 }
 
 /// Restricts media tools to a recognized local demuxer and file protocol.
-/// Canonical paths are passed as arguments, not interpolated shell commands.
+/// Resolved paths are passed as arguments, not interpolated shell commands.
 pub(crate) fn input(command: &mut Command, path: &Path) -> Result<()> {
     command.args([
         "-protocol_whitelist",
@@ -317,10 +317,8 @@ pub(crate) fn input(command: &mut Command, path: &Path) -> Result<()> {
         process::media_format(path)?,
         "-i",
     ]);
-    command.arg(
-        path.canonicalize()
-            .map_err(|error| format!("{}: {error}", path.display()))?,
-    );
+    command
+        .arg(process::resolved_path(path).map_err(|error| format!("{}: {error}", path.display()))?);
     Ok(())
 }
 
@@ -470,7 +468,8 @@ fn open_source(path: &Path) -> std::io::Result<File> {
 }
 
 #[cfg(windows)]
-fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
+/// Volume serial followed by the file ID, with a legacy layout fallback.
+pub(crate) fn windows_file_identity(file: &File) -> Result<([u64; 3], bool)> {
     use std::os::windows::io::AsRawHandle;
 
     #[link(name = "kernel32")]

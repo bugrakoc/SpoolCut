@@ -6,6 +6,7 @@ mod productivity;
 mod projects;
 mod reveal;
 use actions::{SavedProject, button};
+mod export_queue;
 mod export_settings;
 
 use crate::{
@@ -239,7 +240,9 @@ enum Response {
     Dialog(Dialog, Vec<PathBuf>),
     ExportSettings(Result<export::Settings>),
     Replacement(Option<PathBuf>),
-    ExportPath(Container, export::Mode, Arc<Edit>, u64, Option<PathBuf>),
+    ExportPath(Option<PathBuf>),
+    Checked(Result<Vec<export::Job>>),
+    Exported(Result<export::Export>),
 }
 
 /// Single outstanding worker with cancellation and completion ownership.
@@ -257,6 +260,13 @@ struct RateChange {
     clips: Vec<String>,
 }
 
+/// Keep the previous render target's proportions when resizing at EOF.
+pub(crate) fn fit_texture(bounds: egui::Rect, [width, height]: [u32; 2]) -> egui::Rect {
+    let size = egui::vec2(width as f32, height as f32);
+    let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
+    egui::Rect::from_center_size(bounds.center(), size * scale)
+}
+
 /// Desktop controller owning playback, timeline interaction and task state.
 pub struct Editor {
     management: management::Management,
@@ -264,7 +274,8 @@ pub struct Editor {
     pub session: Session,
     pub preview: Preview,
     pub timeline: Timeline,
-    pub preview_rect: egui::Rect,
+    /// Painted texture bounds, including any padding rendered by libmpv.
+    pub texture_rect: egui::Rect,
     pub initial: Instant,
     ctx: egui::Context,
     task: Option<Task>,
@@ -277,6 +288,7 @@ pub struct Editor {
     rate_change: Option<RateChange>,
     export_settings: Option<ExportSettings>,
     export_container: Option<Container>,
+    queue: export_queue::Queue,
     validation: Option<Validation>,
     outcome: Outcome,
     startup: bool,
@@ -316,7 +328,7 @@ impl Editor {
             session,
             preview,
             timeline: Timeline::default(),
-            preview_rect: egui::Rect::NOTHING,
+            texture_rect: egui::Rect::NOTHING,
             initial,
             ctx,
             task: None,
@@ -330,6 +342,7 @@ impl Editor {
             rate_change: None,
             export_settings: None,
             export_container: None,
+            queue: Default::default(),
             validation,
             outcome,
             startup,
@@ -408,6 +421,9 @@ impl Editor {
         };
         let task = self.task.take().unwrap();
         let _ = task.worker.join();
+        // A modal that replaces its spinner with results needs another
+        // layout pass to center at the new height without pointer input.
+        self.ctx.request_repaint();
         if task.cancel.load(Ordering::Relaxed)
             && matches!(
                 response,
@@ -421,8 +437,13 @@ impl Editor {
             return;
         }
         match response {
+            Err(message) if self.queue.running() => {
+                self.session.status = self.queue.finish(Err(message), true);
+            }
             Err(message) => {
                 if let Some(settings) = &mut self.export_settings {
+                    settings.waiting = false;
+                    settings.checked = None;
                     settings.ready(Err(message), self.export_container);
                     self.session.status.clear();
                 } else {
@@ -445,13 +466,31 @@ impl Editor {
                     self.refresh_export(settings);
                 }
             }
-            Ok(Response::ExportPath(format, mode, edit, revision, path)) => {
-                if revision == self.session.revision {
-                    self.export_to_path(format, mode, edit, path)
-                } else {
-                    self.session.status = "Timeline changed. Review export settings again.".into();
-                    self.open_export_settings();
+            Ok(Response::ExportPath(path)) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.waiting = false;
+                    if let Some(path) = path {
+                        settings.checked = None;
+                        if let Some(text) = path.to_str() {
+                            settings.path = text.into();
+                        } else {
+                            settings.checked = Some(Err("Choose a UTF-8 filename".into()));
+                        }
+                    }
+                    self.session.status.clear();
                 }
+            }
+            Ok(Response::Checked(result)) => {
+                if let Some(settings) = &mut self.export_settings {
+                    settings.waiting = false;
+                    settings.checked = Some(result.and_then(|jobs| self.queue.check(jobs)));
+                    self.session.status.clear();
+                }
+            }
+            Ok(Response::Exported(result)) => {
+                self.session.status = self
+                    .queue
+                    .finish(result, task.cancel.load(Ordering::Relaxed));
             }
             Ok(Response::Opened(edit, origin, revision)) => {
                 if revision != self.session.revision {
@@ -690,7 +729,7 @@ impl Editor {
         self.refresh_export(ExportSettings::new(edit, self.session.revision));
     }
 
-    /// Re-probe on each policy change before enabling Save As.
+    /// Re-probe on each policy change before enabling preflight.
     fn refresh_export(&mut self, mut next: ExportSettings) {
         next.invalidate();
         let snapshot = next.edit.clone();
@@ -705,8 +744,7 @@ impl Editor {
         }
     }
 
-    /// Cancels the pending probe or advances an eligible container to its
-    /// native Save As picker while retaining the original snapshot.
+    /// Keep path selection optional and preflight the captured settings off-thread.
     fn show_export_settings(&mut self, ctx: &egui::Context, frame: &Frame) {
         // A rate change also invalidates pending probe results and any
         // encoding consent. Drain the single worker before taking a new snapshot.
@@ -751,44 +789,49 @@ impl Editor {
                 }
                 self.session.status = "Export cancelled".into();
             }
-            ExportAction::Continue(format) => {
-                self.export_container = Some(format);
-                let extension = format.extension();
-                let picker = rfd::FileDialog::new()
+            ExportAction::Browse(format) => {
+                let mut picker = rfd::FileDialog::new()
                     .set_parent(frame)
                     .set_title("Save Export As")
-                    .add_filter(format.label(), &[extension])
-                    .set_file_name(format!("SpoolCut-export.{extension}"));
+                    .add_filter(format.label(), &[format.extension()]);
+                let path = Path::new(&settings.path);
+                if let Some(dir) = path.parent() {
+                    picker = picker.set_directory(dir);
+                }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    picker = picker.set_file_name(name);
+                }
                 self.start_task("Waiting for file dialog…", true, move |_| {
-                    Ok(Response::ExportPath(
-                        format,
-                        settings.mode,
-                        settings.edit,
-                        settings.revision,
-                        picker.save_file(),
-                    ))
+                    Ok(Response::ExportPath(picker.save_file()))
                 });
+                let mut settings = settings;
+                settings.waiting = self.busy();
+                self.export_settings = Some(settings);
+            }
+            ExportAction::Check(format) => {
+                let edit = settings.edit.clone();
+                let mode = settings.mode.clone();
+                let tags = settings.metadata.clone();
+                let scope = settings.scope;
+                let path = PathBuf::from(&settings.path);
+                self.start_task("Checking export…", false, move |cancel| {
+                    Ok(Response::Checked(export::preflight(
+                        edit, format, &path, &mode, &tags, scope, cancel,
+                    )))
+                });
+                let mut settings = settings;
+                settings.checked = None;
+                settings.waiting = self.busy();
+                self.export_settings = Some(settings);
+            }
+            ExportAction::Start(format, wait) => {
+                if let Some(Ok(jobs)) = settings.checked {
+                    self.export_container = Some(format);
+                    self.queue.add(jobs, wait);
+                    self.advance_queue();
+                }
             }
         }
-    }
-
-    /// Validates the extension and runs verified export on the worker.
-    fn export_to_path(
-        &mut self,
-        format: Container,
-        mode: export::Mode,
-        edit: Arc<Edit>,
-        path: Option<PathBuf>,
-    ) {
-        let Some(path) = path else {
-            self.session.status = "Export cancelled".into();
-            return;
-        };
-        self.start_task("Verifying export…", false, move |cancel| {
-            let target = format.save_path(&path)?;
-            export::export_selected(&edit, format, &target, &mode, cancel)
-                .map(|value| Response::Message(value.message))
-        });
     }
 
     fn dialog_active(&self) -> bool {
@@ -797,6 +840,7 @@ impl Editor {
             || self.removal.is_some()
             || self.closing
             || self.rate_change.is_some()
+            || self.queue.open
             || self.export_settings.is_some()
             || self.task.as_ref().is_some_and(|task| task.dialog)
     }
@@ -990,6 +1034,13 @@ impl Editor {
                     self.open_export_settings();
                 }
                 ui.separator();
+                if ui
+                    .add_enabled(!self.busy(), egui::Button::new("Export queue and reports…"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.queue.open = true;
+                }
                 if ui.button("Exit").clicked() {
                     ui.close();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1237,7 +1288,7 @@ impl Editor {
             (ui.available_height() - 36.0).max(1.0),
         );
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        self.preview_rect = rect;
+        self.texture_rect = egui::Rect::NOTHING;
         ui.painter().rect_filled(rect, 3.0, egui::Color32::BLACK);
         match self.preview.draw(
             ui.ctx(),
@@ -1249,10 +1300,8 @@ impl Editor {
             Ok(Some(id)) if self.session.has_frame => {
                 // An ended timeline has no live render target. Fit the retained
                 // picture inside the new bounds without stretching it.
-                let [width, height] = self.preview.size;
-                let ratio = egui::vec2(width as f32, height as f32);
-                let scale = (rect.width() / ratio.x).min(rect.height() / ratio.y);
-                let picture = egui::Rect::from_center_size(rect.center(), ratio * scale);
+                let picture = fit_texture(rect, self.preview.size);
+                self.texture_rect = picture;
                 ui.painter().image(
                     id,
                     picture,
@@ -1428,6 +1477,7 @@ impl eframe::App for Editor {
     // schedule UI passes rather than performing editor mutations themselves.
     fn logic(&mut self, ctx: &egui::Context, _: &mut Frame) {
         self.complete_task();
+        self.advance_queue();
         self.guard_close(ctx);
         self.autosave(ctx);
         #[cfg(target_os = "linux")]
@@ -1541,6 +1591,7 @@ impl eframe::App for Editor {
         self.confirm_removal(&ctx);
         self.confirm_rate(&ctx);
         self.show_export_settings(&ctx, frame);
+        self.queue_window(&ctx, frame);
 
         if self.info {
             let revision = crate::system::build_revision().map_or_else(String::new, |revision| {

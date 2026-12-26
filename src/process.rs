@@ -34,6 +34,68 @@ pub fn tool(name: &str) -> PathBuf {
     filename.into()
 }
 
+/// Resolve existing paths used for export and packet inspection. Some mapped
+/// Windows volumes allow file I/O but cannot report a final path by handle.
+pub(crate) fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
+    let result = path.canonicalize();
+    #[cfg(windows)]
+    let result = result.or_else(|error| checked_drive_path(path, error));
+    result
+}
+
+/// Without a final path, accept only a drive path with existing components
+/// and no junctions or symbolic links. Never turn a missing path into success.
+#[cfg(windows)]
+fn checked_drive_path(path: &Path, error: std::io::Error) -> std::io::Result<PathBuf> {
+    use std::{
+        os::windows::fs::MetadataExt,
+        path::{Component, Prefix},
+    };
+    const ERROR_UNRECOGNIZED_VOLUME: i32 = 1005;
+    if error.raw_os_error() != Some(ERROR_UNRECOGNIZED_VOLUME) {
+        return Err(error);
+    }
+    let absolute = std::path::absolute(path)?;
+    let mut components = absolute.components();
+    if !matches!(components.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        || components.next() != Some(Component::RootDir)
+        || components.any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err(std::io::Error::other(
+            "Expected an absolute Windows drive path",
+        ));
+    }
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    for component in absolute.ancestors() {
+        if component.symlink_metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::other(
+                "Cannot resolve a Windows reparse point",
+            ));
+        }
+    }
+    Ok(absolute)
+}
+
+#[cfg(windows)]
+#[test]
+fn mapped_drive_fallback_requires_existing_drive_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("staged.mkv");
+    std::fs::write(&file, b"test").unwrap();
+    let fallback = |path: &Path| checked_drive_path(path, std::io::Error::from_raw_os_error(1005));
+    let denied = std::io::Error::from_raw_os_error(5);
+    assert_eq!(
+        checked_drive_path(&file, denied)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(5)
+    );
+    assert!(fallback(dir.path()).unwrap().is_absolute());
+    assert_eq!(std::fs::read(fallback(&file).unwrap()).unwrap(), b"test");
+    assert!(fallback(&dir.path().join("absent")).is_err());
+    assert!(fallback(Path::new(r"\\server\share\output")).is_err());
+}
+
 /// Canonicalizes a local file path for media tools, rejecting non-UTF-8 paths
 /// and Windows network shares outside the supported input scope.
 pub fn local_input(path: &Path) -> Result<String> {

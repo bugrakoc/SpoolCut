@@ -5,7 +5,7 @@ Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.11.0 roadmap](../ROADMAP.md#0110--project-management-and-reliability)
+See the [0.12.0 roadmap](../ROADMAP.md#0120--export-productivity)
 for qualification progress.
 
 ```sh
@@ -49,10 +49,13 @@ incompatible remainder for further repair.
 
 Choose **Export…** to open Export Settings. The dialog shows the planned
 resolution, exact timeline FPS, duration and retained streams. Choose an
-available MKV, MP4 or MOV container and select **Continue to Save As…**.
-SpoolCut remembers the confirmed container and defaults to an available
-format when that choice is incompatible with the timeline. The save picker
-uses the chosen extension, and export protects existing files.
+available MKV, MP4 or MOV container. Enter the full destination with the
+matching extension or use **Browse…**. Select **Preflight**, review the
+estimated sizes and choose **Export** or **Add to queue**. The editor
+remembers the confirmed format when it is compatible. See the
+[export guide](../README.md#export-productivity-in-0120) for
+individual files, metadata, reports and queue behavior.
+
 H.264 and HEVC support compatible AAC-LC tracks, and MKV and MOV also
 support mono or stereo 24-bit PCM. Compatible footage can
 conform to the timeline rate between 0.4× and 2×, with codec level or

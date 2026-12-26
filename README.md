@@ -8,8 +8,10 @@ It copies audio by default and offers explicit audio encoding for speed changes.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
-**Latest stable release: [SpoolCut 0.11.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0)**.
+**Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
+
+[Export controls](#export-productivity-in-0120) let you check destinations, queue jobs and save verification reports.
 
 ## Features
 
@@ -39,7 +41,7 @@ Available for Linux x86-64 and Windows 11 x86-64.
 - Independent staged-output verification and safe rejection of unsupported
   media or timing combinations.
 
-See the [0.11.0 release notes](docs/RELEASE_NOTES_0.11.0.md) for changes,
+See the [0.12.0 release notes](docs/RELEASE_NOTES_0.12.0.md) for changes,
 qualification evidence and known limitations, and the
 [project roadmap](ROADMAP.md) for future development.
 
@@ -50,21 +52,21 @@ qualification evidence and known limitations, and the
 
 ## Download and run
 
-| Platform | SpoolCut 0.11.0 | SHA-256 checksum |
+| Platform | SpoolCut 0.12.0 | SHA-256 checksum |
 | --- | --- | --- |
-| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Linux-x86_64.AppImage.sha256) |
-| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.11.0/SpoolCut-0.11.0-Windows-x86_64.zip.sha256) |
+| Linux x86-64 | [AppImage](https://github.com/bugrakoc/SpoolCut/releases/download/v0.12.0/SpoolCut-0.12.0-Linux-x86_64.AppImage) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.12.0/SpoolCut-0.12.0-Linux-x86_64.AppImage.sha256) |
+| Windows 11 x86-64 | [Portable ZIP](https://github.com/bugrakoc/SpoolCut/releases/download/v0.12.0/SpoolCut-0.12.0-Windows-x86_64.zip) | [SHA-256](https://github.com/bugrakoc/SpoolCut/releases/download/v0.12.0/SpoolCut-0.12.0-Windows-x86_64.zip.sha256) |
 
 Both packages include libmpv, FFmpeg and FFprobe. Matching source archives
 and their checksums are available on the
-[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.11.0).
+[release page](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0).
 For future versions, see the [latest release](https://github.com/bugrakoc/SpoolCut/releases/latest).
 
 **Linux:** Make the downloaded AppImage executable and launch it:
 
 ```sh
-chmod +x SpoolCut-0.11.0-Linux-x86_64.AppImage
-./SpoolCut-0.11.0-Linux-x86_64.AppImage
+chmod +x SpoolCut-0.12.0-Linux-x86_64.AppImage
+./SpoolCut-0.12.0-Linux-x86_64.AppImage
 ```
 
 If FUSE is unavailable, launch with `--appimage-extract-and-run`.
@@ -81,8 +83,8 @@ fall back to bundled Mesa if system OpenGL is unsupported. To select
 software video preview on Linux, run the AppImage as follows.
 
 ```sh
-# Replace 0.11.0 with the version of the downloaded AppImage.
-SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.11.0-Linux-x86_64.AppImage
+# Replace 0.12.0 with the version of the downloaded AppImage.
+SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.12.0-Linux-x86_64.AppImage
 ```
 
 **Help → System Information** shows the active renderer. See
@@ -136,10 +138,44 @@ whole timeline. **Help → About SpoolCut** shows the running version.
    replacements also require explicit relinking, including after reopening
    a project saved with a source-change marker.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
-   Export Settings shows the output summary and explains disabled formats
-   before **Continue to Save As**. The status bar shows planning, copying,
-   joining and verification. **Cancel operation** stops the active export
-   or media inspection.
+   Enter the
+   destination, click **Preflight**, review the results and click **Export**.
+
+### Export productivity in 0.12.0
+
+Enter an absolute output path with the selected extension or use **Browse…**.
+Choose a new name in an existing directory. **Preflight** checks each file,
+including the muxer, stream policy, cuts, destination and available space.
+Editing the settings requires a new check. Estimates include retained media
+and an allowance for container headers and packet indexes. The destination
+volume also holds temporary segments, extracted or rendered audio and the
+staged output. Free space can change. SpoolCut rechecks each job and never
+replaces an existing output.
+
+- **Timeline** writes one file. **Each clip** writes the edited intervals in
+  order. **Each chapter** includes the opening interval from zero and starts
+  another file at each subsequent marker. Use exact safe cuts or clip joins.
+  Unsafe positions stop preflight without snapping. Both individual modes
+  turn `film.mkv` into `film-001.mkv`, `film-002.mkv` and so on. Replacement
+  audio requires a single timeline export.
+- Title, author and description use the container title, artist and comment
+  fields. **Embed markers as chapters** is available for MKV. Other formats
+  would introduce an additional chapter track outside the verified stream
+  layout. Each marker starts a chapter that ends at the next marker or file
+  end. Positions must precede the timeline end and chapter endpoints must
+  be exactly representable in nanoseconds. Individual files use local times
+  for the markers they contain. Embedding alone does not cut the video.
+- **Export** runs the current batch. **Add to queue** holds a snapshot.
+  Close the queue window to open another project and add more jobs.
+  Choose **File → Export queue and reports… → Run queue** to process them
+  in order. A failed file leaves later jobs eligible to run. **Cancel current
+  and pause** stops the active job and keeps unstarted jobs. Previously
+  published files remain intact. Waiting jobs and reports last until exit.
+- **Save reports…** saves a text record to a new file. Successful reports
+  distinguish measured file size from estimates and list the checks for
+  copied packets or samples. Explicitly encoded PCM is verified against the
+  rendered track. These checks do not evaluate perceptual quality or certify
+  playback on a particular player. Review local paths and tags before sharing.
 
 ### Supported footage
 
