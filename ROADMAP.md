@@ -1118,10 +1118,9 @@ the maintainer findings from rc.1 testing and the limits of desktop checks.
 
 ## 0.12.0 — Export productivity
 
-**0.12.0-rc.2 is ready for retesting.** See the [rc.2 checks](docs/0.12.0-rc.2-QUALIFICATION.md),
-[rc.1 Linux record](docs/0.12.0-rc.1-QUALIFICATION.md) and
-[rc.1 Windows report](docs/0.12.0-rc.1-WINDOWS-QUALIFICATION.md).
-Windows EOF and VirtIO retests and stable publication remain pending.
+**Approved for [stable publication](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0) on 2026-12-26.**
+See the [release notes](docs/RELEASE_NOTES_0.12.0.md), [RC2 qualification](docs/0.12.0-rc.2-QUALIFICATION.md)
+and [Windows retests](docs/0.12.0-rc.2-WINDOWS-QUALIFICATION.md).
 
 - [x] Overhaul the Export Settings dialog with an editable full output
   path (directory and filename) and a Browse button for optional native

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 — 2026-12-26
+
+- Check output paths, cuts and disk space before export. Queue jobs across projects and save verification reports.
+- Export individual clips or exact chapter ranges. Add descriptive tags and embed markers as Matroska chapters.
+- Support mapped Windows output drives that return error 1005. Keep marker labels clear of the time scale and neighboring markers.
+
+See the [stable release notes](docs/RELEASE_NOTES_0.12.0.md).
+
 ## 0.12.0-rc.2 — Windows qualification fixes
 
 - Sample the retained preview inside its actual bounds after restoring the window (#16).
