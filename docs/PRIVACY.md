@@ -2,7 +2,9 @@
 
 SpoolCut has no automatic telemetry, analytics, crash uploads, installation
 IDs or automatic compatibility reporting. It does not prompt you to report
-an export. Editing and stream-copy export run locally.
+an export. Editing and export run locally. The desktop or CLI sends each
+active export's timeline, referenced paths, source identities when available,
+metadata and settings to the bundled worker through local process pipes.
 
 **Help → System Information** collects details when you open the dialog.
 It uses the operating system, the current preview session and the local

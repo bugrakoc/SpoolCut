@@ -4,7 +4,7 @@ mod native;
 use std::path::PathBuf;
 
 /// Export consent is per invocation. Loading a project never authorizes encoding.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]
     /// Resolve native AAC after inspecting CLI input.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- Run each desktop and CLI export in a bundled headless worker. The parent
+  keeps the queue and publishes verified output only after a clean worker exit.
+- Split the Rust workspace into core, desktop, CLI and worker crates. Build
+  and distribute the worker with both applications.
+
 ## 1.0.0-rc.4
 
 - Keep Export Settings interactive during background checks and show compatible containers immediately. Hide **Smooth audio cuts** outside native AAC-to-PCM rendering.

@@ -1,0 +1,21 @@
+[package]
+name = "spoolcut-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "spoolcut"
+path = "src/main.rs"
+
+[dependencies]
+spoolcut = { package = "spoolcut-core", path = ".." }
+serde_json = "=1.0.150"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

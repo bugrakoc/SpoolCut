@@ -105,7 +105,7 @@ fn h264_aac_project_and_cli() {
     let oracle = PathBuf::from(env::var_os("SPOOLCUT_060_CLI").expect("set SPOOLCUT_060_CLI"))
         .canonicalize()
         .expect("locate the SpoolCut 0.6.0 CLI or extracted AppRun");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/avc-aac-ntsc.mp4");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/avc-aac-ntsc.mp4");
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path();
     assert_eq!(

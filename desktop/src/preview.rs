@@ -3,9 +3,9 @@
 //! eframe owns the registered texture. Preview owns its framebuffer and
 //! releases it and the mpv render context in on_exit before painter teardown.
 
+use crate::mpv::{Player, PlayerLibrary, SoftwareFrame, SoftwarePixels};
 use eframe::{Frame, egui, glow};
 use glow::HasContext;
-use spoolcut::mpv::{Player, PlayerLibrary, SoftwareFrame, SoftwarePixels};
 use std::time::{Duration, Instant};
 
 /// Requested video rendering policy, distinct from the window's GL backend.

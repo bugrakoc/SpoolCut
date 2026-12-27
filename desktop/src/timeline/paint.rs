@@ -869,7 +869,7 @@ mod tests {
     #[test]
     fn group_preview_animates_and_cancels() {
         let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4");
         let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
         let mut s = Session::default();
         let id = s
@@ -922,7 +922,7 @@ mod tests {
     #[test]
     fn boundary_marks_map_exact_cut_ticks_at_retimed_speed_and_limit_density() {
         let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4");
         let mut media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
         media.boundaries = vec![4000, 12000, 12001, 24000, 48000, 72000];
         media.cfr = false;

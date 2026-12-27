@@ -268,7 +268,7 @@ mod tests {
             let mut edit = Edit::default();
             let source = edit.import(
                 inspect_source(
-                    &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4"),
+                    &Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4"),
                     &cancel,
                 )
                 .unwrap(),

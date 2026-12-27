@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.0.** Isolate the existing exporter before changing
-how it writes media. The [changelog](CHANGELOG.md) covers previous releases.
+**Next milestone — 0.13.1.** Start direct video remuxing in the isolated
+worker. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -13,16 +13,18 @@ all user-facing capabilities in each release.
 
 ### 0.13.0 — Workspace and worker isolation
 
-- [ ] Separate shared core, desktop, public CLI and internal
+- [x] Separate shared core, desktop, public CLI and internal
   `spoolcut-export` crates. Keep direct FFmpeg bindings in the headless
   worker. Run the existing exporter through it first.
-- [ ] Have desktop and CLI launch one bundled child per active job by
+- [x] Have desktop and CLI launch one bundled child per active job by
   trusted path. Keep queue ownership in the parent. Exchange versioned
   JSON lines over stdin/stdout for job details, progress, cancellation,
   errors and completion. Reserve stderr for diagnostics.
-- [ ] Check worker compatibility before writing. Handle missing dependencies,
+- [x] Check worker compatibility before writing. Handle missing dependencies,
   cancellation, child failure and parent exit without orphaned jobs,
   unintended publication or loss of editor state.
+
+[Development checks and coverage limits](docs/BUILD.md#0130-development-checks)
 
 ### 0.13.1 — Direct video remuxing
 

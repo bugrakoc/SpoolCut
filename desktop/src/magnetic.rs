@@ -218,7 +218,7 @@ mod tests {
     fn fixture() -> Edit {
         let mut edit = Edit::default();
         let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4");
         let info = media::inspect(&path, &AtomicBool::new(false)).unwrap();
         let source = edit.import(Source::new(path, Some(Arc::new(info)), None));
         edit.insert(&source, 0).unwrap();

@@ -466,7 +466,7 @@ mod tests {
     use super::*;
 
     fn fixture() -> (PathBuf, Media) {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4");
         let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
         (path, media)
     }
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     #[ignore = "requires scripts/fixtures.py fixtures"]
     fn join_images_match_linear_vfr_decode() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/vfr-avc.mp4");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/vfr-avc.mp4");
         let cancel = AtomicBool::new(false);
         let media = spoolcut::media::inspect(&path, &cancel).unwrap();
         let source = Source::new(&path, &media).unwrap();

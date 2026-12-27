@@ -4,6 +4,11 @@ The active Rust project is built from the repository root using the pinned
 toolchain. Cargo.toml supplies the version. The [Rust workflow](../.github/workflows/rust.yml)
 is the authoritative cross-platform package and verification recipe.
 
+Ship the matching `spoolcut-export` from the same workspace build in
+`bin/` for both platforms and in the Windows `software/` directory beside
+the alternate desktop executable. Export requires this sibling even when
+FFmpeg and FFprobe are on PATH.
+
 ## Linux x86-64
 
 Use Debian 13 with the dependencies and Debian source repositories configured

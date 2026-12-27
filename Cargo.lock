@@ -3073,24 +3073,54 @@ dependencies = [
 ]
 
 [[package]]
-name = "spoolcut"
-version = "1.0.0-rc.4"
+name = "spoolcut-cli"
+version = "0.13.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "spoolcut-core",
+ "tempfile",
+]
+
+[[package]]
+name = "spoolcut-core"
+version = "0.13.0"
+dependencies = [
+ "libc",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spoolcut-desktop"
+version = "0.13.0"
 dependencies = [
  "eframe",
  "libc",
  "libloading 0.9.1",
  "percent-encoding",
- "proptest",
  "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
- "sha2",
+ "spoolcut-cli",
+ "spoolcut-core",
  "tempfile",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spoolcut-export"
+version = "0.13.0"
+dependencies = [
+ "spoolcut-core",
 ]
 
 [[package]]

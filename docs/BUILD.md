@@ -3,8 +3,12 @@
 SpoolCut targets native X11,
 Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
-The application version is defined in `Cargo.toml`. The desktop binary is
-`spoolcut-desktop`; the CLI is `spoolcut`.
+The root `Cargo.toml` defines the workspace version. The root crate
+`spoolcut-core` provides the editing model, media inspection, planning,
+export and worker protocol. The `desktop/` crate builds `spoolcut-desktop`
+and owns egui and libmpv. The `cli/` crate builds `spoolcut` and shares
+its command dispatcher with the desktop. The headless `worker/` crate
+builds the internal `spoolcut-export` executable.
 See the [roadmap](../ROADMAP.md) for current milestones.
 
 ```sh
@@ -15,6 +19,52 @@ cargo test --locked
 cargo test --no-default-features --locked
 cargo build --release --locked
 ```
+
+Build all three executables together before launching either application.
+For a CLI-only installation, build with
+`cargo build --locked -p spoolcut-cli -p spoolcut-export`. Keep the matching
+worker beside each executable. Worker lookup ignores PATH and media tool
+overrides. Run `python3 tests/worker.py target/release` on Linux to exercise
+relocation, protocol errors, cancellation, process death and publication races.
+
+## Export process boundary
+
+The parent retains the queue, editor state and destination. Each active job
+starts one worker. A JSON line on stdout announces the protocol and package
+versions. Both must match before the parent creates staging or sends a job.
+The stdin request carries the sequence, exact rates, referenced source paths
+and available identities, audio policy, metadata and staging location.
+An explicit cancel message or stdin closure requests cancellation.
+Progress, errors and completion use stdout. Diagnostics use stderr.
+
+The worker reopens sources and runs the existing segmented FFmpeg exporter
+and independent verification. It can hand off a staged file only. The parent
+requires completion, clean protocol EOF and successful exit, rechecks the
+destination and cancellation, then publishes without replacement. A forced
+process termination can leave private scratch files. Export never resumes
+from a previous staging directory.
+
+### 0.13.0 development checks
+
+On Linux, the locked release build, formatting and Clippy passed. The default
+and no-default-feature suites each passed 101 tests. The two ignored tests
+passed separately with the Qt 0.6.0 CLI and generated VFR fixture.
+The worker lifecycle test passed against the release binaries, including
+failure after completion and a competing destination. The desktop CLI and
+standalone CLI exported ticks 24000 through 48000 (exclusive) from
+`tests/media/export-a.mp4` with matching hashes, PTS, DTS and durations
+for all 24 video packets.
+
+The generated fixture checks and joined AAC export with no-overwrite retry
+passed against local binaries. The `avc`, `audio`, `native-audio` and
+`interrupt` stream-copy scenarios passed with codec-enabled FFmpeg.
+The system FFmpeg lacked the x264 fixture encoder.
+
+The Windows GNU all-targets cross-check passed. Native Windows execution,
+interactive desktop qualification and packaged AppImage and ZIP testing
+remain unverified for this milestone.
+
+## Local runtime
 
 Use local libmpv client API 2.3+, FFmpeg and FFprobe, or the bundled copies.
 The libmpv build must support the desired decoders. Override the tools with

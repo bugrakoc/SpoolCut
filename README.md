@@ -12,7 +12,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This guide describes the development branch based on 1.0.0-rc.4.
+This guide describes 0.13.0 development based on 1.0.0-rc.4.
 The stable download has different audio defaults and export controls.
 See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
 for that build.
@@ -431,10 +431,11 @@ cargo test --no-default-features --locked
 cargo build --release --locked
 ```
 
-Run `cargo run --release --locked` to start the editor. The built GUI
+Run `cargo run --release --locked -p spoolcut-desktop` after building the workspace. The built GUI
 is `target/release/spoolcut-desktop` (with `.exe` on Windows). The CLI is
 `target/release/spoolcut`. `Cargo.toml` is the application version source.
-The shared Python regression suite is `tests/stream_copy.py`.
+Keep the matching `spoolcut-export` executable beside both programs. Each active
+export runs in a separate process. The shared Python regression suite is `tests/stream_copy.py`.
 
 ## Reports and privacy
 

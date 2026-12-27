@@ -3,7 +3,7 @@
 use super::*;
 
 /// Empty fields omit the corresponding tag. Source tags are never inherited.
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq, Eq)]
 pub struct Metadata {
     pub title: String,
     pub author: String,

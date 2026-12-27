@@ -1,9 +1,9 @@
 //! Framework-independent playback orchestration adapted from the Slint
 //! controller. There is one in-flight load and at most one queued successor.
 
+use crate::mpv::{Notice, Player};
 use spoolcut::{
     edit::{self, Edit, Span},
-    mpv::{Notice, Player},
     process::Result,
     timing::Time,
 };
@@ -914,14 +914,15 @@ mod tests {
     /// paused in A, before any timer tick or load of B can observe it.
     #[test]
     fn marker_seek_keeps_exact_time_and_resume_rejects_replaced_nonactive_source() {
-        use spoolcut::{edit::Source, media, mpv::PlayerLibrary};
+        use crate::mpv::PlayerLibrary;
+        use spoolcut::{edit::Source, media};
         use std::{
             path::Path,
             sync::{Arc, atomic::AtomicBool},
         };
 
         let player = PlayerLibrary::load().unwrap().create(true, false).unwrap();
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media");
         let a = fixtures.join("export-a.mp4");
         let dir = tempfile::tempdir().unwrap();
         let b = dir.path().join("b.mp4");

@@ -15,7 +15,7 @@ use std::{
 };
 
 /// Supported output containers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
     Matroska,
     Mp4,
@@ -85,7 +85,8 @@ impl Container {
             .find(|format| extension.eq_ignore_ascii_case(format.extension()))
     }
 
-    pub(crate) fn for_path(path: &Path) -> Option<Self> {
+    /// Infer the requested container from a supported filename extension.
+    pub fn for_path(path: &Path) -> Option<Self> {
         Self::from_extension(path.extension()?.to_str()?)
     }
 

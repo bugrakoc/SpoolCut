@@ -16,7 +16,7 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 NAME = f"SpoolCut-{VERSION}"
 
 
@@ -181,7 +181,7 @@ def linux(executable, dist, scratch, revision):
     runtime_libraries = (mpv, xkb_x11)
     # Collect native dependencies without bundling the host ABI/driver stack.
     files = {*(lib.resolve() for lib in runtime_libraries), ffmpeg, ffprobe}
-    for source in (executable, executable.with_name("spoolcut"), ffmpeg, ffprobe, *runtime_libraries):
+    for source in (executable, executable.with_name("spoolcut"), executable.with_name("spoolcut-export"), ffmpeg, ffprobe, *runtime_libraries):
         native.copy(source, app / ("lib" if source in runtime_libraries else "bin") / source.name)
         dependencies = output("ldd", source)
         if "not found" in dependencies:
@@ -250,6 +250,7 @@ def windows(executable, dist, scratch, revision, prefix):
     roots = [
         (executable, bin_dir / "SpoolCut.exe"),
         (executable.with_name("spoolcut.exe"), bin_dir / "spoolcut-cli.exe"),
+        (executable.with_name("spoolcut-export.exe"), bin_dir / "spoolcut-export.exe"),
         (dll, bin_dir / dll.name),
     ]
     roots.extend((prefix / "bin" / name, bin_dir / name) for name in ("ffmpeg.exe", "ffprobe.exe"))
@@ -260,7 +261,7 @@ def windows(executable, dist, scratch, revision, prefix):
     packages = native.copy_pe_runtime(prefix, bin_dir, roots, files, system_dlls={"opengl32.dll"})
     software = bundle / "software"
     mesa = ("opengl32.dll", "libgallium_wgl.dll")
-    software_roots = [(executable, software / "SpoolCut.exe")]
+    software_roots = [(executable, software / "SpoolCut.exe"), (executable.with_name("spoolcut-export.exe"), software / "spoolcut-export.exe")]
     software_roots.extend((prefix / "bin" / name, software / name) for name in mesa)
     packages.update(native.copy_pe_runtime(prefix, software, software_roots, files))
     if any((bin_dir / name).exists() for name in (*mesa, "libLLVM-23.dll")):

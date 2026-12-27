@@ -400,8 +400,8 @@ mod tests {
         }"#,
         )
         .unwrap();
-        fs::copy("tests/media/export-a.mp4", deep.join("İzmir.mp4")).unwrap();
-        fs::copy("tests/media/export-b.mp4", root.join("moved/b.mp4")).unwrap();
+        fs::copy("../tests/media/export-a.mp4", deep.join("İzmir.mp4")).unwrap();
+        fs::copy("../tests/media/export-b.mp4", root.join("moved/b.mp4")).unwrap();
         let cancel = AtomicBool::new(false);
         let mut edit = project::open(&project_path, &cancel).unwrap();
         let cuts = edit.sequence.clips.clone();
@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn picker_reports_partial_failure_and_drop_rolls_back() {
         let dir = tempfile::tempdir().unwrap();
-        fs::copy("tests/media/export-a.mp4", dir.path().join("a-ü.mp4")).unwrap();
+        fs::copy("../tests/media/export-a.mp4", dir.path().join("a-ü.mp4")).unwrap();
         fs::write(dir.path().join("broken.mkv"), b"bad").unwrap();
         let roots = vec![dir.path().to_owned()];
         let cancel = AtomicBool::new(false);

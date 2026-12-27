@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn modal_gates_preflight_and_supports_cancel_and_format_selection() {
         let mut edit = Edit::default();
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/export-a.mp4");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/media/export-a.mp4");
         let media = spoolcut::media::inspect(&path, &AtomicBool::new(false)).unwrap();
         let source = edit.import(Source::new(path, Some(Arc::new(media)), None));
         edit.sequence.clips.push(Clip {
@@ -799,7 +799,7 @@ mod tests {
                     "-v",
                     "error",
                     "-i",
-                    "tests/media/export-a.mp4",
+                    "../tests/media/export-a.mp4",
                     "-f",
                     "lavfi",
                     "-i",

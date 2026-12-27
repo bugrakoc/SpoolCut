@@ -16,7 +16,9 @@ mod validation;
 mod wayland_drop;
 
 use preview::Mode;
-use spoolcut::{cli, process::Result};
+mod mpv;
+use spoolcut::process::Result;
+use spoolcut_cli as cli;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 const TITLE: &str = "SpoolCut";

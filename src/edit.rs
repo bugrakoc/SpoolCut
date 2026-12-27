@@ -140,7 +140,7 @@ impl Source {
 
 /// Independent instance of a source with a stable clip ID and half-open
 /// source-tick interval [start, end). Reordering does not rewrite its cuts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
     pub id: u64,
     pub source: String,
@@ -174,7 +174,7 @@ mod marker_time {
 
 /// Ordered single-track sequence and its rate assignment, selection and
 /// recovery state. History snapshots store this rather than media payloads.
-#[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
 pub struct Sequence {
     pub clips: Vec<Clip>,
     pub manual_rate: Option<Time>,

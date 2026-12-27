@@ -508,8 +508,8 @@ impl Player {
         speed: f64,
         paused: bool,
     ) -> Result<(), String> {
-        let format = crate::process::media_format(path)?;
-        let path = crate::process::local_input(path)?;
+        let format = spoolcut::process::media_format(path)?;
+        let path = spoolcut::process::local_input(path)?;
         let mut options = format!(
             "demuxer-lavf-format={format},start={start:.9},speed={speed:.12},pause={}",
             if paused { "yes" } else { "no" }

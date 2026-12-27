@@ -35,6 +35,7 @@ fn scroll_geometry(
 use paint::{Motion, TrackFrame};
 pub use paint::{paint_missing, source_badge};
 
+use crate::mpv::Player;
 use crate::{
     magnetic::{self, Proposal},
     session::Session,
@@ -43,7 +44,6 @@ use crate::{
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke};
 use spoolcut::{
     edit::{self, Clip, Span, View},
-    mpv::Player,
     timing::Time,
 };
 use std::{collections::HashMap, sync::Arc};

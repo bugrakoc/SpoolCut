@@ -1,50 +1,33 @@
-[package]
-name = "spoolcut"
-version = "1.0.0-rc.4"
-default-run = "spoolcut-desktop"
-autobins = false
+[workspace]
+resolver = "3"
+members = ["desktop", "cli", "worker"]
+default-members = [".", "desktop", "cli", "worker"]
+
+[workspace.package]
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
+
+[package]
+name = "spoolcut-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish = false
 
-[[bin]]
-name = "spoolcut-desktop"
-path = "src/main.rs"
-
-[[bin]]
+[lib]
 name = "spoolcut"
-path = "src/bin/spoolcut.rs"
-
-[workspace]
-resolver = "3"
-
-[features]
-default = ["opengl"]
-opengl = []
-allocation-profile = []
 
 [dependencies]
-eframe = { version = "=0.38.0", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "clipboard", "links", "default_fonts", "persistence"] }
-libloading = "=0.9.1"
-raw-window-handle = "=0.6.2"
-rfd = "=0.18.0"
 serde = { version = "=1.0.228", features = ["derive", "rc"] }
 serde_json = "=1.0.150"
 sha2 = "=0.11.3"
 tempfile = "=3.27.0"
-tracing = "=0.1.44"
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-percent-encoding = "=2.3.2"
-wayland-client = { version = "=0.31.15", features = ["system"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Registry"] }
 
 [dev-dependencies]
 proptest = "=1.12.0"
@@ -54,3 +37,6 @@ debug = 0
 
 [profile.release]
 opt-level = 2
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

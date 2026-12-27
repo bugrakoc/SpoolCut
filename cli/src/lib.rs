@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Console entry point shared by the standalone CLI and the editor's compatibility flags.
-use crate::{export, media, plan, process::Result, project};
+use spoolcut::{export, media, plan, process::Result, project};
 use std::{
     ffi::OsString,
     io::{self, Write},

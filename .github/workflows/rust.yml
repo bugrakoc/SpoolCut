@@ -3,10 +3,10 @@ name: SpoolCut Rust release candidates
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
+    paths: ['src/**', 'desktop/**', 'cli/**', 'worker/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
   pull_request:
     branches: [main]
-    paths: ['src/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
+    paths: ['src/**', 'desktop/**', 'cli/**', 'worker/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: Read package version
         id: version
-        run: python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])' >> "$GITHUB_OUTPUT"
+        run: python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' >> "$GITHUB_OUTPUT"
       - name: Install pinned Rust
         run: |
           curl --proto '=https' --tlsv1.2 -fsS https://sh.rustup.rs -o /tmp/rustup-install
@@ -53,6 +53,7 @@ jobs:
           cargo build --release --locked
           python3 scripts/fixtures.py fixtures
           cargo test --locked join_images_match_linear_vfr_decode -- --ignored
+          python3 tests/worker.py target/release
           python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
           xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py target/release/spoolcut-desktop fixtures
       - name: Package the AppImage and matching source
@@ -169,7 +170,7 @@ jobs:
       - name: Read package version
         id: version
         shell: pwsh
-        run: python -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])' >> $env:GITHUB_OUTPUT
+        run: python -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' >> $env:GITHUB_OUTPUT
       - name: Locate MSYS2 tools
         shell: msys2 {0}
         run: cygpath -w "$MINGW_PREFIX" > msys-prefix.txt

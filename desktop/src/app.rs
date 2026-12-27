@@ -9,6 +9,7 @@ use actions::{SavedProject, button};
 mod export_queue;
 mod export_settings;
 
+use crate::mpv::PlayerLibrary;
 use crate::{
     APP_ID, Gui, TITLE,
     preview::{Mode, Preview},
@@ -28,7 +29,6 @@ use spoolcut::{
     edit::{Edit, Source},
     export::{self, Container},
     media,
-    mpv::PlayerLibrary,
     process::{self, Result},
     project,
     timing::Time,
@@ -49,8 +49,10 @@ use std::{
 
 /// The native window and About dialog share the packaged artwork.
 fn app_icon() -> egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/io.github.bugrakoc.SpoolCut.png"))
-        .expect("repository app icon")
+    eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../assets/io.github.bugrakoc.SpoolCut.png"
+    ))
+    .expect("repository app icon")
 }
 
 /// Menu labels use conventional decimal names. Only the exact rates

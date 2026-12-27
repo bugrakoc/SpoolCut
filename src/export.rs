@@ -12,6 +12,9 @@ use crate::{
 };
 pub(crate) mod audio;
 mod jobs;
+pub mod protocol;
+mod worker;
+use worker::export_with;
 mod metadata;
 mod settings;
 mod space;
@@ -38,6 +41,7 @@ use std::{
 const MICROS: i64 = 1_000_000;
 
 /// Successful publication summary and any codec declaration promotion.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Export {
     pub message: String,
     /// Verification evidence for the published file.
@@ -84,26 +88,29 @@ pub fn export_selected(
     )
 }
 
-/// Recheck queued replacement identity against the same handle used for
-/// the end-of-export check. Timeline media have their own sticky identities.
-#[allow(clippy::too_many_arguments)]
-fn export_with(
-    edit: &Edit,
-    format: Container,
-    target: &Path,
-    mode: &Mode,
-    metadata: &Metadata,
-    expected: Option<&media::SourceIdentity>,
+/// Execute a single worker request. Only a private staging name is produced.
+/// The caller in the parent process owns the final no-replace operation.
+pub fn stage_job(
+    job: protocol::Request,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u8),
 ) -> Result<Export> {
+    let mut snapshot = Edit::default();
+    snapshot.sequence = job.sequence;
+    for (id, (path, _)) in &job.sources {
+        snapshot.sources.insert(
+            id.clone(),
+            crate::edit::Source::new(path.clone(), None, None),
+        );
+    }
+    let edit = &snapshot;
+    let format = job.format;
+    let mode = &job.mode;
+    let metadata = &job.metadata;
+    let expected = job.replacement.as_ref();
+    let target = job.target.as_path();
     media::check_cancel(cancel)?;
     format.check_extension(target)?;
-    match target.symlink_metadata() {
-        Ok(_) => return Err("output already exists".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.to_string()),
-    }
     // Replan with hashes: settings feasibility does not authorize copying
     // a potentially changed source.
     let replacement = if let Mode::Replace(path) = mode {
@@ -120,20 +127,27 @@ fn export_with(
     }
     progress(2);
     let mut plan = plan::prepare_mode(edit, true, cancel, mode)?;
+    // Compare the inspection used for this plan with the queued snapshot.
+    // A path could have been replaced and restored between parent checks.
+    for (id, index) in &plan.sources {
+        if let Some(expected) = &job.sources[id].1
+            && index.info.identity.as_ref() != Some(expected)
+        {
+            return Err(format!(
+                "Source changed or was replaced: {}",
+                edit.sources[id].path.display()
+            ));
+        }
+    }
     let mode = &plan.mode;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     progress(20);
     let reference = &plan.sources[&plan.clips[0].clip.source];
     let muxer = format.muxer();
-    let parent = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    // Stage on the target filesystem for no-clobber publication; temporary
-    // segments and failed outputs are owned by the temp directory.
+    // The worker owns scratch cleanup even if the parent's pipe closes.
     let stage = tempfile::Builder::new()
         .prefix(".spoolcut-")
-        .tempdir_in(parent)
+        .tempdir_in(&job.stage)
         .map_err(|error| error.to_string())?;
     let parent = process::resolved_path(stage.path()).map_err(|error| error.to_string())?;
     let annotations = metadata.prepare(edit, format, &plan)?;
@@ -212,7 +226,7 @@ fn export_with(
     {
         return Err("Replacement audio changed during export".into());
     }
-    publish(&output, target)?;
+    publish(&output, &job.stage.join("verified"))?;
     let count: usize = plan
         .clips
         .iter()
