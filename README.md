@@ -12,7 +12,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This guide describes 0.13.0 development based on 1.0.0-rc.4.
+This guide describes 0.13.1 development based on 1.0.0-rc.4.
 The stable download has different audio defaults and export controls.
 See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
 for that build.
@@ -165,9 +165,12 @@ Enter an absolute output path with the selected extension or use **Browse…**.
 Choose a new name in an existing directory. Automatic preflight checks each file,
 including the muxer, stream policy, cuts, destination and available space.
 Checks repeat automatically after settings change. Estimates include retained
-media and an allowance for container headers and packet indexes. The destination
-volume also holds temporary segments, extracted or rendered audio and the
-staged output. Free space can change. SpoolCut rechecks each job and never
+media and an allowance for container headers and packet indexes.
+Native-speed CFR video-only exports without chapters or codec declaration
+changes stream into one staged file on the destination volume. Other workflows
+can also require temporary segments and extracted or rendered audio. Space
+checks still reserve segment space conservatively for direct exports.
+Free space can change. SpoolCut rechecks each job and never
 replaces an existing output.
 
 - **Timeline** writes one file. **Each clip** writes the edited intervals in

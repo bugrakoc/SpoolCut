@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-cli"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -3084,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-core"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "libc",
  "proptest",
@@ -3097,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-desktop"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "eframe",
  "libc",
@@ -3118,8 +3118,10 @@ dependencies = [
 
 [[package]]
 name = "spoolcut-export"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
+ "cc",
+ "pkg-config",
  "spoolcut-core",
 ]
 

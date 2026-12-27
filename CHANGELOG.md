@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.1 (unreleased)
+
+- Stream native-speed CFR video-only cuts directly from the original media
+  to a single staged MP4, MOV or MKV using libavformat in the worker.
+  Keep independent packet, timing and configuration checks before publication.
+- Retain segmented export for audio, variable timing, speed changes, chapter
+  embedding and codec declaration changes. Space checks remain conservative.
+
 ## 0.13.0 (unreleased)
 
 - Run each desktop and CLI export in a bundled headless worker. The parent

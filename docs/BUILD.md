@@ -9,6 +9,10 @@ export and worker protocol. The `desktop/` crate builds `spoolcut-desktop`
 and owns egui and libmpv. The `cli/` crate builds `spoolcut` and shares
 its command dispatcher with the desktop. The headless `worker/` crate
 builds the internal `spoolcut-export` executable.
+The worker needs a C compiler and matching libavformat, libavcodec and
+libavutil headers and shared libraries. On Debian install pkg-config,
+libavformat-dev, libavcodec-dev and libavutil-dev. For MSVC follow the
+[Windows instructions](WINDOWS.md). Only the worker links these libraries.
 See the [roadmap](../ROADMAP.md) for current milestones.
 
 ```sh
@@ -37,12 +41,46 @@ and available identities, audio policy, metadata and staging location.
 An explicit cancel message or stdin closure requests cancellation.
 Progress, errors and completion use stdout. Diagnostics use stderr.
 
-The worker reopens sources and runs the existing segmented FFmpeg exporter
-and independent verification. It can hand off a staged file only. The parent
+The worker reopens sources and rebuilds the packet plan with hashes.
+For native-speed constant-rate video without audio, chapters or codec
+declaration changes, it writes directly to a single seekable staged file.
+Other jobs retain the segmented FFmpeg exporter. Both paths require
+independent verification. A direct remux error aborts the job. The parent
 requires completion, clean protocol EOF and successful exit, rechecks the
 destination and cancellation, then publishes without replacement. A forced
 process termination can leave private scratch files. Export never resumes
 from a previous staging directory.
+
+### 0.13.1 development checks
+
+The direct writer opens one input at a time and scans video packets in
+decode order to reach each half-open range. Late or repeated cuts can
+reread a source prefix. One reusable AVPacket feeds the single-stream
+muxer. FFmpeg maintains its own I/O buffers and container indexes.
+Planning and independent FFprobe verification still retain per-packet
+evidence. Peak space estimates still include the legacy segment allowance
+pending the storage work in 0.13.4.
+
+After generating fixtures, run `python3 tests/direct.py target/release/spoolcut`
+on Linux. The test rejects segmented muxing, observes the private staging
+directory, checks ordered SHA-256 payloads and presentation times across
+repeated cuts and different sources, and checks MP4 decode times and sample
+durations for the non-reordered case. A deliberately altered final hash
+must stop publication and leave no staging directory.
+
+On Linux with libavformat 63, the locked release build and formatting
+passed. Clippy and 101 tests passed in both default and no-default-feature
+configurations. The ignored Qt 0.6.0 CLI and VFR thumbnail regressions
+passed separately. Worker lifecycle and generated fixture checks passed.
+Both CLI entry points passed the direct regression for MP4, MOV and MKV,
+including the B-frame fixture. Removing AAC from the 30000/1001 fixture
+retained all 60 selected video packet hashes for ticks 30030 through 90090
+(exclusive) in each container.
+
+The native-video, AVC, HEVC, short-tail, VFR and interruption scenarios
+passed with codec-enabled FFmpeg tools. These exercise both export paths.
+Windows compilation and execution, interactive desktop use, packaged
+builds and large-project resource measurements remain unverified here.
 
 ### 0.13.0 development checks
 

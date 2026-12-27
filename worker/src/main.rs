@@ -1,4 +1,5 @@
 //! Headless single-job exporter. Stdout is exclusively the protocol channel.
+mod remux;
 use spoolcut::{
     export::{
         protocol::{self, Command, Event},
@@ -28,7 +29,7 @@ fn run() -> Result<()> {
             CANCEL.store(true, Ordering::Relaxed);
         })
         .map_err(|e| e.to_string())?;
-    let result = stage_job(*job, &CANCEL, &mut |percent| {
+    let result = stage_job::<remux::Writer>(*job, &CANCEL, &mut |percent| {
         if protocol::send(&mut io::stdout(), Event::Progress(percent)).is_err() {
             CANCEL.store(true, Ordering::Relaxed);
         }

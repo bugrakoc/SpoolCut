@@ -1,7 +1,6 @@
 //! Video stream copy and explicit audio handling with verified publication.
 //!
-//! Select compressed packets or exact PCM sample bytes, stage ISO segments,
-//! join them, then probe the final output. Muxer success alone is not proof.
+//! Probe direct and segmented outputs independently. Muxer success alone is not proof.
 use crate::{
     edit::Edit,
     media::{self, Index, Packet},
@@ -11,6 +10,8 @@ use crate::{
     video,
 };
 pub(crate) mod audio;
+mod direct;
+pub use direct::VideoWriter;
 mod jobs;
 pub mod protocol;
 mod worker;
@@ -90,7 +91,7 @@ pub fn export_selected(
 
 /// Execute a single worker request. Only a private staging name is produced.
 /// The caller in the parent process owns the final no-replace operation.
-pub fn stage_job(
+pub fn stage_job<W: VideoWriter>(
     job: protocol::Request,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u8),
@@ -155,26 +156,31 @@ pub fn stage_job(
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
     let mut pcm_hash = Sha256::new();
-    let delay = if mode.native() && mode.audio_only() {
+    let output = parent.join(format!("output.{}", format.extension()));
+    let direct = direct::eligible(&plan, metadata);
+    let delay = if direct {
+        direct::write::<W>(&plan, edit, &output, muxer, metadata, cancel, progress)?
+    } else if mode.native() && mode.audio_only() {
         0
     } else {
         stage_segments(&plan, edit, &manifest, &mut pcm_hash, cancel, progress)?
     };
-    let output = parent.join(format!("output.{}", format.extension()));
     let pcm_hash = pcm_hash.finalize();
     let prepared = plan.track.take();
     let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
-    progress(65);
-    join(
-        &annotations,
-        &plan,
-        &manifest,
-        &output,
-        muxer,
-        false,
-        track.as_ref(),
-        cancel,
-    )?;
+    if !direct {
+        progress(65);
+        join(
+            &annotations,
+            &plan,
+            &manifest,
+            &output,
+            muxer,
+            false,
+            track.as_ref(),
+            cancel,
+        )?;
+    }
     progress(80);
     // Only a duration mismatch permits an audio-bearing tail retry;
     // structural or payload errors fail immediately.
@@ -187,7 +193,7 @@ pub fn stage_job(
         track.as_ref(),
         cancel,
     )? {
-        if reference.info.audio.is_none() {
+        if direct || reference.info.audio.is_none() {
             return Err(error);
         }
         fs::remove_file(&output).map_err(|error| error.to_string())?;
@@ -243,6 +249,11 @@ pub fn stage_job(
         "omitted".to_string()
     } else {
         format!("{pictures} copied packets, payload hashes, configuration and timing checked")
+    };
+    let video = if direct {
+        format!("{video} (direct remux)")
+    } else {
+        video
     };
     let audio = match mode {
         Mode::Native { smooth, .. } => format!(

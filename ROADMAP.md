@@ -1,6 +1,6 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.1.** Start direct video remuxing in the isolated
+**Next milestone — 0.13.2.** Integrate audio with direct remuxing in the isolated
 worker. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
@@ -28,13 +28,15 @@ all user-facing capabilities in each release.
 
 ### 0.13.1 — Direct video remuxing
 
-- [ ] Start with video-only export. Read planned compressed packets from
+- [x] Start with video-only export. Read planned compressed packets from
   original sources through libavformat and write one seekable staged
   output beside the destination. Eliminate intermediate video segments.
-- [ ] Preserve packet payloads, exact cut ranges, codec configuration,
+- [x] Preserve packet payloads, exact cut ranges, codec configuration,
   decode and presentation order, and final frame duration. Bound buffering,
   document unsafe bindings and retain independent verification and safe
   publication without overwriting existing files.
+
+[Initial coverage and development checks](docs/BUILD.md#0131-development-checks)
 
 ### 0.13.2 — Audio integration
 

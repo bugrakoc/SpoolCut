@@ -25,7 +25,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
-            ffmpeg libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+            ffmpeg libavformat-dev libavcodec-dev libavutil-dev libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-xkb1 libdbus-1-3 fonts-dejavu-core x11-utils xvfb xauth xdotool \
             squashfs-tools xz-utils zstd
           sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources \
@@ -54,6 +54,7 @@ jobs:
           python3 scripts/fixtures.py fixtures
           cargo test --locked join_images_match_linear_vfr_decode -- --ignored
           python3 tests/worker.py target/release
+          python3 tests/direct.py target/release/spoolcut
           python3 scripts/verify-fixtures.py target/release/spoolcut-desktop fixtures
           xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py target/release/spoolcut-desktop fixtures
       - name: Package the AppImage and matching source
@@ -179,6 +180,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $native = (Get-Content msys-prefix.txt).Trim()
+          $env:SPOOLCUT_FFMPEG_PREFIX = $native
           $env:PATH = "$native\bin;$env:PATH"
           rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
           cargo fmt --all --check

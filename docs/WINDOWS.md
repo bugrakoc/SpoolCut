@@ -31,6 +31,7 @@ make the UCRT64 bin directory available on PATH in PowerShell (adjust
 the path to your MSYS2 installation):
 
 ```powershell
+$env:SPOOLCUT_FFMPEG_PREFIX = "C:\msys64\ucrt64"
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
