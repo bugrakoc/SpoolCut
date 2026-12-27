@@ -337,10 +337,15 @@ impl InspectionCache {
             let mut tags = metadata.clone();
             tags.chapters &= !edit.sequence.markers.is_empty();
             let check = || -> Result<Estimate> {
-                let plan = plan::prepare_cached(&edit, false, cancel, mode, Some(self))?;
-                check_format(&plan, format, &muxers, cancel)?;
+                let mut plan = plan::prepare_cached(&edit, false, cancel, mode, Some(self))?;
+                plan.declaration = check_format(&plan, format, &muxers, cancel)?;
                 let annotations = tags.prepare(&edit, format, &plan)?;
-                let size = space::estimate(&plan, format, annotations.overhead())?;
+                let size = space::estimate(
+                    &plan,
+                    format,
+                    annotations.overhead(),
+                    direct::eligible(&plan, &tags),
+                )?;
                 size.check(free)?;
                 Ok(size)
             };

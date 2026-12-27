@@ -440,7 +440,7 @@ mod tests {
             let edit = audio_edit(scratch.path().join(format!("{codec}.mov")), codec, &cancel);
             let mut plan =
                 plan::prepare_mode(&edit, false, &cancel, &super::super::Mode::Audio).unwrap();
-            let peak = super::super::space::estimate(&plan, format, 0)
+            let peak = super::super::space::estimate(&plan, format, 0, false)
                 .unwrap()
                 .peak();
             for index in plan.sources.values_mut() {
@@ -448,11 +448,33 @@ mod tests {
                     packet.size = "100000000".into();
                 }
             }
-            let estimate = super::super::space::estimate(&plan, format, 0).unwrap();
+            let estimate = super::super::space::estimate(&plan, format, 0, false).unwrap();
             assert_eq!(estimate.peak(), peak);
             assert!(estimate.check(peak).is_ok());
             assert!(estimate.check(peak - 1).is_err());
         }
+    }
+
+    /// The extracted packet file can be larger than the retained slice.
+    /// Change packet evidence alone to isolate its contribution to peak space.
+    #[test]
+    fn pcm_peak_includes_complete_boundary_packets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let edit = audio_edit(dir.path().join("pcm.mov"), "pcm_s24le", &cancel);
+        let mut plan =
+            plan::prepare_mode(&edit, false, &cancel, &super::super::Mode::Copy).unwrap();
+        let estimate = |plan: &plan::Plan| {
+            super::super::space::estimate(plan, Container::QuickTime, 0, true).unwrap()
+        };
+        let before = estimate(&plan);
+        let clip = &plan.clips[0];
+        let source = plan.sources.get_mut(&clip.clip.source).unwrap();
+        let packet = &mut source.audio_packets[clip.audio.start];
+        packet.size = (packet.bytes().unwrap() + 3072).to_string();
+        let after = estimate(&plan);
+        assert_eq!(after.output, before.output);
+        assert_eq!(after.temporary, before.temporary + 3072);
     }
 
     /// Alternate two physical files for 100 joins. Audio-only evidence

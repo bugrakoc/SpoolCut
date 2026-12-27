@@ -290,37 +290,42 @@ def aac_roundtrip(root, cli):
 
 def aac_fragment_tail(root, cli, source, cuts):
     probe_tool = os.environ.get("SPOOLCUT_FFPROBE") or shutil.which("ffprobe")
-    mux_tool = os.environ.get("SPOOLCUT_FFMPEG") or shutil.which("ffmpeg")
-    wrapper = root / "fragment-tail-tool"
-    wrapper.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, subprocess, sys\n"
-        "from pathlib import Path\n"
-        "tool, args = Path(sys.argv[0]).name, sys.argv[1:]\n"
-        "name = Path(args[-1]).name\n"
-        "staged = name in ('output.mp4', 'output.mov')\n"
-        "if tool == 'tail-ffprobe':\n"
-        f"    executable = {probe_tool!r}\n"
-        "    if (staged or name.startswith('full tail ')) and '-show_packets' in args:\n"
-        "        data = json.loads(subprocess.check_output([executable, *args]))\n"
-        "        audio = [p for p in data['packets'] if p['stream_index'] == 1]\n"
-        "        for p in audio[-1:] if staged else audio:\n"
-        "            p.pop('duration', None)\n"
-        "        print(json.dumps(data))\n"
-        "        sys.exit(0)\n"
-        "else:\n"
-        f"    executable = {mux_tool!r}\n"
-        "    if staged and os.environ.get('SPOOLCUT_TEST_SHORT_TAIL'):\n"
-        "        audio = args.index('-bsf:a') + 1\n"
-        "        last = int(os.environ['SPOOLCUT_TEST_SHORT_TAIL']) - 1\n"
-        "        args[audio] = f\"setts=duration='if(eq(N,{last}),512,1024)'\"\n"
-        "os.execv(executable, [executable, *args])\n", encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
-    ffmpeg = root / "tail-ffmpeg"
+    # Corrupt the actual fragment after probing. Direct remuxing no longer
+    # invokes an FFmpeg join command whose bitstream filter we can replace.
     ffprobe = root / "tail-ffprobe"
-    ffmpeg.symlink_to(wrapper.name)
-    ffprobe.symlink_to(wrapper.name)
+    ffprobe.write_text(f"#!{sys.executable}\nexecutable = {probe_tool!r}\n" + """
+import json, os, subprocess, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+path = Path(args[-1])
+staged = path.name in ('output.mp4', 'output.mov')
+if (staged or path.name.startswith('full tail ')) and '-show_packets' in args:
+    data = json.loads(subprocess.check_output([executable, *args]))
+    audio = [p for p in data['packets'] if p['stream_index'] == 1]
+    for p in audio[-1:] if staged else audio:
+        p.pop('duration', None)
+    if staged and os.environ.get('SPOOLCUT_TEST_SHORT_TAIL'):
+        # These fixtures have one run per track and audio last in each
+        # fragment. Patch its duration field or the inherited tfhd default.
+        buf = bytearray(path.read_bytes())
+        word = lambda i: int.from_bytes(buf[i:i+4], 'big')
+        header = buf.rindex(b'tfhd') + 4
+        run = buf.index(b'trun', header) + 4
+        assert word(header + 4) == 2 and word(header) & 11 == 8
+        flags = word(run)
+        offset = header + 8
+        if flags & 0x100:
+            stride = 4 * (flags & 0xf00).bit_count()
+            offset = run + 8 + 4 * (flags & 5).bit_count() + (word(run+4)-1) * stride
+        assert word(offset) == 1024
+        buf[offset:offset+4] = (512).to_bytes(4, 'big')
+        path.write_bytes(buf)
+    print(json.dumps(data))
+    sys.exit(0)
+os.execv(executable, [executable, *args])
+""", encoding="utf-8")
+    ffprobe.chmod(0o755)
     project = root / "fragment tail.json"
     for count, ranges in enumerate(((cuts[1:3],), (cuts[1:3], cuts[2:4])), 1):
         save_project(project, {"a": source.name}, [clip("a", *bounds) for bounds in ranges])
@@ -330,7 +335,7 @@ def aac_fragment_tail(root, cli, source, cuts):
         for extension in ("mp4", "mov"):
             complete = root / f"full tail {count}.{extension}"
             shortened = root / f"short tail {count}.{extension}"
-            with patch.dict(os.environ, SPOOLCUT_FFMPEG=str(ffmpeg), SPOOLCUT_FFPROBE=str(ffprobe)):
+            with patch.dict(os.environ, SPOOLCUT_FFPROBE=str(ffprobe)):
                 copy_export(cli, project, complete)
                 assert len(packets(complete, "a:0")) == audio_count
                 info = cli_json(cli, "inspect", complete)

@@ -29,11 +29,20 @@ impl Estimate {
 /// Budget ISO sample tables/fragments, container indexes and per-file headers.
 /// Audio-only jobs never stage video. Extracted PCM files coexist with
 /// segments, and encoded audio can require a full clip beside the raw track.
-pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Estimate> {
+pub(super) fn estimate(
+    plan: &Plan,
+    format: Container,
+    extra: u64,
+    direct: bool,
+) -> Result<Estimate> {
     // A small fixed header plus per-packet tables is closer for short
     // individual files. Keep conservative scratch space for filesystem blocks.
     let mut output = 4096u128 + extra as u128;
     let mut temporary = 65536u128 + extra as u128;
+    // write_pcm verifies complete packets before trimming either edge.
+    // The direct writer removes each slice before extracting the next.
+    // Segmented export retains all slices alongside its muxed segments.
+    let mut extraction = 0;
     let overhead = if format.is_matroska() { 24 } else { 40 };
     for clip in &plan.clips {
         if plan.mode.native() && plan.mode.audio_only() {
@@ -52,14 +61,23 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
         }
         let audio = if let Some(pcm) = &clip.pcm {
             let size = pcm.count as u128 * index.pcm_block as u128;
-            temporary += size;
+            let packets = bytes(&index.audio_packets[clip.audio.clone()])?;
+            if direct {
+                extraction = extraction.max(packets + size);
+            } else {
+                extraction = extraction.max(packets);
+                temporary += size;
+            }
             size
         } else {
             bytes(&index.audio_packets[clip.audio.clone()])?
         };
-        temporary += 65536 + audio + 48 * clip.audio.len() as u128;
+        if !direct {
+            temporary += 65536 + audio + 48 * clip.audio.len() as u128;
+        }
         output += audio + overhead * clip.audio.len() as u128;
     }
+    temporary += extraction;
     if let Some(track) = &plan.track {
         let raw = track.samples as u128 * track.channels as u128 * 3;
         output += raw + overhead * (track.samples as u128).div_ceil(1024);

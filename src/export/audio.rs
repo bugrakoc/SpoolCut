@@ -55,8 +55,8 @@ impl Mode {
 /// Headerless little-endian samples owned by the export staging directory.
 #[derive(Clone)]
 pub(crate) struct Track {
-    path: PathBuf,
-    rate: i64,
+    pub(super) path: PathBuf,
+    pub(super) rate: i64,
     pub(super) channels: usize,
     pub(super) samples: i64,
     digest: Vec<u8>,

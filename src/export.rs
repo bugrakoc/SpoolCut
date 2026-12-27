@@ -152,22 +152,32 @@ pub fn stage_job<W: VideoWriter>(
         .map_err(|error| error.to_string())?;
     let parent = process::resolved_path(stage.path()).map_err(|error| error.to_string())?;
     let annotations = metadata.prepare(edit, format, &plan)?;
-    let estimate = space::estimate(&plan, format, annotations.overhead())?;
+    let direct = direct::eligible(&plan, metadata);
+    let estimate = space::estimate(&plan, format, annotations.overhead(), direct)?;
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
     let mut pcm_hash = Sha256::new();
     let output = parent.join(format!("output.{}", format.extension()));
-    let direct = direct::eligible(&plan, metadata);
+    let prepared = plan.track.take();
+    let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
     let delay = if direct {
-        direct::write::<W>(&plan, edit, &output, muxer, metadata, cancel, progress)?
+        direct::write::<W>(
+            &plan,
+            edit,
+            &output,
+            muxer,
+            metadata,
+            track.as_ref(),
+            &mut pcm_hash,
+            cancel,
+            progress,
+        )?
     } else if mode.native() && mode.audio_only() {
         0
     } else {
         stage_segments(&plan, edit, &manifest, &mut pcm_hash, cancel, progress)?
     };
     let pcm_hash = pcm_hash.finalize();
-    let prepared = plan.track.take();
-    let track = audio::stage(&plan, edit, &parent, prepared, cancel)?;
     if !direct {
         progress(65);
         join(

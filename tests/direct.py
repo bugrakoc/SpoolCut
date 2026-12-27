@@ -10,10 +10,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def packets(path):
+def packets(path, stream="v:0"):
     return json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_packets", "-show_data_hash", "sha256",
-        "-select_streams", "v:0", "-of", "json", path,
+        "-select_streams", stream, "-of", "json", path,
     ]))["packets"]
 
 
@@ -27,7 +27,10 @@ from pathlib import Path
 args = sys.argv[1:]
 path = Path(args[-1])
 if path.parent.name.startswith(".spoolcut-") and "-show_packets" in args:
-    assert list(path.parent.iterdir()) == [path], list(path.parent.iterdir())
+    allowed = {path}
+    if os.environ.get("TRACK"):
+        allowed.add(path.parent / "track.raw")
+    assert set(path.parent.iterdir()) == allowed, list(path.parent.iterdir())
     Path(os.environ["OBSERVED"]).touch()
     if os.environ.get("CORRUPT"):
         data = json.loads(subprocess.check_output(["ffprobe", *args]))
@@ -86,8 +89,66 @@ exec ffmpeg "$@"
         assert result.returncode == 1 and b"payload or framing changed" in result.stderr, result
         assert not output.exists() and not list(root.glob(".spoolcut-*"))
 
+    # Both fixtures contain 48 kHz mono audio. Reverse two seconds so
+    # the first AAC frame is delayed and the join has a real gap.
+    def pcm(path):
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", path, "-map", "0:a", "-f", "s24le", "-",
+        ])
+
+    replacement = root / "replacement.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=330:sample_rate=44100:duration=2",
+                    "-c:a", "pcm_s24le", replacement], check=True)
+    for name, source, flags, ext in [
+        ("aac", "avc-aac.mp4", ["--copy"], "mkv"),
+        ("delayed", "avc-aac.mp4", ["--copy"], "mp4"),
+        ("pcm", "hevc-pcm.mov", ["--copy"], "mov"),
+        ("default", "avc-aac.mp4", [], "mkv"),
+        ("replacement", "avc-aac.mp4", ["--replace", replacement], "mkv"),
+        ("rendered", "avc-aac.mp4", ["--encode-pcm"], "mov"),
+        ("smooth", "avc-aac.mp4", ["--pcm", "--smooth-audio-cuts"], "mov"),
+    ]:
+        source = ROOT / "fixtures" / source
+        project.write_text(json.dumps({
+            "sources": {"a": str(source)},
+            "clips": [dict(source="a", in_pts=t, out_pts=t + 24000) for t in (24000, 0)],
+        }))
+        output = root / f"{name}.{ext}"
+        observed.unlink(missing_ok=True)
+        subprocess.run([app, "export", project, output, *flags], check=True, timeout=90,
+                       env=env if "--copy" in flags else dict(env, TRACK="1"))
+        assert observed.exists() and not list(root.glob(".spoolcut-*"))
+        video = packets(source)
+        assert [p["data_hash"] for p in packets(output)] == [
+            p["data_hash"] for p in video[24:48] + video[:24]
+        ]
+        if name in ("aac", "delayed"):
+            original = packets(source, "a:0")
+            expected = [(p["data_hash"], p["pts"] - t + i * 48000)
+                        for i, t in enumerate((48000, 0)) for p in original
+                        if t <= p["pts"] and p["pts"] + 1024 <= t + 48000]
+            actual = packets(output, "a:0")
+            assert [p["data_hash"] for p in actual] == [h for h, _ in expected]
+            assert not actual[0].get("side_data_list")
+            for packet, (_, sample) in zip(actual, expected):
+                assert abs(float(packet["pts_time"]) * 48000 - sample) <= (25 if ext == "mkv" else 0.1)
+        elif name == "replacement":
+            assert pcm(output) == pcm(replacement)
+        elif name in ("default", "pcm", "smooth"):
+            raw = pcm(source)
+            size = 48000 * 3
+            expected = raw[size:2*size] + raw[:size]
+            actual = pcm(output)
+            if name == "smooth":
+                assert actual[size-3:size+3] == bytes(6)
+                assert actual[:size-720] == expected[:size-720]
+                assert actual[size+720:] == expected[size+720:]
+            else:
+                assert actual == expected
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="direct ü ") as directory:
         check(Path(sys.argv[1]).resolve(), Path(directory))
-    print("Direct packet order, clocks, single-file staging and verification rejection passed")
+    print("Direct video, AAC, PCM, staging and verification rejection passed")

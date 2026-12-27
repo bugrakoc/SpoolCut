@@ -29,7 +29,11 @@ unsafe extern "C" {
         format: *const c_char,
         stream: c_int,
         skip: usize,
+        audio: c_int,
+        delayed: c_int,
     ) -> c_int;
+    fn sc_pcm(r: *mut c_void, rate: c_int, channels: c_int) -> c_int;
+    fn sc_audio(r: *mut c_void, pts: i64, data: *const u8, size: c_int) -> c_int;
     fn sc_packet(r: *mut c_void, pts: i64, dts: i64, duration: i64) -> c_int;
     fn sc_finish(r: *mut c_void) -> c_int;
     fn sc_free(r: *mut c_void);
@@ -123,11 +127,42 @@ impl VideoWriter for Writer {
         Ok(writer)
     }
 
-    fn select(&mut self, source: &Path, stream: usize, skip: usize) -> Result<()> {
+    fn pcm(&mut self, rate: i64, channels: usize) -> Result<()> {
+        let rate = rate.try_into().map_err(|_| "PCM rate overflow")?;
+        let channels = channels.try_into().map_err(|_| "PCM channel overflow")?;
+        // SAFETY: exclusive context, scalar arguments checked by the adapter.
+        check("configuring PCM", unsafe {
+            sc_pcm(self.handle.as_ptr(), rate, channels)
+        })
+    }
+
+    fn audio(&mut self, pts: i64, pcm: Option<&[u8]>) -> Result<()> {
+        if !self.selected {
+            return Err("Missing remux input".into());
+        }
+        let data = pcm.map_or(ptr::null(), |p| p.as_ptr());
+        let size = pcm
+            .map_or(0, |p| p.len())
+            .try_into()
+            .map_err(|_| "PCM packet overflow")?;
+        // SAFETY: a non-null slice is copied before returning. Null requests
+        // AAC from the adapter's own checked input cursor.
+        check("writing audio", unsafe {
+            sc_audio(self.handle.as_ptr(), pts, data, size)
+        })
+    }
+
+    fn select(
+        &mut self,
+        source: &Path,
+        stream: usize,
+        skip: usize,
+        aac_delayed: Option<bool>,
+    ) -> Result<()> {
         self.selected = false;
         let path = path_string(&std::path::absolute(source).map_err(|e| e.to_string())?)?;
         let format = string(process::media_format(source)?)?;
-        let stream = stream.try_into().map_err(|_| "Video index overflow")?;
+        let stream = stream.try_into().map_err(|_| "Stream index overflow")?;
         // SAFETY: exclusive live context, strings borrowed for this call
         // only. The adapter bounds-checks the stream before dereferencing.
         check("selecting input", unsafe {
@@ -137,9 +172,11 @@ impl VideoWriter for Writer {
                 format.as_ptr(),
                 stream,
                 skip,
+                aac_delayed.is_some().into(),
+                aac_delayed.unwrap_or_default().into(),
             )
         })?;
-        self.selected = true;
+        self.selected = aac_delayed.is_none();
         Ok(())
     }
 

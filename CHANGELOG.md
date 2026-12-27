@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.2 (unreleased)
+
+- Interleave copied AAC with native-speed CFR video in the isolated worker.
+  Preserve complete frames and gaps without intermediate video segments.
+- Feed verified PCM cuts, native AAC rendering, optional smoothing, explicit
+  PCM encoding and replacement tracks into the same direct writer.
+  Keep audio-only exports free of video staging.
+- Include complete PCM packet extraction in temporary storage estimates.
+
 ## 0.13.1 (unreleased)
 
 - Stream native-speed CFR video-only cuts directly from the original media

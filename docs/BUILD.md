@@ -42,14 +42,50 @@ An explicit cancel message or stdin closure requests cancellation.
 Progress, errors and completion use stdout. Diagnostics use stderr.
 
 The worker reopens sources and rebuilds the packet plan with hashes.
-For native-speed constant-rate video without audio, chapters or codec
-declaration changes, it writes directly to a single seekable staged file.
-Other jobs retain the segmented FFmpeg exporter. Both paths require
+For native-speed constant-rate video without chapters or codec declaration
+changes, it writes directly to a seekable staged file when the plan has
+a picture grid or complete decode timestamps. Other video jobs retain
+the segmented FFmpeg exporter. Both paths require
 independent verification. A direct remux error aborts the job. The parent
 requires completion, clean protocol EOF and successful exit, rechecks the
 destination and cancellation, then publishes without replacement. A forced
 process termination can leave private scratch files. Export never resumes
 from a previous staging directory.
+
+### 0.13.2 development checks
+
+Direct AAC copy opens independent video and audio cursors on the same
+source. Each scans to its planned stream ordinal. The worker submits whole
+1024-sample frames using the indexed sample positions relative to each cut.
+This keeps leading and internal gaps. The muxer interleaves the streams
+across GOP boundaries. Source priming has already been excluded from the
+selection and must not become an output decoder delay.
+
+Copied PCM uses one extraction of complete packets and one verified slice
+per clip. The writer releases each slice after use and keeps a continuous
+sample count. Rendered and replacement PCM use the prepared raw track.
+Native rendering also needs the largest decoded source, and explicit
+encoding needs room for a rendered clip. Estimates still include a
+conservative segment allowance until 0.13.4. Audio-only exports keep their
+existing audio paths and never write video segments.
+
+Run `python3 tests/direct.py target/release/spoolcut` with generated fixtures
+to exercise the direct path with segmented muxing disabled. The audio cases
+check reversed cuts, delayed AAC, PCM samples, smoothing and scratch files.
+The `mixed` scenario in `tests/stream_copy.py` also corrupts a staged ISO
+fragment to check rejection when the probe omits the last AAC duration.
+
+On Linux with libavformat 63, formatting and the locked release build
+passed. Clippy and 102 tests passed in both default and no-default-feature
+configurations. Both CLI entry points passed the direct tests, including
+44.1 kHz replacement PCM. The worker lifecycle, generated fixtures,
+Qt 0.6.0 CLI parity and VFR thumbnail checks passed. The stream-copy
+scenarios `avc`, `hevc`, `main10`, `mixed`, `cover-art`, `short-tail`,
+`pcm`, `audio`, `native-audio` and `interrupt` passed with codec-enabled
+FFmpeg tools. The native audio checks compare samples against a full
+decode at 44.1 and 48 kHz, including repeated cuts and intentional gaps.
+Interactive desktop use, Windows, packaged builds and large-project
+resource measurements remain unverified for this milestone.
 
 ### 0.13.1 development checks
 

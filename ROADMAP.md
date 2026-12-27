@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.2.** Integrate audio with direct remuxing in the isolated
-worker. The [changelog](CHANGELOG.md) covers previous releases.
+**Next milestone — 0.13.3.** Extend direct remuxing to retiming, supported
+VFR cases and container parity. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -40,10 +40,12 @@ all user-facing capabilities in each release.
 
 ### 0.13.2 — Audio integration
 
-- [ ] Interleave copied AAC and integrate existing PCM copy and rendering
+- [x] Interleave copied AAC and integrate existing PCM copy and rendering
   paths. Preserve sample-accurate cuts, intentional gaps, sync, audio
   defaults and optional smoothing. Keep audio-only jobs free of video
   staging. Retain necessary audio scratch files and account for their peak.
+
+[Audio coverage and development checks](docs/BUILD.md#0132-development-checks)
 
 ### 0.13.3 — Timing and container parity
 
