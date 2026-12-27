@@ -1301,6 +1301,9 @@ See the [rc.3 Linux checks and remaining qualification](docs/1.0.0-rc.3-QUALIFIC
 
 ### 1.0.0-rc.4 — Responsive Export settings
 
+- [ ] Hide **Smooth audio cuts** whenever it is unavailable. Verify that
+  switching export options hides the checkbox immediately when ineligible
+  and restores it when eligible again.
 - [ ] Keep controls visible and interactive while checks run. Update container
   choices immediately from known compatibility rules. Show any pending check
   inline and gate export and queue submission until current settings pass.
