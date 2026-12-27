@@ -4,7 +4,7 @@ Download the Linux x86-64 AppImage or the Windows 11 x86-64 portable ZIP
 from [Releases](https://github.com/bugrakoc/SpoolCut/releases).
 See the [compatibility matrix](COMPATIBILITY.md) for tested Linux
 configurations and the [README](../README.md#download-and-run) for launch
-instructions and renderer settings. Use the latest stable Rust release (0.6.1 or newer) for current testing.
+instructions and renderer settings. Use the latest stable release for current testing.
 
 Start with two short, ordinary MP4 or MOV clips from the same device and
 recording mode. Use H.264 (`avc1`) or HEVC (`hvc1`) with one AAC-LC audio
@@ -24,8 +24,8 @@ covers the restrictions in more detail.
 | 6 | Drag a clip body past another clip. | Order changes and the sequence stays gapless. |
 | 7 | Play from just before a join. | Playback continues into the next clip. Note any pause or audio glitch. |
 | 8 | Press **Ctrl+Z**, then **Ctrl+Shift+Z**. | The last edit is undone and restored. |
-| 9 | Save a project, close it and reopen the JSON. | Sources, edits and order come back. |
-| 10 | Choose **File → Export** and select MKV. Use **Export Matroska** in 0.4.x. | Export and verification finish. |
+| 9 | Save a project, close it and reopen the project. | Sources, edits and order come back. |
+| 10 | Choose **File → Export** and select MKV. | Export and verification finish. |
 | 11 | Open the MKV in your usual player. | Check the cut order, playback across joins, duration and A/V sync. |
 
 ## Optional extended tests
@@ -53,19 +53,18 @@ covers the restrictions in more detail.
   different scaling. Check the file picker, timeline, dialogs and preview.
 - Compare planned and actual export duration, A/V sync, and playback at
   the start, at joins and near the final frame. Matroska rounds timestamps to
-  milliseconds and exports keep complete AAC frames inside the selected video
+  milliseconds and AAC copy keeps complete frames inside the selected video
   range. For a destination test, report the drive type or filesystem if known.
 
 ## Submit a compatibility report
 
 Successful, partial and unsuccessful tests are welcome. Open
-[GitHub Discussions](https://github.com/bugrakoc/SpoolCut/discussions), find the
-pinned **SpoolCut 0.4.x — Public Testing & Hardware Compatibility** thread and
-reply using as much of the template as you know. A single passed or failed
+[GitHub Discussions](https://github.com/bugrakoc/SpoolCut/discussions) and share your results
+in a compatibility discussion using as much of the template as you know. A single passed or failed
 check is useful. Use [Issues](https://github.com/bugrakoc/SpoolCut/issues/new/choose)
 for a reproducible bug and link it from your compatibility report if you
 have one. When Discussions is unavailable, you can still use this checklist
-and save your compatibility report for the testing thread.
+and save your compatibility report for later.
 
 After playing a clip, choose **Help → System Information → Copy Information**.
 Paste it in the template if you want to share it, and remove anything private

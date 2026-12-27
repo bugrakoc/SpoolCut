@@ -8,7 +8,7 @@ alone. Use the toolbar to select a rate. A populated timeline shows the
 proposed speeds and durations before applying a change. FPS changes and
 confirmed additions that require a new FPS are single undoable edits.
 
-In 0.9.0-rc.2 the timeline dropdown offers Automatic and fixed presets
+The timeline dropdown offers Automatic and fixed presets
 of 23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 100, 120 and 240 fps.
 Automatic mode can also use verified nonstandard rates up to 240 fps.
 Changing between known rates scales marker times by the exact old rate
@@ -47,7 +47,7 @@ values for readability. Hover over a retimed clip for the exact values.
   clip, trimming, changing FPS, and planning an export. Audio stream copy requires
   native speed. At other speeds explicitly select PCM encoding, supply
   exact-length replacement PCM or export video only. See the
-  [audio controls](../README.md#audio-and-stream-selection-in-080-rc1).
+  [audio controls](../README.md#audio-and-stream-selection).
 
 ## Codec level and tier
 

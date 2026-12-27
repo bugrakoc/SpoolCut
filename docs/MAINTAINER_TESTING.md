@@ -6,7 +6,7 @@ candidate revision on both. A physical Windows 11 test is also welcome.
 For each platform, record the package, renderer, version and result. See
 the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
-## Before 1.0 review
+## Timeline, project and queue
 
 - [ ] Scroll and zoom across the one-minute and one-hour boundaries. Check
   elapsed hundredths on the ruler and compare with Export Settings.
@@ -27,11 +27,29 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
   Compare processed and published counts with the files and reports. Resume
   the unstarted jobs and check the final count.
 
-## Retest the export regressions
+## Audio timing and interactive preflight
+
+- [ ] Test continuous and gapped AAC, previously exported files, cuts inside
+  AAC packets and timelines with 1, 10, 50 and 100 joins across supported
+  sample rates, frame rates and containers. Verify AAC hashes and timing.
+- [ ] Use deterministic fixtures to check PCM against decoded source slices,
+  exact silence placement, no artificial gaps and no cumulative drift.
+  Check both WAV and video exports. Verify smoothing off and on, including
+  short clips, stereo, continuous splits and unchanged export boundaries.
+- [ ] Qualify on Linux and Windows, including queue edits, low disk space,
+  cancellation and cleanup. Check playback, sync and reimport with SpoolCut,
+  FFmpeg/FFprobe, mpv, VLC, GStreamer, Windows Media Player and independent
+  editors where available. Record unverified combinations separately.
+- [ ] Verify Export Settings on long, multi-source timelines on Windows and Linux. Switch
+  audio modes and containers rapidly and edit metadata. Confirm no dialog
+  resets, redundant source scans or repeated muxer queries. Verify changed
+  sources and incompatible settings still block submission.
+
+## Export and desktop regressions
 
 - [ ] **DJI cover art and trimmed AAC.** Use the original DJI HEVC/AAC
   file with embedded cover art. Trim to the verified 4.280 s keyframe
-  and repeat the segment twice. Export MKV, MOV and MP4, then check
+  and repeat the segment twice. Select Original AAC. Export MKV, MOV and MP4, then check
   duration, packet hashes and A/V timing. The exports should contain
   one video and one AAC track. The original untrimmed cut still has
   a 32 ms AAC shortfall and should be rejected.
@@ -39,7 +57,7 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 - [ ] **AAC export and re-import.** On Fedora, reopen the project that failed
   during “joining copied clips”, including the cut with the 46.785 s expected
   duration if it is in that project. On Windows, repeat the export whose MOV,
-  MP4 and MKV could not be imported. Export all three formats to new files.
+  MP4 and MKV could not be imported. Select Original AAC and export all three formats to new files.
   Check picture, sound, the join and the tail in VLC. In a new SpoolCut project,
   import each export and check that the bin shows **AAC-LC**. Append each one
   on its own, play across the internal join and export it again. Include
@@ -102,9 +120,6 @@ the [five-minute checklist](TESTING.md) for step-by-step instructions.
 
 ## Timeline FPS, video-only retiming and VFR
 
-These checks were deferred in rc.4. Run them after the three editing and
-status-bar checks above.
-
 - [ ] Import the supplied HEVC Main 10 `hev1` MP4. The media bin should
   show nominal 25 fps and irregular timing. Add it to an empty timeline
   and confirm the native duration is 46.785 s. Change the timeline to 30 fps
@@ -146,7 +161,8 @@ status-bar checks above.
   that the result has the selected cadence.
 - [ ] Try compatible video-only VFR at its nominal FPS and at a different
   FPS. Check native and retimed playback and preserved variable intervals.
-  Confirm that changing audio-backed playback speed is rejected. Add incompatible audio
+  On a retimed audio timeline, confirm that audio copy is unavailable.
+  Test explicit PCM encoding and video-only export. Add incompatible audio
   or a different decoder configuration and check that the source stays
   in the media bin. For alternatives offered by the editor, inspect the
   proposed speed and duration of every existing clip, then test cancel,
@@ -156,9 +172,6 @@ status-bar checks above.
   Confirm that the first keeps its speed and cut points and the second
   gets a migration error. Open the original in the earlier version to
   confirm it is still readable.
-
-The independent [0.5.0-rc.1 checklist](https://github.com/bugrakoc/SpoolCut/blob/73f64960bc1d80ae17492e7fd7b424d101ee1675/docs/MAINTAINER_TESTING.md)
-is available on the preserved checkpoint.
 
 Record each result as pass, partial, fail or skipped. For an export or
 re-import problem, include the input container and codecs, FPS, clip and
@@ -173,5 +186,4 @@ python3 tests/stream_copy.py camera-retiming \
 ```
 
 For preview validation, open the same source in the Rust editor and exercise
-retimed playback, safe seeking, joins and EOF. The old Qt-specific test
-commands remain available at [v0.6.0](https://github.com/bugrakoc/SpoolCut/blob/v0.6.0/docs/MAINTAINER_TESTING.md).
+retimed playback, safe seeking, joins and EOF.

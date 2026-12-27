@@ -46,9 +46,11 @@ Keep the corresponding source archives available when redistributing binaries.
 
 The Linux and Windows CI jobs verify the relocated packages, renderer startup,
 stream-copy regressions, and differential CLI parity against the checksum-pinned
-Qt 0.6.0 release. See [compatibility](COMPATIBILITY.md) and
-[package validation](RUST_EGUI_PACKAGE_VALIDATION.md) for the tested scope.
-No release is published automatically; maintainer approval is required.
+Qt 0.6.0 release. See the [compatibility matrix](COMPATIBILITY.md) for
+coverage and the [regression checklist](MAINTAINER_TESTING.md) for manual tests.
 
-The historical Qt packaging guide is preserved at
-[v0.6.0](https://github.com/bugrakoc/SpoolCut/blob/v0.6.0/docs/PACKAGING.md).
+Before release, update the version in Cargo.toml and Cargo.lock, run the
+packaging workflow and verify both binary packages, both corresponding
+source archives and all four checksums. Check that the embedded revisions
+match the commit to tag. Obtain maintainer approval before tagging or
+publishing. Mark candidate releases as pre-releases.

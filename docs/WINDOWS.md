@@ -41,5 +41,4 @@ cargo build --release --locked
 
 The pinned toolchain is defined in `rust-toolchain.toml`. See
 [packaging](PACKAGING.md) for producing the portable ZIP and matching
-source archive. The old Qt build instructions are preserved at
-[v0.6.0](https://github.com/bugrakoc/SpoolCut/blob/v0.6.0/docs/WINDOWS.md).
+source archive.

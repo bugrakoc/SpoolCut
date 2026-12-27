@@ -12,6 +12,11 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
+This guide describes the development branch based on 1.0.0-rc.4.
+The stable download has different audio defaults and export controls.
+See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
+for that build.
+
 [Export controls](#export-productivity) let you check destinations, queue jobs and save verification reports.
 
 ## Features
@@ -92,7 +97,7 @@ SPOOLCUT_EGUI_VIDEO=software ./SpoolCut-0.12.0-Linux-x86_64.AppImage
 [rendering and diagnostics](docs/BUILD.md#rendering-and-diagnostics)
 for the available renderer settings.
 
-## Media management in 0.10.0
+## Media management
 
 Choose **File → Import order** for ascending or descending filename order.
 Select multiple files or use **Import Folder** to scan nested MKV, MP4
@@ -141,7 +146,7 @@ whole timeline. **Help → About SpoolCut** shows the running version.
 5. Choose **Export** and select MKV, MP4 or MOV. MKV is the default.
    Enter the destination, review the automatic checks and click **Export**.
 
-### Timeline and project changes in 1.0.0-rc.1
+### Timeline display and saved position
 
 Ruler labels and export duration show minutes, seconds and hundredths,
 adding hours from one hour onward. Zoom in to see keyframe lines when
@@ -157,7 +162,7 @@ at zero. Use Save As to keep a copy for older builds that reject new fields.
 ### Export productivity
 
 Enter an absolute output path with the selected extension or use **Browse…**.
-Choose a new name in an existing directory. **Preflight** checks each file,
+Choose a new name in an existing directory. Automatic preflight checks each file,
 including the muxer, stream policy, cuts, destination and available space.
 Checks repeat automatically after settings change. Estimates include retained
 media and an allowance for container headers and packet indexes. The destination
@@ -327,7 +332,7 @@ SpoolCut verifies sample bytes and does not stretch or fit replacement audio.
 Allow extra temporary disk space for uncompressed audio.
 
 
-### Project management in 0.11.0
+### Project management
 
 New projects use `.spoolcut` with the existing JSON schema. Open also accepts
 legacy `.spoolcut.json` files. **Save** keeps the associated filename.
@@ -362,8 +367,7 @@ not open in older versions. Long-GOP reverse preview can be uneven and
 stalled on the tested 4K HEVC footage. Windows VM qualification covered media management and export; native hardware,
 physical audio and real-camera 240 fps export remain incompletely verified. Legacy GPU,
 broad real-camera VFR and mixed-DPI coverage also remain limited.
-See the [compatibility matrix](docs/COMPATIBILITY.md) and
-[release notes](docs/RELEASE_NOTES_0.11.0.md) for details.
+See the [compatibility matrix](docs/COMPATIBILITY.md) for details.
 
 ## Command line
 
@@ -431,13 +435,6 @@ Run `cargo run --release --locked` to start the editor. The built GUI
 is `target/release/spoolcut-desktop` (with `.exe` on Windows). The CLI is
 `target/release/spoolcut`. `Cargo.toml` is the application version source.
 The shared Python regression suite is `tests/stream_copy.py`.
-The first Rust + egui release was 0.6.1. The C++/Qt 0.6.0 reference
-is preserved on the [cpp-qt branch](https://github.com/bugrakoc/SpoolCut/tree/cpp-qt)
-and under the `v0.6.0` tag. Historical captures of the Qt 0.4.0 candidate:
-[editor screenshot](docs/media/spoolcut-editor.jpg),
-[13-second workflow](docs/media/spoolcut-workflow.mp4) and
-[System Information](docs/media/spoolcut-system-information.png).
-These do not show the current Rust interface.
 
 ## Reports and privacy
 
@@ -457,5 +454,5 @@ Windows source archives include the exact SpoolCut revision, third-party
 package inventories and corresponding source and build recipes. Binary
 packages include notices and a source revision. Download the matching
 archive from the same release and keep it available when redistributing
-a binary. See the [Rust package validation report](docs/RUST_EGUI_PACKAGE_VALIDATION.md)
+a binary. See the [packaging guide](docs/PACKAGING.md)
 and [current packaging workflow](.github/workflows/rust.yml).

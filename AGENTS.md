@@ -3,27 +3,18 @@
 ## Active roadmap and implementation
 
 - The root [ROADMAP.md](ROADMAP.md) is the single authoritative development
-  roadmap. The maintainer approved 0.12.0-rc.2 for publication as
-  [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0).
-  See the [stable release notes](docs/RELEASE_NOTES_0.12.0.md) for
-  qualification evidence and coverage limits.
-- `main` is the canonical Rust development branch. Base feature and fix
-  branches on `main` and target it for integration; use
-  the root Cargo project (`src/`, `tests/`, `scripts/`) as the active
-  implementation. See [docs/BUILD.md](docs/BUILD.md) for build and test commands. The released C++/Qt 0.6.0 implementation is the
-  behavioral and project-format reference, preserved on `cpp-qt` and
-  `v0.6.0`, not the future development stack.
+  roadmap. Work on `dev/0.13` for the 0.13 series. After 0.13.6
+  acceptance, integrate into `dev/1.0` for renewed qualification.
+  Keep `main` as the default integration branch outside this series.
+- Use the root Cargo project and [build guide](docs/BUILD.md).
+  The tagged Qt 0.6.0 CLI remains a regression reference.
 - Retain Rust + egui, libmpv, FFmpeg and FFprobe. Do not replace the
   multimedia backend. Expand media acceptance/retiming rules only within
   the approved milestone scope and with appropriate validation.
 - Preserve strict lossless export: no video re-encoding, duplicated or
   dropped selected pictures, or silent timing changes. Preserve the
-  current audio stream-copy policy, exact source cuts and rational
-  timeline rates; reject unsupported combinations safely.
-- Historical prototype plans, progress logs, reports and evidence
-  (including archived plans) do not constitute active development
-  instructions. Their old architecture recommendations and agent rules
-  are superseded by this file and ROADMAP.md.
+  documented audio copy and rendering options, exact source cuts and
+  rational timeline rates. Reject unsupported combinations safely.
 - Run applicable tests, preserve regression evidence and distinguish
   passed, failed and unverified checks. Do not mark a hardware or native
   desktop check complete without actual evidence. Keep telemetry disabled.

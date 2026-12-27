@@ -5,8 +5,7 @@ Wayland and Win32 and uses the application ID `io.github.bugrakoc.SpoolCut`.
 Build from the repository root with the pinned Rust toolchain.
 The application version is defined in `Cargo.toml`. The desktop binary is
 `spoolcut-desktop`; the CLI is `spoolcut`.
-See the [0.12.0 roadmap](../ROADMAP.md#0120--export-productivity)
-for qualification progress.
+See the [roadmap](../ROADMAP.md) for current milestones.
 
 ```sh
 export CARGO_BUILD_JOBS=2
@@ -41,7 +40,7 @@ Media Bin, and use **Save**, **Save As** or **Save Copy**. Older per-clip speed
 projects migrate when all clips agree on one timeline FPS. Relative
 source paths resolve from the project file. If a referenced source is
 missing, relink it or remove its clips to resume playback and export.
-An rc.3 save records sources that have been detected as replaced and
+Saving records sources that have been detected as replaced and
 retains their original timing information when available. Reopening such
 a project requires explicit relinking before the affected clips can be
 played or exported. Projects saved in recovery can also retain an
@@ -63,7 +62,7 @@ tier promotion when the selected pictures need it. Export checks the
 staged packet hashes, stream configuration, timeline and audio samples
 before creating a new destination. Audio stream copy requires native
 speed. For changed speeds choose video only, explicit 48 kHz PCM
-encoding or exact replacement audio. See the [audio options](../README.md#audio-and-stream-selection-in-080-rc1).
+encoding or exact replacement audio. See the [audio options](../README.md#audio-and-stream-selection).
 
 Run the audio regression with `python3 tests/stream_copy.py audio --cli target/debug/spoolcut`.
 Run `python3 tests/stream_copy.py native-audio --cli target/debug/spoolcut`
@@ -170,20 +169,6 @@ The packet planner, verified muxing, and codec level and tier checks
 follow the 0.6.0 implementation in [`cpp/core` at v0.6.0](https://github.com/bugrakoc/SpoolCut/tree/v0.6.0/cpp/core). The Rust build uses FFmpeg
 and FFprobe directly at runtime.
 
-Copied from SpoolCut Rust + Slint candidate
-`757196c4f4fc5f36b8ac8af3cc886180dc25b220`, GPL-3.0-only:
-
-- `edit.rs`, `media.rs`, `project.rs`, `export.rs` and the native-speed
-  AVC fixture bytes with their regression tests.
-- `timing.rs` with a zero default for controller state. `process.rs`
-  changes tool discovery to the egui namespace and supports the sibling
-  Windows software launch directory.
-- `mpv.rs` retains the client ABI and load semantics. It adds an mpv
-  client wakeup callback, exposes bounded packed RGB output and supports
-  app-local Windows DLL dependency lookup.
-- `session.rs` adapts the playback, queued load, safe seek and exact
-  timeline-clock logic from the Slint controller. The GUI, native texture
-  integration and interaction handling are implemented for egui.
-- Fixture generation, differential verification, benchmark sampling and
-  packaging scripts reuse the sibling experiment's infrastructure. The
-  package has a distinct identity and adds the Windows Mesa fallback.
+The Rust core, player integration, fixtures and test and packaging scripts
+derive in part from the GPL-3.0-only Rust + Slint implementation at
+`757196c4f4fc5f36b8ac8af3cc886180dc25b220`.
