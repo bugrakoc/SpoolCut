@@ -12,7 +12,7 @@ use std::{
 // Signal handlers only request cancellation; normal execution performs cleanup.
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
-const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut save-as PROJECT OUTPUT.spoolcut\n  spoolcut plan PROJECT.spoolcut\n  spoolcut export PROJECT.spoolcut OUTPUT.{mkv,mp4,mov} [--video-only | --audio-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
+const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut save-as PROJECT OUTPUT.spoolcut\n  spoolcut plan PROJECT.spoolcut\n  spoolcut export PROJECT.spoolcut OUTPUT.{m4a,wav,mka} --audio-only\n  spoolcut export PROJECT.spoolcut OUTPUT.{mkv,mp4,mov} [--video-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
 
 /// Recognizes console actions that must bypass desktop renderer startup.
 pub fn is_action(action: &str) -> bool {
@@ -143,7 +143,7 @@ fn dispatch(args: &[OsString]) -> Result<()> {
             };
             let target = path(2)?;
             let format = export::Container::for_path(&target)
-                .ok_or("Output must have a .mkv, .mp4 or .mov extension")?;
+                .ok_or("Use .m4a, .wav or .mka for Audio only, otherwise use a .mkv, .mp4 or .mov extension")?;
             let result = export::export_selected(&edit, format, &target, &mode, &CANCELLED)?;
             match result.promotion {
                 Some(value) => print_json(&value),

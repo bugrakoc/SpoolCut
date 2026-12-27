@@ -383,7 +383,7 @@ mod tests {
     fn annotated_files_round_trip_and_report_verified_sizes() {
         let dir = tempfile::tempdir().unwrap();
         let edit = Arc::new(fixture(dir.path()));
-        for format in Container::ALL {
+        for format in Container::VIDEO {
             let path = dir.path().join("export").with_extension(format.extension());
             let mut tags = Metadata {
                 title: "Tést".into(),

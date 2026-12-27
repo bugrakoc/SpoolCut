@@ -1276,12 +1276,15 @@ def audio_modes(root, cli):
     sources = {"a": source.name}
     clips = [clip("a", *cuts[:2])]
     save_project(project, sources, clips)
-    audio = root / "audio.mp4"
-    run(cli, "export", project, audio, "--audio-only")
     selected_audio = cli_json(cli, "plan", project)["clips"][0]["audio_packets"]
-    assert [p["data_hash"] for p in packets(audio, "a")] == [
-        p["data_hash"] for p in selected(packets(source, "a"), selected_audio)]
-    assert len(probe(audio, "-show_streams")["streams"]) == 1
+    expected = [p["data_hash"] for p in selected(packets(source, "a"), selected_audio)]
+    for extension in ("m4a", "mka", "mp4"):
+        audio = root / f"audio.{extension}"
+        run(cli, "export", project, audio, "--audio-only")
+        assert [p["data_hash"] for p in packets(audio, "a")] == expected
+        assert len(probe(audio, "-show_streams")["streams"]) == 1
+    run(cli, "export", project, root / "wrong.wav", "--audio-only", failure="WAV for 24-bit PCM")
+    run(cli, "export", project, root / "wrong.m4a", failure="Select Audio only")
     save_project(project, sources, clips, fps=50)
     failed = root / "failed.mov"
     run(cli, "export", project, failed, failure="Stream copy")

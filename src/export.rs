@@ -751,7 +751,7 @@ fn join(
     if plan.mode != Mode::Audio && (reference.audio.is_none() || correct_tail) {
         command.args(["-bsf:v", &final_video_filter(plan)?]);
     }
-    if muxer != "matroska" {
+    if matches!(muxer, "mov" | "mp4" | "ipod") {
         command.args([
             "-movie_timescale",
             "1000000",
@@ -857,7 +857,8 @@ fn verify(
         let config = actual.configuration()?;
         if actual.codec_type != expected.codec_type
             || actual.codec_name.as_deref() != Some(codec)
-            || !media::default_stream(actual)
+            // WAV has one implicit audio stream and no default disposition flag.
+            || (muxer != "wav" && !media::default_stream(actual))
             || !media::configuration_matches(
                 codec,
                 &if actual.codec_type == "video" {
@@ -1080,8 +1081,21 @@ fn verify(
         } else {
             plan.duration
         };
-        if actual_duration.abs_diff(end) > if matroska { 2000 } else { 1000 } {
-            return Err("Audio-only duration changed".into());
+        // For fragmented ISO audio FFprobe can report the span from the
+        // first packet rather than the endpoint from zero. The packet checks
+        // above already require the exact planned leading offset and gaps.
+        let tolerance = if matroska { 2000 } else { 1000 };
+        if actual_duration.abs_diff(end) > tolerance {
+            let span_matches = if !matroska && reference.pcm_block == 0 {
+                let first = audio_packets[0].pts.ok_or("Missing AAC timestamp")?;
+                end.checked_sub(ticks_us(audio_base, first)?)
+                    .is_some_and(|span| actual_duration.abs_diff(span) <= tolerance)
+            } else {
+                false
+            };
+            if !span_matches {
+                return Err("Audio-only duration changed".into());
+            }
         }
         return Ok(None);
     }

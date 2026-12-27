@@ -34,11 +34,7 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
     // individual files. Keep conservative scratch space for filesystem blocks.
     let mut output = 4096u128 + extra as u128;
     let mut temporary = 65536u128 + extra as u128;
-    let overhead = if format == Container::Matroska {
-        24
-    } else {
-        40
-    };
+    let overhead = if format.is_matroska() { 24 } else { 40 };
     for clip in &plan.clips {
         let index = &plan.sources[&clip.clip.source];
         let bytes = |packets: &[Packet]| {

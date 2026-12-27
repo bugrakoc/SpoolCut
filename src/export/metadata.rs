@@ -54,8 +54,8 @@ impl Metadata {
             data.tags.push((key, value.clone()));
         }
         if self.chapters {
-            if format != Container::Matroska {
-                return Err("Choose MKV to embed chapters".into());
+            if !format.is_matroska() {
+                return Err("Choose MKV or MKA to embed chapters".into());
             }
             edit.sequence.validate_markers()?;
             let markers = &edit.sequence.markers;

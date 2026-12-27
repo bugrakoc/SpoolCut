@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.2
+
+- Show M4A for AAC-LC and WAV for 24-bit PCM in Audio only. Both codecs also support Matroska Audio (MKA) with optional chapters.
+- Update the output extension when switching between audio and video exports.
+
 ## 1.0.0-rc.1 — Before 1.0 review
 
 - Restore the saved timeline playhead. Show elapsed time with hundredths on the ruler and in Export Settings.

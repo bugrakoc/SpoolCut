@@ -171,9 +171,8 @@ replaces an existing output.
   turn `film.mkv` into `film-001.mkv`, `film-002.mkv` and so on. Replacement
   audio requires a single timeline export.
 - Title, author and description use the container title, artist and comment
-  fields. **Embed markers as chapters** is available for MKV. Other formats
-  would introduce an additional chapter track outside the verified stream
-  layout. Each marker starts a chapter that ends at the next marker or file
+  fields. **Embed markers as chapters** is available for MKV and MKA.
+  Each marker starts a chapter that ends at the next marker or file
   end. Positions must precede the timeline end and chapter endpoints must
   be exactly representable in nanoseconds. Individual files use local times
   for the markers they contain. Embedding alone does not cut the video.
@@ -272,10 +271,16 @@ speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
 | --- | --- | --- |
 | Copy timeline streams | Default | Native-speed audio or video without audio |
 | Video only | `--video-only` | Original pictures in MKV, MOV or MP4 |
-| Audio only | `--audio-only` | Native-speed AAC-LC in MKV, MOV or MP4, or PCM in MKV or MOV |
+| Audio only | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
 | Encode audio, pitch follows speed | `--encode-pcm` | Video and 48 kHz 24-bit PCM in MKV or MOV |
 | Encode audio, preserve pitch | `--encode-pcm-preserve-pitch` | Same format with tempo processing |
 | Replace audio | `--replace PATH` | Video and exact-length 24-bit PCM in MKV or MOV |
+
+**Audio only** copies the original audio. Export Settings updates the filename
+extension when you switch formats. Use Matroska Audio (MKA) to include
+chapters. Raw AAC cannot preserve gaps between packets, and MP3 would
+require re-encoding. Existing CLI exports to MKV, MOV and AAC in MP4
+remain supported.
 
 To change speed with source audio, select an encoding option. SpoolCut
 retains mono or stereo channels and fits each filter tail to the clip sample
@@ -342,6 +347,7 @@ spoolcut inspect camera-b.mkv
 spoolcut save-as old.spoolcut.json timeline.spoolcut
 spoolcut plan timeline.spoolcut
 spoolcut export timeline.spoolcut output.mkv
+spoolcut export timeline.spoolcut soundtrack.m4a --audio-only
 spoolcut export timeline.spoolcut retimed.mov --encode-pcm-preserve-pitch
 spoolcut export timeline.spoolcut mastered.mkv --replace mix.wav
 ```
@@ -365,8 +371,8 @@ from `inspect`. The PTS below are examples.
 `inspect` reports the source timing classification, nominal FPS when
 identified, and the measured average FPS when available. `plan` reports the
 fixed timeline FPS, time in microseconds, playback ratio for each clip and
-PCM sample ranges when present. The output suffix (`.mkv`, `.mp4` or
-`.mov`) selects the container. The CLI uses the editor's compatibility rules. Press Ctrl+C to cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
+PCM sample ranges when present. The output suffix selects the container. Use `.mkv`, `.mp4` or
+`.mov` for video and `.m4a`, `.wav` or `.mka` for audio only. The CLI uses the editor's compatibility rules. Press Ctrl+C to cancel. SpoolCut looks for FFmpeg and ffprobe alongside the executable and
 then on PATH. Set `SPOOLCUT_FFMPEG` and `SPOOLCUT_FFPROBE` to use specific
 executables.
 

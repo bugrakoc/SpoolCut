@@ -14,22 +14,53 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-/// Supported output containers; enum order matches the capability array.
+/// Supported output containers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
     Matroska,
     Mp4,
     QuickTime,
+    M4a,
+    Wav,
+    Mka,
 }
 
 impl Container {
-    pub const ALL: [Self; 3] = [Self::Matroska, Self::Mp4, Self::QuickTime];
+    pub const ALL: [Self; 6] = [
+        Self::Matroska,
+        Self::Mp4,
+        Self::QuickTime,
+        Self::M4a,
+        Self::Wav,
+        Self::Mka,
+    ];
+    pub const VIDEO: [Self; 3] = [Self::Matroska, Self::Mp4, Self::QuickTime];
+
+    /// The copy planner accepts only AAC-LC and 24-bit PCM. Raw ADTS
+    /// cannot represent the packet offsets and gaps allowed at AAC cuts.
+    fn choices(plan: &Plan) -> &'static [Self] {
+        if plan.mode != super::Mode::Audio {
+            &Self::VIDEO
+        } else if plan.sources[&plan.clips[0].clip.source].pcm_block != 0 {
+            &[Self::Wav, Self::Mka]
+        } else {
+            &[Self::M4a, Self::Mka]
+        }
+    }
+
+    /// MKV and MKA use the same muxer, chapter support and clock.
+    pub fn is_matroska(self) -> bool {
+        matches!(self, Self::Matroska | Self::Mka)
+    }
 
     pub fn extension(self) -> &'static str {
         match self {
             Self::Matroska => "mkv",
             Self::Mp4 => "mp4",
             Self::QuickTime => "mov",
+            Self::M4a => "m4a",
+            Self::Wav => "wav",
+            Self::Mka => "mka",
         }
     }
 
@@ -38,6 +69,9 @@ impl Container {
             Self::Matroska => "Matroska (.mkv)",
             Self::Mp4 => "MP4 (.mp4)",
             Self::QuickTime => "QuickTime (.mov)",
+            Self::M4a => "AAC (.m4a)",
+            Self::Wav => "WAV (.wav)",
+            Self::Mka => "Matroska Audio (.mka)",
         }
     }
 
@@ -78,7 +112,8 @@ impl Container {
 
     pub(super) fn muxer(self) -> &'static str {
         match self {
-            Self::Matroska => "matroska",
+            Self::Matroska | Self::Mka => "matroska",
+            Self::M4a => "ipod",
             _ => self.extension(),
         }
     }
@@ -97,16 +132,21 @@ pub struct Summary {
 /// Planned summary and individual format eligibility results for the dialog.
 pub struct Settings {
     pub summary: Summary,
-    formats: [Result<()>; Container::ALL.len()],
+    formats: Vec<(Container, Result<()>)>,
 }
 
 impl Settings {
+    /// Choices for the current streams, including unavailable muxers.
+    pub fn containers(&self) -> impl Iterator<Item = Container> + '_ {
+        self.formats.iter().map(|(format, _)| *format)
+    }
+
     /// Reports the reason a format cannot be used, if any.
     pub fn unavailable(&self, format: Container) -> Option<&str> {
-        self.formats[format as usize]
-            .as_ref()
-            .err()
-            .map(String::as_str)
+        let Some((_, result)) = self.formats.iter().find(|(f, _)| *f == format) else {
+            return Some("Incompatible with the selected streams");
+        };
+        result.as_ref().err().map(String::as_str)
     }
 
     /// Retains the remembered choice only if still eligible; otherwise falls
@@ -114,7 +154,7 @@ impl Settings {
     pub fn preferred_container(&self, remembered: Option<Container>) -> Option<Container> {
         remembered
             .into_iter()
-            .chain(Container::ALL)
+            .chain(self.containers())
             .find(|&format| self.unavailable(format).is_none())
     }
 }
@@ -127,8 +167,16 @@ pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
 pub fn settings_for(edit: &Edit, mode: &super::Mode, cancel: &AtomicBool) -> Result<Settings> {
     let plan = plan::prepare_mode(edit, false, cancel, mode)?;
     let muxers = available_muxers(cancel)?;
-    let formats =
-        Container::ALL.map(|format| check_format(&plan, format, &muxers, cancel).map(|_| ()));
+    let choices = Container::choices(&plan);
+    let formats = choices
+        .iter()
+        .map(|&format| {
+            (
+                format,
+                check_format(&plan, format, &muxers, cancel).map(|_| ()),
+            )
+        })
+        .collect();
     media::check_cancel(cancel)?;
     let info = &plan.sources[&plan.clips[0].clip.source].info;
     Ok(Settings {
@@ -179,6 +227,15 @@ pub(super) fn check_format(
         return Err("Choose MOV or Matroska for 24-bit PCM".into());
     }
     let pcm = plan.sources[&plan.clips[0].clip.source].pcm_block != 0;
+    // Keep existing CLI audio exports to MKV, MP4 and MOV compatible.
+    if !Container::VIDEO.contains(&format) && !Container::choices(plan).contains(&format) {
+        return Err(if plan.mode == super::Mode::Audio {
+            "Use WAV for 24-bit PCM or M4A for AAC"
+        } else {
+            "Select Audio only for an audio file"
+        }
+        .into());
+    }
     if format == Container::Mp4 && pcm {
         return Err("24-bit PCM is supported in Matroska and QuickTime".into());
     }
@@ -197,11 +254,7 @@ pub(super) fn check_format(
         }
     }
     // Reserve container-specific clock margin in codec budget checks.
-    let clock = if format == Container::Matroska {
-        1000
-    } else {
-        40
-    };
+    let clock = if format.is_matroska() { 1000 } else { 40 };
     video::select_declaration(plan, clock, cancel)
         .map_err(|reason| format!("{reason}. Choose another container or adjust the timeline."))
 }
@@ -241,7 +294,7 @@ mod tests {
         assert_eq!(summary.duration_us, 800_800);
         assert_eq!(summary.video, "h264");
         assert_eq!(summary.audio, None);
-        for format in Container::ALL {
+        for format in Container::VIDEO {
             assert_eq!(settings.unavailable(format), None);
         }
         assert_eq!(
@@ -269,11 +322,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pcm_capabilities_are_shared_by_settings_and_verified_export() {
-        let scratch = tempfile::tempdir().unwrap();
-        let source = scratch.path().join("pcm.mov");
-        let cancel = AtomicBool::new(false);
+    fn audio_edit(source: PathBuf, codec: &str, cancel: &AtomicBool) -> Edit {
         let mut command = media::ffmpeg();
         command
             .arg("-i")
@@ -292,13 +341,46 @@ mod tests {
                 "-c:v",
                 "copy",
                 "-c:a",
-                "pcm_s24le",
+                codec,
                 "-video_track_timescale",
                 "24000",
             ])
             .arg(&source);
-        media::execute(command, &cancel, 10_000).unwrap();
-        let edit = edit(source, None);
+        media::execute(command, cancel, 10_000).unwrap();
+        edit(source, None)
+    }
+
+    /// The one-second cut starts between AAC frame boundaries. Verify the
+    /// offset and full packet durations through the production export gate.
+    #[test]
+    fn aac_audio_only_prefers_m4a_and_preserves_packet_timing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let edit = audio_edit(scratch.path().join("aac.mp4"), "aac", &cancel);
+        let mode = super::super::Mode::Audio;
+        let options = settings_for(&edit, &mode, &cancel).unwrap();
+        assert_eq!(
+            options.containers().collect::<Vec<_>>(),
+            [Container::M4a, Container::Mka]
+        );
+        assert_eq!(
+            options.preferred_container(Some(Container::QuickTime)),
+            Some(Container::M4a)
+        );
+        for format in options.containers() {
+            let target = scratch
+                .path()
+                .join("audio")
+                .with_extension(format.extension());
+            super::super::export_selected(&edit, format, &target, &mode, &cancel).unwrap();
+        }
+    }
+
+    #[test]
+    fn pcm_capabilities_are_shared_by_settings_and_verified_export() {
+        let scratch = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let edit = audio_edit(scratch.path().join("pcm.mov"), "pcm_s24le", &cancel);
         let settings = settings(&edit, &cancel).unwrap();
         assert_eq!(settings.summary.audio.as_deref(), Some("pcm_s24le"));
         assert_eq!(settings.summary.duration_us, 1_000_000);
@@ -322,21 +404,34 @@ mod tests {
         let video = settings_for(&edit, &super::super::Mode::Video, &cancel).unwrap();
         assert!(video.unavailable(Container::Mp4).is_none());
         assert!(video.summary.audio.is_none());
-        let audio = scratch.path().join("audio.mov");
-        let audio_result = super::super::export_selected(
-            &edit,
-            Container::QuickTime,
-            &audio,
-            &super::super::Mode::Audio,
-            &cancel,
-        )
-        .unwrap();
-        assert!(audio_result.report.contains("Video — omitted"));
-        assert!(audio_result.report.contains("copied PCM"));
-        let streams = media::metadata(&audio, &cancel).unwrap().streams;
-        assert_eq!(streams.len(), 1);
-        assert_eq!(streams[0].codec_name.as_deref(), Some("pcm_s24le"));
-
+        let options = settings_for(&edit, &super::super::Mode::Audio, &cancel).unwrap();
+        assert_eq!(
+            options.containers().collect::<Vec<_>>(),
+            [Container::Wav, Container::Mka]
+        );
+        assert_eq!(
+            options.preferred_container(Some(Container::Mp4)),
+            Some(Container::Wav)
+        );
+        for format in [Container::Wav, Container::Mka, Container::QuickTime] {
+            let audio = scratch
+                .path()
+                .join("audio")
+                .with_extension(format.extension());
+            let audio_result = super::super::export_selected(
+                &edit,
+                format,
+                &audio,
+                &super::super::Mode::Audio,
+                &cancel,
+            )
+            .unwrap();
+            assert!(audio_result.report.contains("Video — omitted"));
+            assert!(audio_result.report.contains("copied PCM"));
+            let streams = media::metadata(&audio, &cancel).unwrap().streams;
+            assert_eq!(streams.len(), 1);
+            assert_eq!(streams[0].codec_name.as_deref(), Some("pcm_s24le"));
+        }
         let target = scratch.path().join("output.MOV");
         export_as(&edit, Container::QuickTime, &target, &cancel).unwrap();
         let original = fs::read(&target).unwrap();

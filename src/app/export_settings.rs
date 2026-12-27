@@ -120,12 +120,34 @@ impl ExportSettings {
         self.preferred = self.selected.take().or(self.preferred);
     }
 
+    /// Follow a changed container only when the suffix belonged to the previous choice.
+    fn update_suffix(output: &mut String, format: Container, previous: Option<Container>) {
+        let path = std::path::Path::new(output);
+        if previous.is_some()
+            && previous != Some(format)
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(Container::from_extension)
+                == previous
+        {
+            *output = path
+                .with_extension(format.extension())
+                .display()
+                .to_string();
+        }
+    }
+
     /// Installs the probe result and chooses an eligible remembered/default format.
     pub fn ready(&mut self, result: Result<Settings>, remembered: Option<Container>) {
+        let previous = self.selected.or(self.preferred);
         self.selected = result
             .as_ref()
             .ok()
             .and_then(|settings| settings.preferred_container(self.preferred.or(remembered)));
+        if let Some(format) = self.selected {
+            Self::update_suffix(&mut self.path, format, previous);
+        }
         if self.path.is_empty()
             && let Some(format) = self.selected
         {
@@ -213,7 +235,7 @@ impl ExportSettings {
             Some(Ok(settings)) => {
                 let mut changed = false;
                 ui.horizontal_wrapped(|ui| {
-                    for format in Container::ALL {
+                    for format in settings.containers() {
                         let reason = settings.unavailable(format);
                         if ui
                             .add_enabled(
@@ -225,24 +247,13 @@ impl ExportSettings {
                             )
                             .clicked()
                         {
-                            let path = std::path::Path::new(&self.path);
-                            if path
-                                .extension()
-                                .and_then(|e| e.to_str())
-                                .and_then(Container::from_extension)
-                                == self.selected
-                            {
-                                self.path = path
-                                    .with_extension(format.extension())
-                                    .display()
-                                    .to_string();
-                            }
+                            Self::update_suffix(&mut self.path, format, self.selected);
                             self.selected = Some(format);
                             changed = true;
                         }
                     }
                 });
-                for format in Container::ALL {
+                for format in settings.containers() {
                     if let Some(reason) = settings.unavailable(format) {
                         ui.small(format!("{} — {reason}", format.label()));
                     }
@@ -303,16 +314,16 @@ impl ExportSettings {
                         ui.small(format!("{} s · {}", m.position, m.name));
                     }
                 }
-                let mkv = self.selected == Some(Container::Matroska);
-                if !mkv {
+                let matroska = self.selected.is_some_and(Container::is_matroska);
+                if !matroska {
                     self.metadata.chapters = false;
                 }
                 changed |= ui
                     .add_enabled(
-                        mkv,
+                        matroska,
                         egui::Checkbox::new(
                             &mut self.metadata.chapters,
-                            "Embed markers as chapters (MKV only)",
+                            "Embed markers as chapters (MKV or MKA)",
                         ),
                     )
                     .changed();
@@ -515,7 +526,7 @@ mod tests {
             Some(ExportAction::Check(Container::QuickTime))
         ));
         assert!(
-            control(&ready, "Embed markers as chapters (MKV only)")
+            control(&ready, "Embed markers as chapters (MKV or MKA)")
                 .1
                 .is_disabled()
         );
@@ -536,7 +547,7 @@ mod tests {
 
         let (mkv, _) = control(&ready, "Matroska (.mkv)");
         let (_, matroska) = frame(&ctx, &mut modal, vec![click(mkv)]);
-        let (chapters, button) = control(&matroska, "Embed markers as chapters (MKV only)");
+        let (chapters, button) = control(&matroska, "Embed markers as chapters (MKV or MKA)");
         assert!(!button.is_disabled());
         frame(&ctx, &mut modal, vec![click(chapters)]);
         assert!(modal.metadata.chapters);
@@ -647,7 +658,6 @@ mod tests {
         );
         frame(&ctx, &mut modal, vec![]);
         let (_, native) = frame(&ctx, &mut modal, vec![]);
-        control(&native, "Audio only · Lossless copy");
         control(&native, "Replace audio with 24-bit PCM…");
         assert!(
             !native
@@ -655,6 +665,34 @@ mod tests {
                 .iter()
                 .any(|(_, n)| n.label().is_some_and(|s| s.starts_with("Encode audio")))
         );
+
+        let (audio, _) = control(&native, "Audio only · Lossless copy");
+        modal.path = "custom.mkv".into();
+        let (action, _) = frame(&ctx, &mut modal, vec![click(audio)]);
+        assert!(matches!(action, Some(ExportAction::Refresh)));
+        modal.ready(
+            export::settings_for(&modal.edit, &modal.mode, &cancel),
+            None,
+        );
+        let (_, choices) = frame(&ctx, &mut modal, vec![]);
+        control(&choices, "WAV (.wav)");
+        control(&choices, "Matroska Audio (.mka)");
+        assert_eq!(modal.path, "custom.wav");
+        for format in Container::VIDEO.into_iter().chain([Container::M4a]) {
+            assert!(
+                !choices
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(format.label()))
+            );
+        }
+        let (video, _) = control(&choices, "Video only · Lossless copy");
+        frame(&ctx, &mut modal, vec![click(video)]);
+        modal.ready(
+            export::settings_for(&modal.edit, &modal.mode, &cancel),
+            None,
+        );
+        assert_eq!(modal.path, "custom.mkv");
 
         let mut edit = Arc::into_inner(modal.edit).unwrap();
         edit.sequence.manual_rate = Some(Time::integer(30));
