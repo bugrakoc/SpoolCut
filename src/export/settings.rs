@@ -39,8 +39,10 @@ impl Container {
     /// The copy planner accepts only AAC-LC and 24-bit PCM. Raw ADTS
     /// cannot represent the packet offsets and gaps allowed at AAC cuts.
     fn choices(plan: &Plan) -> &'static [Self] {
-        if plan.mode == super::Mode::Wav {
+        if plan.mode.native() && plan.mode.audio_only() {
             &[Self::Wav]
+        } else if plan.mode.native() {
+            &[Self::Matroska, Self::QuickTime]
         } else if plan.mode != super::Mode::Audio {
             &Self::VIDEO
         } else if plan.sources[&plan.clips[0].clip.source].pcm_block != 0 {
@@ -163,7 +165,7 @@ impl Settings {
 
 /// Plan the selected packets once for the settings summary and format choices.
 pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
-    settings_for(edit, &super::Mode::Copy, cancel)
+    settings_for(edit, &super::Mode::Auto, cancel)
 }
 /// Uses the execution planner for the selected streams and processing policy.
 pub fn settings_for(edit: &Edit, mode: &super::Mode, cancel: &AtomicBool) -> Result<Settings> {
@@ -188,7 +190,7 @@ pub fn settings_for(edit: &Edit, mode: &super::Mode, cancel: &AtomicBool) -> Res
             rate: plan.rate,
             duration_us: plan.duration,
             video: info.codec.clone(),
-            audio: if mode.processed() {
+            audio: if plan.mode.processed() {
                 Some("pcm_s24le".into())
             } else {
                 info.audio.clone()
@@ -226,7 +228,7 @@ pub(super) fn check_format(
         return Err("This FFmpeg build needs s24le and hash muxers for verified PCM output".into());
     }
     // Decoded WAV needs neither an ISO staging container nor video declarations.
-    if plan.mode == super::Mode::Wav {
+    if plan.mode.native() && plan.mode.audio_only() {
         if format != Container::Wav {
             return Err("Choose WAV for audio-only PCM conversion".into());
         }
@@ -264,6 +266,9 @@ pub(super) fn check_format(
                 required.label()
             ));
         }
+    }
+    if plan.mode.audio_only() {
+        return Ok(None);
     }
     // Reserve container-specific clock margin in codec budget checks.
     let clock = if format.is_matroska() { 1000 } else { 40 };
@@ -388,6 +393,31 @@ mod tests {
         }
     }
 
+    /// Inflate only picture payloads to expose any accidental video
+    /// reserve in the audio-only estimate. Exercise the exact space gate.
+    #[test]
+    fn audio_only_peak_is_independent_of_video_size() {
+        let scratch = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        for (codec, format) in [("aac", Container::M4a), ("pcm_s24le", Container::Wav)] {
+            let edit = audio_edit(scratch.path().join(format!("{codec}.mov")), codec, &cancel);
+            let mut plan =
+                plan::prepare_mode(&edit, false, &cancel, &super::super::Mode::Audio).unwrap();
+            let peak = super::super::space::estimate(&plan, format, 0)
+                .unwrap()
+                .peak();
+            for index in plan.sources.values_mut() {
+                for packet in &mut index.video_packets {
+                    packet.size = "100000000".into();
+                }
+            }
+            let estimate = super::super::space::estimate(&plan, format, 0).unwrap();
+            assert_eq!(estimate.peak(), peak);
+            assert!(estimate.check(peak).is_ok());
+            assert!(estimate.check(peak - 1).is_err());
+        }
+    }
+
     /// A non-packet-aligned cut must include all decoded samples, including
     /// the edges deliberately omitted by the lossless AAC copy option.
     #[test]
@@ -395,7 +425,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let cancel = AtomicBool::new(false);
         let edit = audio_edit(scratch.path().join("aac.mp4"), "aac", &cancel);
-        let mode = super::super::Mode::Wav;
+        let mode = super::super::Mode::WAV;
         let options = settings_for(&edit, &mode, &cancel).unwrap();
         assert_eq!(options.containers().collect::<Vec<_>>(), [Container::Wav]);
         let target = scratch.path().join("converted.wav");

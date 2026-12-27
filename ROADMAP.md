@@ -1222,16 +1222,18 @@ this milestone changes the default audio policy while retaining explicit
 stream copy. Keep video lossless and verify selected pictures and timing
 in both modes. Preserve existing retiming and replacement workflows.
 
+See the [rc.3 Linux checks and remaining qualification](docs/1.0.0-rc.3-QUALIFICATION.md).
+
 #### Export choices
 
-- [ ] Default to **24-bit PCM (Recommended)** for native-speed AAC. Decode
+- [x] Default to **24-bit PCM (Recommended)** for native-speed AAC. Decode
   without additional lossy compression. Explain the larger output size and
   sample-accurate cuts. Default video exports to MKV.
-- [ ] Offer **Original AAC (Lossless copy)** to preserve compressed packet
+- [x] Offer **Original AAC (Lossless copy)** to preserve compressed packet
   payloads and planned timestamps. Explain that complete-packet cuts can
   leave gaps that players and editors may handle differently. Never collapse
   gaps, insert approximate silent AAC frames or re-encode AAC.
-- [ ] Offer the combinations below when supported by the installed tools.
+- [x] Offer the combinations below when supported by the installed tools.
   Update container choices, extension, estimates and automatic preflight
   together. Keep the selected policy explicit when changing containers.
   Carry settings through queue submission, editing and execution. Apply
@@ -1244,42 +1246,42 @@ in both modes. Preserve existing retiming and replacement workflows.
 
 #### Sample-accurate PCM rendering
 
-- [ ] Share one renderer between WAV and video with PCM. Decode each original
+- [x] Share one renderer between WAV and video with PCM. Decode each original
   source with sufficient decoder context, including packets that straddle
   cuts. Trim decoded samples to the selection. Never substitute silence for
   available samples excluded by the whole-packet copy policy.
-- [ ] Preserve the source sample rate and supported channel layout. Derive
+- [x] Preserve the source sample rate and supported channel layout. Derive
   sample positions from absolute rational timeline boundaries to avoid
   cumulative rounding drift. Write signed 24-bit PCM.
-- [ ] Replace blanket rejection of discontinuous AAC clocks with exact
+- [x] Replace blanket rejection of discontinuous AAC clocks with exact
   silence insertion only for verified missing source coverage, including
   leading, internal and trailing gaps. Reject overlaps and ambiguous or
   unverifiable timing. Identify the source, clip, timestamp and discrepancy
   where available.
-- [ ] Before publication, verify the rendered sample count, continuous
+- [x] Before publication, verify the rendered sample count, continuous
   timing, alignment with the timeline and output PCM payload against the
   rendered samples.
 
 #### Optional cut smoothing
 
-- [ ] Add **Smooth audio cuts**, unchecked by default, for rendered PCM
+- [x] Add **Smooth audio cuts**, unchecked by default, for rendered PCM
   in video and WAV exports. Disable it for all stream copies, including
   direct PCM copy. Explain in the tooltip that short fades modify samples
   near cuts to reduce clicks. Preserve the setting per queued job.
-- [ ] Apply a fixed 5 ms half-cosine fade-out before each eligible cut and
+- [x] Apply a fixed 5 ms half-cosine fade-out before each eligible cut and
   a 5 ms half-cosine fade-in after it. Use the same envelope on all channels.
   Shorten fades on short clips to avoid overlap. Keep every sample position
   and the exact duration. Never mix clips or include out-of-selection audio.
-- [ ] Skip continuous joins between adjacent selections of the same source.
+- [x] Skip continuous joins between adjacent selections of the same source.
   Leave the outer export boundaries untouched. Defer adjustable durations
   and overlapping crossfades until after 1.0.
 
 #### Audio-only staging and disk space
 
-- [ ] Stage only audio for lossless audio-only exports. Remove video packet
+- [x] Stage only audio for lossless audio-only exports. Remove video packet
   copying, video intermediates and video-specific staging work. Preserve
   packet selection, timestamps, payload verification, cancellation and cleanup.
-- [ ] Base temporary space estimates and free-space checks on actual staging
+- [x] Base temporary space estimates and free-space checks on actual staging
   needs. Verify that larger video payloads do not increase audio-only scratch
   requirements for identical audio selections.
 

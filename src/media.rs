@@ -77,7 +77,13 @@ impl Media {
         rows.join("\n")
     }
 
-    /// Channel count used for preview-only waveform analysis.
+    /// Eligible input for native rendering. Copy remains available for
+    /// AAC layouts outside the mono/stereo renderer.
+    pub fn native_aac(&self) -> bool {
+        self.audio.as_deref() == Some("aac") && matches!(self.audio_channels(), Some(1 | 2))
+    }
+
+    /// Channel count for waveform analysis and export policy selection.
     pub fn audio_channels(&self) -> Option<usize> {
         self.details
             .as_ref()?
@@ -214,6 +220,26 @@ pub(crate) struct Packet {
 }
 
 impl Packet {
+    /// An ISO edit list may suppress one whole decoder warm-up frame.
+    pub(crate) fn aac_priming(&self) -> bool {
+        !self.flags.contains('C')
+            && matches!(self.side_data_list.as_slice(),[d] if d["side_data_type"]=="Skip Samples" && d["skip_samples"]==1024 && d["discard_padding"]==0)
+    }
+
+    /// Newer ISO demuxers explicitly discard final AAC encoder padding.
+    pub(crate) fn aac_padding(&self) -> Option<u64> {
+        let [data] = self.side_data_list.as_slice() else {
+            return None;
+        };
+        let n = data["discard_padding"].as_u64()?;
+        (!self.flags.contains(['C', 'D'])
+            && data["side_data_type"] == "Skip Samples"
+            && data["skip_samples"] == 0
+            && (1..1024).contains(&n)
+            && self.duration == Some(1024 - n as i64))
+        .then_some(n)
+    }
+
     /// A demuxer key flag nominates a candidate, not a verified closed cut.
     pub fn key(&self) -> bool {
         self.flags.contains('K')
@@ -352,7 +378,7 @@ fn probe_packets(
 ) -> Result<Vec<Packet>> {
     let mut command = Command::new(process::tool("ffprobe"));
     command.args(["-v", "error", "-show_packets", "-show_entries",
-        "packet=stream_index,pts,dts,duration,flags,pos,size,data_hash:packet_side_data=side_data_type", "-of", "json"]);
+        "packet=stream_index,pts,dts,duration,flags,pos,size,data_hash:packet_side_data=side_data_type,skip_samples,discard_padding", "-of", "json"]);
     if hash {
         command.args(["-show_data_hash", "sha256"]);
     }
@@ -580,6 +606,13 @@ impl Index {
             check_cancel(cancel)?;
             self.check_source(path)?;
         }
+        self.snapshot_details(edit_cuts);
+        Ok(())
+    }
+
+    /// Audio-only exports need stream compatibility, without the video
+    /// declaration analysis that can demux every picture to a scratch file.
+    pub(crate) fn snapshot_details(&mut self, edit_cuts: Option<crate::plan::EditCuts>) {
         self.info.details = Some(Arc::new(Details {
             video: self.video.clone(),
             audio: self.audio.clone(),
@@ -587,7 +620,6 @@ impl Index {
             retime_problem: self.retime_problem.clone(),
             edit_cuts,
         }));
-        Ok(())
     }
 }
 
@@ -595,6 +627,16 @@ impl Index {
 /// Preliminary metadata errors fail inspection; later eligibility failures
 /// become preview-only reasons unless cancellation or identity checks fail.
 pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index> {
+    read_for_export(path, hash, cancel, false)
+}
+
+/// Audio-only exports still prove closed cuts, but never stage pictures on disk.
+pub(crate) fn read_for_export(
+    path: &Path,
+    hash: bool,
+    cancel: &AtomicBool,
+    only: bool,
+) -> Result<Index> {
     let mut file = open_source(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let identity = SourceIdentity::read(&file)?;
     let matroska = process::media_format(path)? == "matroska";
@@ -742,51 +784,62 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
         validate_timestamps(&index.video_packets, matroska, false)?;
         let config = index.video.configuration()?;
         let length = video_configuration(&config, hevc)?;
-        // ISO staging uses out-of-band parameter sets. Verify that no packet carries them.
-        let mut command = ffmpeg();
-        input(&mut command, path)?;
-        let types = if hevc { "32-34" } else { "7|8|13|15" };
-        command.args([
-            "-map",
-            &format!("0:{}", index.video.index),
-            "-c",
-            "copy",
-            "-bsf:v",
-            &format!("filter_units=pass_types={types}"),
-            "-f",
-            "hash",
-            "-hash",
-            "sha256",
-            "-",
-        ]);
-        let hash = execute(command, cancel, 4096)?;
-        if hash.trim_ascii()
-            != b"SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        {
-            return Err("Video has in-band parameter sets".into());
-        }
-        // Demux key payloads into a temporary stream for Matroska, where
-        // container offsets need not point directly to the packet bytes.
-        let mut keys = if matroska {
-            let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
-            let keys = dir.path().join("keys.bin");
+        if !only {
+            // ISO staging uses out-of-band parameter sets. Verify that no packet carries them.
             let mut command = ffmpeg();
             input(&mut command, path)?;
-            command
-                .args([
-                    "-map",
-                    &format!("0:{}", index.video.index),
-                    "-c",
-                    "copy",
-                    "-bsf:v",
-                    "noise=drop=not(key)",
-                    "-f",
-                    "data",
-                ])
-                .arg(&keys);
-            execute(command, cancel, 4096)?;
-            let file = File::open(keys).map_err(|error| error.to_string())?;
-            Some((dir, file))
+            let types = if hevc { "32-34" } else { "7|8|13|15" };
+            command.args([
+                "-map",
+                &format!("0:{}", index.video.index),
+                "-c",
+                "copy",
+                "-bsf:v",
+                &format!("filter_units=pass_types={types}"),
+                "-f",
+                "hash",
+                "-hash",
+                "sha256",
+                "-",
+            ]);
+            let hash = execute(command, cancel, 4096)?;
+            if hash.trim_ascii()
+                != b"SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            {
+                return Err("Video has in-band parameter sets".into());
+            }
+        }
+        // Demux key payloads for Matroska, where
+        // container offsets need not point directly to the packet bytes.
+        let key_dir;
+        let mut keys: Option<Box<dyn Read>> = if matroska {
+            let mut command = ffmpeg();
+            input(&mut command, path)?;
+            command.args([
+                "-map",
+                &format!("0:{}", index.video.index),
+                "-c",
+                "copy",
+                "-bsf:v",
+                "noise=drop=not(key)",
+                "-f",
+                "data",
+            ]);
+            if only {
+                command.arg("-");
+                Some(Box::new(std::io::Cursor::new(execute(
+                    command,
+                    cancel,
+                    180_000_000,
+                )?)))
+            } else {
+                key_dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+                let keys = key_dir.path().join("keys.bin");
+                command.arg(&keys);
+                execute(command, cancel, 4096)?;
+                let file = File::open(keys).map_err(|error| error.to_string())?;
+                Some(Box::new(file))
+            }
         } else {
             None
         };
@@ -795,7 +848,7 @@ pub(crate) fn read(path: &Path, hash: bool, cancel: &AtomicBool) -> Result<Index
             &index.video_packets,
             length,
             hevc,
-            keys.as_mut().map(|(_, keys)| keys),
+            keys.as_deref_mut(),
             cancel,
         )?;
         // The exclusive end can terminate an interval but is not a packet
@@ -1305,7 +1358,7 @@ pub(crate) fn default_stream(stream: &Stream) -> bool {
         .is_some_and(|entry| entry.default == 1)
 }
 
-fn read_packet(file: &mut File, packet: &Packet) -> Result<Vec<u8>> {
+fn read_packet(file: &mut dyn Read, packet: &Packet) -> Result<Vec<u8>> {
     let size = packet.bytes()?;
     if size > 32_000_000 {
         return Err("Key packet exceeds the size limit".into());
@@ -1323,7 +1376,7 @@ fn boundaries(
     packets: &[Packet],
     length: usize,
     hevc: bool,
-    mut keys: Option<&mut File>,
+    mut keys: Option<&mut (dyn Read + 'static)>,
     cancel: &AtomicBool,
 ) -> Result<std::collections::BTreeMap<i64, usize>> {
     // Suffix minima plus a running prefix maximum detect reordered pictures
@@ -1376,7 +1429,7 @@ fn boundaries(
 
 /// Reconstructs integer audio sample positions from packet timestamps and
 /// payload sizes. AAC-LC uses 1024-sample frames; PCM uses exact byte counts.
-/// Accepts quantization in Matroska and narrow AAC gaps at verified video cuts.
+/// Accepts exact AAC gaps and quantized Matroska joins at verified video cuts.
 fn audio_clock(
     audio: &Stream,
     packets: &[Packet],
@@ -1465,15 +1518,17 @@ fn audio_clock(
             }
         } else {
             let (packet_lower, packet_upper) = limits(observed);
-            // A discontinuity may represent a legitimate AAC join only
-            // near a verified video cut; otherwise reject the clock gap.
+            // Exact ISO ticks establish missing coverage directly. For
+            // quantized Matroska retain the narrow verified join rule.
             if packet_lower - count > upper && block == 0 {
                 let earliest = (lower + count).max(packet_lower - 1024) - video_error;
                 let latest = packet_upper.min(upper + count + 1024) + video_error;
                 while cut_samples.peek().is_some_and(|sample| *sample < earliest) {
                     cut_samples.next();
                 }
-                if cut_samples.peek().is_some_and(|sample| *sample <= latest) {
+                if (!matroska && packet_lower == packet_upper)
+                    || cut_samples.peek().is_some_and(|sample| *sample <= latest)
+                {
                     finish(&mut starts[run_start..], first, lower, upper);
                     run_start = starts.len();
                     first = observed;
@@ -1485,10 +1540,11 @@ fn audio_clock(
             lower = lower.max(packet_lower - count);
             upper = upper.min(packet_upper - count);
             if lower > upper {
-                return Err(
-                    "Audio timestamps do not match a continuous sample clock or a safe AAC join"
-                        .into(),
-                );
+                return Err(format!(
+                    "Audio timestamps do not match a continuous sample clock or a safe AAC join at PTS {} ({} samples outside bounds)",
+                    packet.pts.unwrap(),
+                    lower - upper
+                ));
             }
             block_observed = observed;
             block_samples = count;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.3
+
+- Default eligible native-speed AAC to sample-accurate 24-bit PCM in MKV. Choose MOV or audio-only WAV for the same renderer.
+- Keep Original AAC available with `--copy` for video or `--audio-only` for audio. MP4 with AAC now requires explicit copy.
+- Preserve verified AAC gaps as silence in PCM and offer optional 5 ms fades at discontinuous cuts.
+- Stage audio-only jobs without video files and check scratch space against the selected audio workflow.
+
 ## 1.0.0-rc.2
 
 - Add an explicit audio-only conversion from native-speed AAC-LC to 24-bit PCM WAV at the original sample rate and channel count.

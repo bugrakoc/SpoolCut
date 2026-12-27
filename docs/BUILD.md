@@ -52,7 +52,7 @@ resolution, exact timeline FPS, duration and retained streams. Choose an
 available MKV, MP4 or MOV container. Enter the full destination with the
 matching extension or use **Browse…**. Wait for automatic validation, review the
 estimated sizes and choose **Export** or **Add to queue**. The editor
-remembers the confirmed format when it is compatible. See the
+starts eligible native AAC timelines with 24-bit PCM in MKV. See the
 [export guide](../README.md#export-productivity) for
 individual files, metadata, reports and queue behavior.
 
@@ -66,7 +66,9 @@ speed. For changed speeds choose video only, explicit 48 kHz PCM
 encoding or exact replacement audio. See the [audio options](../README.md#audio-and-stream-selection-in-080-rc1).
 
 Run the audio regression with `python3 tests/stream_copy.py audio --cli target/debug/spoolcut`.
-The fixture generator requires an FFmpeg build with libx264.
+Run `python3 tests/stream_copy.py native-audio --cli target/debug/spoolcut`
+for PCM byte comparisons, gap placement, smoothing and cumulative timing.
+These fixtures require FFmpeg with libx264 and libx265.
 
 ## Command line
 
@@ -119,7 +121,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' python3 scripts/verify-timeline.py \
 The export settings checks run with `cargo test --locked` on Linux and
 Windows. The native desktop check opens `fixtures/avc-aac-ntsc.mp4` and
 `fixtures/hevc-pcm.mov` in separate timelines. It checks that MP4 is available
-for AAC and disabled for PCM, that the picker uses the selected extension,
+for Original AAC and unavailable for PCM, that the picker uses the selected extension,
 and that cancelling either dialog leaves the project and destination unchanged.
 
 ## Rendering and diagnostics

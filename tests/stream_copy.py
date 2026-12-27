@@ -30,6 +30,11 @@ def run(*args, cwd=None, failure=None, timeout=45):
     return result.stdout
 
 
+def copy_export(cli, project, target, **kwargs):
+    """Stream-copy parity scenarios request the original compressed packets."""
+    return run(cli, "export", project, target, "--copy", **kwargs)
+
+
 def fixture(path, codec, variant, time_scale, *, open_gop=False, sample_rate=48000):
     avc = codec in {"avc", "vfr"}
     rate = "25" if avc else "30000/1001"
@@ -172,7 +177,7 @@ def sequence(case, root, cli, core_tests):
         long_dir.mkdir(parents=True)
         destination = long_dir / "birleşik video.mkv"
         if core_tests is None:
-            run(cli, "export", project, destination)
+            copy_export(cli, project, destination)
         else:
             run(core_tests, project, destination)
         assert destination.is_file(), destination
@@ -184,7 +189,7 @@ def sequence(case, root, cli, core_tests):
         for source, path in (("a", a), ("b", b))
     }
     output = root / f"{case}.mkv"
-    run(cli, "export", project, output, cwd=elsewhere)
+    copy_export(cli, project, output, cwd=elsewhere)
     summary = verify_output(output, plan, source_packets, expected, aligned=case == "avc")
     if case == "main10":
         assert summary[2]["streams"][0]["profile"] == "Main 10"
@@ -211,7 +216,7 @@ def mixed_containers(root, cli):
         expected = frames(a)[:16] + frames(b)[16:32] + frames(c)[32:48]
         for extension in ("mkv", "mp4", "mov"):
             output = root / f"{codec} mixed export.{extension}"
-            run(cli, "export", project, output)
+            copy_export(cli, project, output)
             verify_output(output, plan, source_packets, expected, aligned=False)
 
     aac_roundtrip(root, cli)
@@ -231,7 +236,7 @@ def aac_roundtrip(root, cli):
     assert Decimal(original[0]["pts_time"]) == 0
     for extension in ("mp4", "mov"):
         output = root / f"zero offset.{extension}"
-        run(cli, "export", aligned, output)
+        copy_export(cli, aligned, output)
         assert [p["data_hash"] for p in packets(output, "a:0")] == [
             p["data_hash"] for p in original
         ] * 2
@@ -241,7 +246,7 @@ def aac_roundtrip(root, cli):
                  [clip("a", *cuts[1:3]), clip("a", *cuts[2:4])])
     for extension in ("mkv", "mov", "mp4"):
         output = root / f"with AAC cut gap.{extension}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         info = cli_json(cli, "inspect", output)
         assert info["audio_codec"] == "aac"
         assert len(info["safe_in_pts"]) == 2
@@ -253,7 +258,7 @@ def aac_roundtrip(root, cli):
         save_project(roundtrip, {"a": output.name},
                      [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
         copied = root / f"copied {extension}.mp4"
-        run(cli, "export", roundtrip, copied)
+        copy_export(cli, roundtrip, copied)
         for track in ("v:0", "a:0"):
             assert [p["data_hash"] for p in packets(output, track)] == [
                 p["data_hash"] for p in packets(copied, track)
@@ -326,20 +331,20 @@ def aac_fragment_tail(root, cli, source, cuts):
             complete = root / f"full tail {count}.{extension}"
             shortened = root / f"short tail {count}.{extension}"
             with patch.dict(os.environ, SPOOLCUT_FFMPEG=str(ffmpeg), SPOOLCUT_FFPROBE=str(ffprobe)):
-                run(cli, "export", project, complete)
+                copy_export(cli, project, complete)
                 assert len(packets(complete, "a:0")) == audio_count
                 info = cli_json(cli, "inspect", complete)
                 reimport = root / "fragment tail reimport.json"
                 save_project(reimport, {"a": complete.name},
                              [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
                 copied = root / f"copied tail {count}.{extension}"
-                run(cli, "export", reimport, copied)
+                copy_export(cli, reimport, copied)
                 for track in ("v:0", "a:0"):
                     assert [p["data_hash"] for p in packets(complete, track)] == [
                         p["data_hash"] for p in packets(copied, track)
                     ]
                 with patch.dict(os.environ, SPOOLCUT_TEST_SHORT_TAIL=str(audio_count)):
-                    run(cli, "export", project, shortened,
+                    copy_export(cli, project, shortened,
                         failure="verifying joined output: output trims the final AAC frame")
                 assert not shortened.exists() and not list(root.glob(".spoolcut-*"))
 
@@ -365,7 +370,7 @@ def cover_art_roundtrip(root, cli):
                 for pts in sorted(packet["pts"] for packet in selected(selected_packets["a"][0], entry["video_packets"]))]
     for extension in ("mkv", "mov", "mp4"):
         output = root / f"trimmed without cover.{extension}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         verify_output(output, plan, selected_packets, expected, aligned=False)
 
 
@@ -411,14 +416,14 @@ def pcm(root, cli):
         expected_video = decoded[17:34] + decoded[:17]
         for extension in ("mkv", "mov"):
             output = root / f"{codec} PCM joined.{extension}"
-            run(cli, "export", project, output)
+            copy_export(cli, project, output)
             assert frames(output) == expected_video
             assert pcm_samples(output) == expected_audio
             metadata = probe(output, "-show_entries", "format=duration:stream=codec_name,start_time")
             assert abs(Decimal(metadata["format"]["duration"]) - Decimal("1.36")) <= Decimal("0.002")
             assert [stream["start_time"] for stream in metadata["streams"]] == ["0.000000", "0.000000"]
         output = root / f"{codec} PCM rejected.mp4"
-        run(cli, "export", project, output, failure="24-bit PCM is supported in Matroska and QuickTime")
+        copy_export(cli, project, output, failure="24-bit PCM is supported in Matroska and QuickTime")
         assert not output.exists()
         assert not list(root.glob(".spoolcut-*"))
 
@@ -505,7 +510,7 @@ def playback_speed(root, cli):
         assert abs(plan["duration_us"] - round(clock * 1_000_000)) <= 1
         for ext in ("mkv", "mp4", "mov"):
             output = root / f"{stem} export.{ext}"
-            run(cli, "export", project, output)
+            copy_export(cli, project, output)
             result = packets(output, "v:0")
             assert [p["data_hash"] for p in result] == hashes
             assert frames(output) == decoded
@@ -522,14 +527,14 @@ def playback_speed(root, cli):
         # Join its now-different native rate with a compatible original clip.
         save_project(project, sources, [clips[0]], fps=Fraction(rate) / 2)
         slow = root / f"{stem} slow source.mp4"
-        run(cli, "export", project, slow)
+        copy_export(cli, project, slow)
         slow_info = cli_json(cli, "inspect", slow)
         save_project(project, {**sources, slow.name: slow.name}, [
             clips[0],
             clip(slow.name, slow_info["safe_in_pts"][0], slow_info["video_end_pts"]),
         ], fps=Fraction(rate) / 2)
         joined = root / f"{stem} mixed native rates.mp4"
-        run(cli, "export", project, joined)
+        copy_export(cli, project, joined)
         first = frames(a)[:12]
         assert frames(joined) == first + first
 
@@ -555,7 +560,7 @@ def playback_speed(root, cli):
     output = root / "existing.mov"
     output.write_bytes(b"original")
     save_project(project, sources, clips)
-    run(cli, "export", project, output, failure="output already exists")
+    copy_export(cli, project, output, failure="output already exists")
     assert output.read_bytes() == b"original"
     assert not list(root.glob(".spoolcut-*"))
 
@@ -578,7 +583,7 @@ def playback_speed(root, cli):
         entry = clip("v", *metadata["safe_in_pts"][:2])
         save_project(project, {"v": source.name}, [entry], fps=Fraction(25, 2))
         lowered = root / f"{codec}-low-level-half.mp4"
-        run(cli, "export", project, lowered)
+        copy_export(cli, project, lowered)
         assert frames(lowered) == frames(source)[:12]
         save_project(project, {"v": source.name}, [entry], fps=30)
         unchanged = cli_json(cli, "plan", project)
@@ -622,7 +627,7 @@ def rational_rates(root, cli):
         ratio = Fraction(target) / rate
         assert plan["clips"][0]["playback_ratio"] == f"{ratio.numerator}/{ratio.denominator}"
         output = root / ("ratio-" + str(native).replace("/", "_") + "-" + str(target).replace("/", "_") + ".mp4")
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         assert frames(output) == frames(source)[:12] * 2
         expected = [Fraction(i) / Fraction(target) for i in range(24)]
         actual = sorted(Fraction(p["pts_time"]) for p in packets(output, "v:0"))
@@ -634,7 +639,7 @@ def rational_rates(root, cli):
             for ext in ("mp4", "mov", "mkv"):
                 destination = output.with_suffix("." + ext)
                 if destination != output:
-                    run(cli, "export", project, destination)
+                    copy_export(cli, project, destination)
                 result = packets(destination, "v:0")
                 assert [p["data_hash"] for p in result] == original
                 times = sorted(Fraction(p["pts_time"]) for p in result)
@@ -647,7 +652,7 @@ def rational_rates(root, cli):
     a, ia = files[25]
     same_codec = root / "25 conformed to 30.mp4"
     save_project(project, {"a": a.name}, [clip("a", *ia["safe_in_pts"][:2])], fps=30)
-    run(cli, "export", project, same_codec)
+    copy_export(cli, project, same_codec)
     ib = cli_json(cli, "inspect", same_codec)
     save_project(project, {"a": a.name, "b": same_codec.name},
                  [clip("a", *ia["safe_in_pts"][:2]), clip("b", ib["safe_in_pts"][0], ib["video_end_pts"])])
@@ -703,7 +708,7 @@ def promotion(root, cli):
         save_project(project, {"v": source.name}, [entry], fps=target)
         plan = cli_json(cli, "plan", project)
         assert plan.get("output_video_declaration") == declaration, plan
-        run(cli, "export", project, output, timeout=60)
+        copy_export(cli, project, output, timeout=60)
         assert [p["data_hash"] for p in packets(output, "v:0")] == [p["data_hash"] for p in packets(source, "v:0")]
         assert frames(output, threads="2") == frames(source, threads="2")
         return info
@@ -726,7 +731,7 @@ def promotion(root, cli):
         clip("old", info["safe_in_pts"][0], info["video_end_pts"]),
     ], fps=50)
     mixed = root / "mixed-promoted.mkv"
-    run(cli, "export", project, mixed)
+    copy_export(cli, project, mixed)
     assert codec_headers(mixed)[:2] == (153, 1)
     assert [p["data_hash"] for p in packets(mixed, "v:0")] == [p["data_hash"] for p in packets(high, "v:0")] * 2
     assert frames(mixed, threads="2") == frames(high, threads="2") * 2
@@ -752,7 +757,7 @@ def promotion(root, cli):
     output_for(avc, 30, None, unchanged)
     assert codec_headers(unchanged, avc=True)[:2] == (41, 0)
     avc_mkv = root / "avc30.mkv"
-    reported = json.loads(run(cli, "export", project, avc_mkv))
+    reported = json.loads(copy_export(cli, project, avc_mkv))
     assert reported == {"original_video_declarations": ["H.264 Level 4.1"], "output_video_declaration": "H.264 Level 4.2"}
     assert codec_headers(avc_mkv, avc=True)[:2] == (42, 0)
     promoted = root / "avc50.mp4"
@@ -770,7 +775,7 @@ def promotion(root, cli):
     info = cli_json(cli, "inspect", conflict)
     save_project(project, {"v": conflict.name}, [clip("v", info["safe_in_pts"][0], info["video_end_pts"])], fps=50)
     rejected = root / "rejected.mp4"
-    run(cli, "export", project, rejected, failure="conflicts with video parameter sets")
+    copy_export(cli, project, rejected, failure="conflicts with video parameter sets")
     assert not rejected.exists() and not list(root.glob(".spoolcut-*"))
     malformed = root / "malformed.mp4"
     corrupted[record + 26:record + 28] = b"\xff\xff"
@@ -787,7 +792,7 @@ def native_video_timing(root, cli):
         entry = clip("v", *meta["safe_in_pts"][:2])
         save_project(project, {"v": source.name}, [entry], fps=25)
         output = root / f"{tag}.mov"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         assert frames(output) == frames(source)[:12]
         bad = root / f"{tag}-in-band.mp4"
         video_fixture(bad, codec, "25", tag=tag, repeat_headers=True)
@@ -804,7 +809,7 @@ def native_video_timing(root, cli):
     plan = cli_json(cli, "plan", project)
     for ext in ("mp4", "mov", "mkv"):
         output = root / f"native.{ext}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         assert frames(output) == frames(cfr)[:12] + frames(vfr)[12:24]
         data = {key: packets(path, "v:0") for key, path in (("c", cfr), ("v", vfr))}
         expected = []
@@ -913,7 +918,7 @@ def variable_speed(root, cli, camera=None):
         save_project(project, {"v": str(source)}, [clip("v", points[0], end)], fps=30)
         for ext in ("mp4", "mov", "mkv"):
             output = root / f"{codec}-retimed.{ext}"
-            run(cli, "export", project, output, timeout=120)
+            copy_export(cli, project, output, timeout=120)
             standalone = [frame for pts, frame in zip(presentation, decoded, strict=True)
                           if pts < end]
             verify_scaled_video(output, [("v", points[0], end, speed)], sources, standalone, camera=bool(camera))
@@ -924,13 +929,13 @@ def variable_speed(root, cli, camera=None):
         native = root / f"{codec}-native.mp4"
         if camera:
             save_project(project, {"v": str(source)}, [clip("v", *points[:2])], fps=30)
-            run(cli, "export", project, native)
+            copy_export(cli, project, native)
         else:
             video_fixture(native, codec, "25")
             native_info = cli_json(cli, "inspect", native)
             cfr = root / f"{codec}-cfr.mp4"
             save_project(project, {"v": str(native)}, [clip("v", *native_info["safe_in_pts"][:2])], fps=30)
-            run(cli, "export", project, cfr)
+            copy_export(cli, project, cfr)
             native = cfr
         native_info = cli_json(cli, "inspect", native)
         assert native_info["frame_timing"] == "cfr", native_info
@@ -953,7 +958,7 @@ def variable_speed(root, cli, camera=None):
                      [clip(key, start, stop) for key, start, stop, _ in order], fps=30)
         for ext in ("mp4", "mov", "mkv"):
             output = root / f"{codec}-mixed-retimed.{ext}"
-            run(cli, "export", project, output, timeout=120)
+            copy_export(cli, project, output, timeout=120)
             verify_scaled_video(output, order, sources, expected_frames, camera=bool(camera))
 
 
@@ -998,7 +1003,7 @@ def irregular_speed(root, cli):
     encoded = {"v": (source, Fraction(1, 120000), packets(source, "v:0"))}
     for extension in ("mp4", "mkv", "mov"):
         output = root / f"short-intervals-retimed.{extension}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         verify_scaled_video(output, [("v", entry["in_pts"], entry["out_pts"], Fraction(6, 5))], encoded, expected)
 
 
@@ -1033,7 +1038,7 @@ def broader_timing(root, cli):
         assert "dts" not in sources["mkv"][2][0]
         save_project(project, {"mkv": mkv.name}, [clip("mkv", *cuts["mkv"][:2])], fps=rate)
         rejected = root / f"{codec}-unproven.mp4"
-        run(cli, "export", project, rejected, failure="The cut has no decode timestamp")
+        copy_export(cli, project, rejected, failure="The cut has no decode timestamp")
         assert not rejected.exists()
 
         for fps in (Fraction(25), rate):
@@ -1044,7 +1049,7 @@ def broader_timing(root, cli):
                          [clip(key, start, end) for key, start, end, _ in order], fps=fps)
             for ext in ("mp4", "mkv", "mov"):
                 output = root / f"{codec}-{fps.numerator}-{ext}.{ext}"
-                run(cli, "export", project, output)
+                copy_export(cli, project, output)
                 verify_scaled_video(output, order, sources, wanted)
 
         if os.name == "nt":
@@ -1076,11 +1081,11 @@ def broader_timing(root, cli):
         start, end = cuts["iso"][:2]
         save_project(project, {"iso": iso.name}, [clip("iso", start, end)], fps=rate)
         with patch.dict(os.environ, SPOOLCUT_EGUI_FFPROBE=str(wrapper), TEST_CONFLICTING_CLOCK="1"):
-            run(cli, "export", project, rejected, failure="ISO sample clock does not match")
+            copy_export(cli, project, rejected, failure="ISO sample clock does not match")
         assert not rejected.exists()
         with patch.dict(os.environ, SPOOLCUT_EGUI_FFPROBE=str(wrapper), TEST_CONFLICTING_CLOCK="0"):
             output = root / f"{codec}-recovered.mp4"
-            run(cli, "export", project, output)
+            copy_export(cli, project, output)
         verify_scaled_video(output, [("iso", start, end, rate / 25)], sources,
                             [frame for pts, frame in decoded["iso"].items() if start <= pts < end])
 
@@ -1111,7 +1116,7 @@ def short_tail(root, cli):
     assert plan["duration_us"] == 1990000
     for extension in ("mkv", "mp4", "mov"):
         output = root / f"exported short tail.{extension}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         verify_output(output, plan, {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]},
                       frames(shortened), aligned=False)
         tail = probe(output, "-select_streams", "v:0", "-show_packets",
@@ -1127,7 +1132,7 @@ def short_tail(root, cli):
     assert plan["duration_us"] == 1470000
     for extension in ("mp4", "mov"):
         output = root / f"short tail with delayed audio.{extension}"
-        run(cli, "export", project, output)
+        copy_export(cli, project, output)
         source_packets = {"a": [packets(shortened, stream) for stream in ("v:0", "a:0")]}
         verify_output(output, plan, source_packets, frames(shortened)[13:], aligned=False)
         tail = probe(output, "-select_streams", "a:0", "-show_packets",
@@ -1171,12 +1176,12 @@ def rejected(root, cli):
     for clips, message in cases:
         save_project(project, sources, clips)
         run(cli, "plan", project, failure=message)
-        run(cli, "export", project, output, failure=message)
+        copy_export(cli, project, output, failure=message)
         assert not output.exists()
     save_project(project, sources, [b_valid])
-    run(cli, "export", project, output.with_suffix(".avi"), failure=".mkv, .mp4 or .mov extension")
+    copy_export(cli, project, output.with_suffix(".avi"), failure=".mkv, .mp4 or .mov extension")
     output.write_bytes(b"existing")
-    run(cli, "export", project, output, failure="output already exists")
+    copy_export(cli, project, output, failure="output already exists")
     assert output.read_bytes() == b"existing"
     output.unlink()
     run(cli, "inspect", root / "missing.mp4", failure="inspecting")
@@ -1188,7 +1193,7 @@ def rejected(root, cli):
         "-c:a", "pcm_s16be", sony_audio)
     run(cli, "inspect", sony_audio, failure="found pcm_s16be")
     save_project(sony_project, {"a": sony_audio.name}, [a_valid])
-    run(cli, "export", sony_project, output, failure="found pcm_s16be")
+    copy_export(cli, sony_project, output, failure="found pcm_s16be")
     assert not output.exists() and not list(root.glob(".spoolcut-*"))
 
     if os.name != "nt":
@@ -1201,7 +1206,7 @@ def rejected(root, cli):
         via_parent = link / ".."
         assert cli_json(cli, "inspect", via_parent / other.name) == other_info
         assert cli_json(cli, "plan", via_parent / project.name) == cli_json(cli, "plan", project)
-        run(cli, "export", via_parent / project.name, via_parent / output.name)
+        copy_export(cli, via_parent / project.name, via_parent / output.name)
         assert output.is_file() and not (link_home / output.name).exists()
 
 
@@ -1235,7 +1240,13 @@ def interrupt(root, cli):
     info = cli_json(cli, "inspect", a)
     project = root / "interrupt.json"
     save_project(project, {"a": a.name}, [clip("a", *info["safe_in_pts"][:2])] * 25)
-    output = root / "interrupt.mkv"
+    for name, flags in (("interrupt.mkv", []), ("interrupt.m4a", ["--audio-only"]),
+                        ("interrupt.wav", ["--audio-only-pcm"])):
+        interrupt_export(root, cli, project, root / name, flags)
+    return 0
+
+
+def interrupt_export(root, cli, project, output, options):
     kernel = None
     flags = 0
     if os.name == "nt":
@@ -1249,7 +1260,7 @@ def interrupt(root, cli):
         raise ctypes.WinError(ctypes.get_last_error())
     # Interrupt after staging begins so the test exercises cancellation of
     # real export work and verifies that no partial output is published.
-    with subprocess.Popen([cli, "export", project, output], stdout=subprocess.PIPE,
+    with subprocess.Popen([cli, "export", project, output, *options], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, creationflags=flags) as child:
         try:
             deadline = time.monotonic() + 12
@@ -1265,6 +1276,78 @@ def interrupt(root, cli):
                 child.kill()
     assert not output.exists() and not list(root.glob(".spoolcut-*"))
     return 0
+
+
+def native_audio(root, cli):
+    """Compare exact boundaries with an independent full AAC decode."""
+    project = root / "native.json"
+    for codec, scale, rate, joins in (("avc", 12800, 48000, 1), ("hevc", 30000, 44100, 10),
+                                      ("hevc", 30000, 48000, 50), ("hevc", 30000, 44100, 100)):
+        source = root / f"source-{joins}.mp4"
+        fixture(source, codec, 0, scale, sample_rate=rate)
+        cuts = cli_json(cli, "inspect", source)["safe_in_pts"]
+        sources = {"a": source.name}
+        save_project(project, sources, [clip("a", *cuts[1:3])] * (joins + 1))
+        decoded = pcm_samples(source)
+        start = round(Fraction(cuts[1] * rate, scale))
+        duration = Fraction((cuts[2] - cuts[1]) * rate, scale)
+        edges = [round(i * duration) for i in range(joins + 2)]
+        expected = b"".join(decoded[start * 6:(start + b - a) * 6] for a, b in zip(edges, edges[1:]))
+        wav = root / f"render-{joins}.wav"
+        run(cli, "export", project, wav, "--audio-only-pcm", timeout=120)
+        assert pcm_samples(wav) == expected
+        if joins > 10:
+            continue
+        for ext in ("mkv", "mov"):
+            video = root / f"default-{joins}.{ext}"
+            run(cli, "export", project, video, timeout=120)
+            assert pcm_samples(video) == expected
+            assert cli_json(cli, "inspect", video)["audio_codec"] == "pcm_s24le"
+            assert [p["data_hash"] for p in packets(video, "v")] == [
+                p["data_hash"] for p in packets(source, "v")[16:32]
+            ] * (joins + 1)
+        if joins == 1:
+            for ext, flags in (("wav", ["--audio-only-pcm"]), ("mkv", ["--pcm"])):
+                smooth = root / f"smoothed.{ext}"
+                run(cli, "export", project, smooth, *flags, "--smooth-audio-cuts")
+                samples = pcm_samples(smooth)
+                middle, width = edges[1] * 6, 240 * 6
+                assert len(samples) == len(expected)
+                assert samples[:middle-width] == expected[:middle-width]
+                assert samples[middle+width:] == expected[middle+width:]
+                assert samples[middle-6:middle+6] == bytes(12)
+            save_project(project, sources, [clip("a", *cuts[:2]), clip("a", *cuts[1:3])])
+            split = root / "split.wav"
+            run(cli, "export", project, split, "--audio-only-pcm", "--smooth-audio-cuts")
+            assert pcm_samples(split) == decoded[:edges[2] * 6]
+            run(cli, "export", project, root / "copy.mp4", "--copy", "--smooth-audio-cuts",
+                failure="requires rendered native PCM")
+            continue
+
+        # A previously copied ISO file carries exact leading, internal and
+        # trailing gaps. Only its retained packet coverage may be audible.
+        copied = root / "gapped.mp4"
+        copy_export(cli, project, copied, timeout=120)
+        original = packets(copied, "a")
+        for ext in ("m4a", "mka"):
+            audio = root / f"copy.{ext}"
+            run(cli, "export", project, audio, "--audio-only", timeout=120)
+            result = packets(audio, "a")
+            assert [p["data_hash"] for p in result] == [p["data_hash"] for p in original]
+            assert all(abs(Decimal(a["pts_time"]) - Decimal(b["pts_time"])) <= Decimal("0.001")
+                       for a, b in zip(result, original))
+        info = cli_json(cli, "inspect", copied)
+        save_project(project, {"a": copied.name}, [clip("a", info["safe_in_pts"][0], info["video_end_pts"])])
+        raw = pcm_samples(copied)
+        expected = bytearray(edges[-1] * 6)
+        for i, packet in enumerate(original):
+            offset = packet["pts"] * 6
+            expected[offset:offset+6144] = raw[i*6144:(i+1)*6144]
+        for ext, flags in (("wav", ["--audio-only-pcm"]), ("mov", [])):
+            rendered = root / f"gaps.{ext}"
+            run(cli, "export", project, rendered, *flags)
+            assert pcm_samples(rendered) == expected
+    assert not list(root.glob(".spoolcut-*"))
 
 
 def audio_modes(root, cli):
@@ -1296,11 +1379,11 @@ def audio_modes(root, cli):
     run(cli, "export", project, root / "bad.m4a", "--audio-only-pcm", failure="Choose WAV")
     save_project(project, sources, clips)
     run(cli, "export", project, root / "wrong.wav", "--audio-only", failure="WAV for 24-bit PCM")
-    run(cli, "export", project, root / "wrong.m4a", failure="Select Audio only")
+    copy_export(cli, project, root / "wrong.m4a", failure="Select Audio only")
     save_project(project, sources, clips, fps=50)
     failed = root / "failed.mov"
     run(cli, "export", project, root / "retimed.wav", "--audio-only-pcm", failure="native-speed AAC")
-    run(cli, "export", project, failed, failure="Stream copy")
+    copy_export(cli, project, failed, failure="Stream copy")
     original = [p["data_hash"] for p in packets(source, "v")[:16]]
     video = root / "only.mp4"
     run(cli, "export", project, video, "--video-only")
@@ -1340,7 +1423,7 @@ def camera_aac(root, cli, source):
     project = root / "camera.json"
     failed = root / "full.mp4"
     save_project(project, {"cam": str(source)}, [clip("cam", 0, 124000)])
-    run(cli, "export", project, failed, failure="Selected audio does not cover the clip")
+    copy_export(cli, project, failed, failure="Selected audio does not cover the clip")
     assert not failed.exists()
 
     # The 4.280 s cut retains 200 whole AAC packets. FFmpeg 7.1.6
@@ -1351,7 +1434,7 @@ def camera_aac(root, cli, source):
     audio = packets(source, "a:0")[:200]
     for extension in ("mp4", "mov", "mkv"):
         output = root / f"camera.{extension}"
-        run(cli, "export", project, output, timeout=180)
+        copy_export(cli, project, output, timeout=180)
         for stream, expected in (("v:0", video), ("a:0", audio)):
             actual = packets(output, stream)
             assert [p["data_hash"] for p in actual] == [p["data_hash"] for p in expected] * 2
@@ -1364,7 +1447,7 @@ def camera_aac(root, cli, source):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("audio", "avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming", "camera-aac"))
+    parser.add_argument("case", choices=("native-audio", "audio", "avc", "hevc", "main10", "vfr", "short-tail", "rejected", "interrupt", "mixed", "cover-art", "pcm", "speed", "rational", "native-video", "variable-speed", "broader-timing", "codec-promotion", "camera-retiming", "camera-aac"))
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--core-tests", type=Path, help="use the Qt core helper for the AVC long-path check")
     parser.add_argument("--camera", type=Path, help="supplied HEVC source for the selected camera case")
@@ -1378,7 +1461,9 @@ def main():
             return camera_aac(root, cli, args.camera.resolve())
         if args.case == "interrupt":
             return interrupt(root, cli)
-        if args.case == "audio":
+        if args.case == "native-audio":
+            native_audio(root, cli)
+        elif args.case == "audio":
             audio_modes(root, cli)
         elif args.case == "short-tail":
             short_tail(root, cli)

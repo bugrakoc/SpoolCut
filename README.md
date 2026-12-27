@@ -4,7 +4,8 @@
 
 SpoolCut is a free, open-source desktop editor for trimming and joining
 compatible video. SpoolCut copies compressed video throughout export.
-It copies audio by default and offers explicit audio encoding for speed changes.
+Native-speed mono or stereo AAC defaults to 24-bit PCM with sample-accurate
+cuts. Choose Original AAC to copy compressed packets.
 SpoolCut focuses on a single, gapless timeline with keyframe-aligned cuts.
 Effects, transitions and multitrack compositing are outside that workflow.
 
@@ -198,7 +199,7 @@ replaces an existing output.
 | Timeline streams | MKV export | MP4 export | MOV export |
 | --- | --- | --- | --- |
 | Compatible video-only H.264 or HEVC | Yes | Yes | Yes |
-| H.264 or HEVC with AAC-LC | Yes | Yes | Yes |
+| H.264 or HEVC with AAC-LC | PCM or Original AAC | Original AAC | PCM or Original AAC |
 | H.264 or HEVC with 24-bit little-endian PCM | Yes | Disabled | Yes |
 
 - Import one H.264 (`avc1` or `avc3`) or HEVC (`hvc1` or `hev1`)
@@ -212,9 +213,8 @@ replaces an existing output.
   and the audio codec, sample rate and channel layout must match.
 - Video cuts use closed IDRs that partition presentation order. The out
   point is exclusive. SpoolCut rejects cuts with ambiguous timing, corrupt
-  packets, unsupported priming or padding, or audio that does not cover
-  the video interval closely enough.
-- Export keeps complete AAC-LC frames within each clip, so small gaps
+  packets or unsupported priming or padding. Audio copy also checks coverage.
+- Original AAC keeps complete AAC-LC frames within each clip, so small gaps
   can occur where cuts fall between AAC frames. PCM cuts use sample boundaries
   and the exact sample bytes are preserved. SpoolCut rejects PCM joins that
   would introduce a sample gap or overlap. Matroska timestamps have
@@ -260,19 +260,23 @@ refer to it. On the timeline, **Delete** or right-click → **Remove**
 removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
-**Export Settings** defaults to copying all streams for native-speed clips
-with audio. If any clip is retimed, the default is **Video only**. Choose
+**Export Settings** defaults to **24-bit PCM (Recommended)** in MKV for
+eligible native-speed AAC. MOV also supports rendered PCM. Use
+**Original AAC (Lossless copy)** to retain compressed packets in MKV, MOV
+or MP4. Complete-packet cuts can leave gaps that players and editors
+handle differently. Changing the container keeps the audio policy. If any clip is retimed, the default is **Video only**. Choose
 a pitch option explicitly to keep the retimed audio. The editor shows
 these pitch options only for retimed timelines with source audio. Silent timelines
 default to video only. You can supply exact-length replacement PCM at any
-speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
+speed. Changing the timeline rate resets the choice. CLI video exports use the same native AAC default.
 
 | Selection | CLI option | Output |
 | --- | --- | --- |
-| Copy timeline streams | Default | Native-speed audio or video without audio |
+| 24-bit PCM (Recommended) | Default for eligible AAC or `--pcm` | Video and source-rate PCM in MKV or MOV |
+| Copy timeline streams | `--copy` | Original AAC, direct PCM or video without audio |
 | Video only | `--video-only` | Original pictures in MKV, MOV or MP4 |
 | Audio only · Lossless copy | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
-| Audio only · Encode to 24-bit PCM WAV | `--audio-only-pcm` | Native-speed AAC-LC decoded to a 24-bit WAV at the source sample rate |
+| Audio only · 24-bit PCM WAV | `--audio-only-pcm` | Native-speed AAC-LC decoded to a 24-bit WAV at the source sample rate |
 | Encode audio, pitch follows speed | `--encode-pcm` | Video and 48 kHz 24-bit PCM in MKV or MOV |
 | Encode audio, preserve pitch | `--encode-pcm-preserve-pitch` | Same format with tempo processing |
 | Replace audio | `--replace PATH` | Video and exact-length 24-bit PCM in MKV or MOV |
@@ -283,11 +287,21 @@ chapters. Raw AAC cannot preserve gaps between packets, and MP3 would
 require re-encoding. Existing CLI exports to MKV, MOV and AAC in MP4
 remain supported.
 
-Use **Audio only · Encode to 24-bit PCM WAV** to edit AAC audio in a PCM
+Use **Audio only · 24-bit PCM WAV** to edit AAC audio in a PCM
 workflow. SpoolCut decodes each selected interval to its sample boundaries,
 keeps the source mono or stereo layout and verifies the rendered samples
 before saving. Conversion cannot recover detail lost during AAC compression.
+PCM files are larger. Rendering uses the original decoder context, includes
+samples from packets crossing cuts and fills verified missing coverage with
+silence. Allow temporary space for the rendered track and the largest
+decoded source audio track. Audio-only exports stage no video files.
 For an existing 24-bit PCM stream, choose lossless copy and WAV.
+
+**Smooth audio cuts** is off by default. For native AAC rendered to PCM,
+append `--smooth-audio-cuts` to the CLI command or enable the checkbox.
+This changes samples with 5 ms half-cosine fades on each side of a cut.
+Fades shorten on short clips and skip continuous splits of the same source.
+Export boundaries and duration stay unchanged. Copy modes never apply fades.
 
 To change speed with source audio, select an encoding option. SpoolCut
 retains mono or stereo channels and fits each filter tail to the clip sample
@@ -354,11 +368,16 @@ spoolcut inspect camera-b.mkv
 spoolcut save-as old.spoolcut.json timeline.spoolcut
 spoolcut plan timeline.spoolcut
 spoolcut export timeline.spoolcut output.mkv
+spoolcut export timeline.spoolcut original.mp4 --copy
+spoolcut export timeline.spoolcut smooth.mov --pcm --smooth-audio-cuts
 spoolcut export timeline.spoolcut soundtrack.m4a --audio-only
 spoolcut export timeline.spoolcut soundtrack.wav --audio-only-pcm
 spoolcut export timeline.spoolcut retimed.mov --encode-pcm-preserve-pitch
 spoolcut export timeline.spoolcut mastered.mkv --replace mix.wav
 ```
+
+The `plan` command describes whole-packet stream copy. A selection with
+insufficient complete AAC packets can still be eligible for rendered PCM.
 
 A project stores the timeline rate as a rational value and each clip's
 cut boundaries as integer PTS in its source's video time base. Relative

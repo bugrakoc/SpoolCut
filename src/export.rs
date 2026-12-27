@@ -60,7 +60,7 @@ pub fn export_as(
     target: &Path,
     cancel: &AtomicBool,
 ) -> Result<Export> {
-    export_selected(edit, format, target, &Mode::Copy, cancel)
+    export_selected(edit, format, target, &Mode::Auto, cancel)
 }
 
 /// Publishes only after the selected streams pass independent verification.
@@ -119,6 +119,7 @@ fn export_with(
     }
     progress(2);
     let mut plan = plan::prepare_mode(edit, true, cancel, mode)?;
+    let mode = &plan.mode;
     plan.declaration = check_format(&plan, format, &available_muxers(cancel)?, cancel)?;
     progress(20);
     let reference = &plan.sources[&plan.clips[0].clip.source];
@@ -139,7 +140,7 @@ fn export_with(
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
     let mut pcm_hash = Sha256::new();
-    let delay = if *mode == Mode::Wav {
+    let delay = if mode.native() && mode.audio_only() {
         0
     } else {
         stage_segments(&plan, edit, &manifest, &mut pcm_hash, cancel, progress)?
@@ -171,7 +172,7 @@ fn export_with(
         track.as_ref(),
         cancel,
     )? {
-        if reference.audio.is_none() {
+        if reference.info.audio.is_none() {
             return Err(error);
         }
         fs::remove_file(&output).map_err(|error| error.to_string())?;
@@ -229,10 +230,9 @@ fn export_with(
         format!("{pictures} copied packets, payload hashes, configuration and timing checked")
     };
     let audio = match mode {
-        Mode::Wav => {
-            "AAC decoded to 24-bit PCM WAV, sample clock and bytes checked against rendered PCM"
-                .into()
-        }
+        Mode::Native { smooth, .. } => format!(
+            "AAC decoded to 24-bit PCM (smooth cuts {smooth}), sample clock and bytes checked against rendered PCM"
+        ),
         Mode::Encode { preserve_pitch } => format!(
             "encoded 48 kHz PCM (preserve pitch {preserve_pitch}), sample clock and bytes checked against rendered PCM, not source identity"
         ),
@@ -268,7 +268,9 @@ fn export_with(
     Ok(Export {
         report,
         message: match mode {
-            Mode::Wav => format!("Audio encoded to 24-bit PCM. Saved {}", target.display()),
+            Mode::Native { .. } => {
+                format!("Audio encoded to 24-bit PCM. Saved {}", target.display())
+            }
             Mode::Encode { .. } => format!(
                 "{count} video packets copied. Audio encoded to 24-bit PCM. Saved {}",
                 target.display()
@@ -304,7 +306,8 @@ fn stage_segments(
     let help = media::execute(opts, cancel, 30_000)?;
     // Detect setts option support in the installed FFmpeg build.
     let prescale = String::from_utf8_lossy(&help).contains("-prescale ");
-    let delay = video_delay(plan, cancel)?;
+    let only = plan.mode.audio_only();
+    let delay = if only { 0 } else { video_delay(plan, cancel)? };
     for (i, clip) in plan.clips.iter().enumerate() {
         media::check_cancel(cancel)?;
         let index = &plan.sources[&clip.clip.source];
@@ -317,7 +320,7 @@ fn stage_segments(
         };
         let part = parent.join(&name);
         write_clip(
-            index, clip, source, &part, pcm_hash, delay, prescale, cancel,
+            index, clip, source, &part, pcm_hash, delay, prescale, only, cancel,
         )
         .map_err(|error| format!("Copying clip {}: {error}", i + 1))?;
         if let Some(declaration) = plan.declaration {
@@ -332,7 +335,8 @@ fn stage_segments(
         };
         writeln!(
             listing,
-            "file {name}\nduration {}",
+            "file {name}\n{}duration {}",
+            if only { "inpoint 0\n" } else { "" },
             ffmpeg_time(clip.duration)
         )
         .map_err(|error| error.to_string())?;
@@ -455,7 +459,10 @@ fn copy_source(
                 .and_then(|line| line.split_once("] "))
                 .is_some_and(|(address, suffix)| !address.contains(']') && suffix == message)
         };
-        if aac_durations_set && known_warning("[mp4 @ ", "track 1: codec frame size is not set") {
+        if aac_durations_set
+            && (known_warning("[mp4 @ ", "track 1: codec frame size is not set")
+                || known_warning("[mp4 @ ", "track 0: codec frame size is not set"))
+        {
             continue;
         }
         if known_warning("[in#0 @ ", "stream 0, timescale not set")
@@ -477,7 +484,7 @@ fn video_delay(plan: &Plan, cancel: &AtomicBool) -> Result<i64> {
     let mut delay = 0i64;
     for clip in &plan.clips {
         let source = &plan.sources[&clip.clip.source];
-        if source.audio.is_none() {
+        if source.info.audio.is_none() {
             for (ordinal, packet) in source.video_packets[clip.video.clone()].iter().enumerate() {
                 media::check_cancel(cancel)?;
                 let gap = clip
@@ -497,7 +504,7 @@ fn video_delay(plan: &Plan, cancel: &AtomicBool) -> Result<i64> {
 /// CFR uses a picture grid; VFR scales native intervals.
 fn video_filter(source: &Index, clip: &PlannedClip, delay: i64, prescale: bool) -> Result<String> {
     let mut filter = select(&clip.video);
-    if source.audio.is_some() {
+    if source.info.audio.is_some() {
         return Ok(filter);
     }
     if let Some(grid) = clip.grid {
@@ -567,11 +574,12 @@ fn write_clip(
     hash: &mut Sha256,
     delay: i64,
     prescale: bool,
+    only: bool,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let mut command = media::ffmpeg();
     command.args(["-v", "warning"]);
-    let offset = if source.audio.is_some() {
+    let offset = if source.info.audio.is_some() {
         ticks_us(source.info.base, clip.clip.start)?
             .checked_neg()
             .ok_or("Clip offset overflow")?
@@ -612,14 +620,16 @@ fn write_clip(
             ])
             .arg(pcm);
     }
-    command.args([
-        "-map",
-        &format!("0:{}", source.video.index),
-        "-tag:v",
-        tag(source),
-        "-bsf:v",
-        &video_filter(source, clip, delay, prescale)?,
-    ]);
+    if !only {
+        command.args([
+            "-map",
+            &format!("0:{}", source.video.index),
+            "-tag:v",
+            tag(source),
+            "-bsf:v",
+            &video_filter(source, clip, delay, prescale)?,
+        ]);
+    }
     if let Some(audio) = &source.audio {
         if clip.pcm.is_some() {
             command.args(["-map", "1:a:0"]);
@@ -639,9 +649,10 @@ fn write_clip(
         "1",
         "-movie_timescale",
         "1000000",
-        "-video_track_timescale",
-        "1000000",
     ]);
+    if !only {
+        command.args(["-video_track_timescale", "1000000"]);
+    }
     copy_source(
         command,
         if clip.pcm.is_some() { "mov" } else { "mp4" },
@@ -729,11 +740,16 @@ fn join(
     let first = &plan.clips[0];
     let reference = &plan.sources[&first.clip.source];
     let mut command = media::ffmpeg();
-    if plan.mode == Mode::Wav {
+    if plan.mode.native() && plan.mode.audio_only() {
         track.ok_or("Missing rendered audio")?.input(&mut command);
         annotations.apply(&mut command, output, false)?;
         command.args(["-map", "0:a:0"]);
         return copy_output(command, muxer, output, cancel);
+    }
+    // Without a picture at zero FFmpeg would rebase the first retained
+    // packet and erase the intentional leading AAC gap.
+    if plan.mode.audio_only() {
+        command.arg("-copyts");
     }
     command.args(["-protocol_whitelist", "file", "-f", "concat", "-safe"]);
     #[cfg(windows)]
@@ -771,20 +787,19 @@ fn join(
     }
     // Video-only output always sets the tail; audio-bearing output uses
     // this correction only after a duration mismatch.
-    if plan.mode != Mode::Audio && (reference.audio.is_none() || correct_tail) {
+    if plan.mode != Mode::Audio && (reference.info.audio.is_none() || correct_tail) {
         command.args(["-bsf:v", &final_video_filter(plan)?]);
     }
     if matches!(muxer, "mov" | "mp4" | "ipod") {
-        command.args([
-            "-movie_timescale",
-            "1000000",
-            "-video_track_timescale",
-            if muxer == "mov" { "60000" } else { "1000000" },
-            "-use_editlist",
-            "1",
-            "-tag:v",
-            tag(reference),
-        ]);
+        command.args(["-movie_timescale", "1000000", "-use_editlist", "1"]);
+        if !plan.mode.audio_only() {
+            command.args([
+                "-video_track_timescale",
+                if muxer == "mov" { "60000" } else { "1000000" },
+                "-tag:v",
+                tag(reference),
+            ]);
+        }
         if reference.audio.is_some() && reference.pcm_block == 0 {
             let first_audio = Time::new(
                 reference.audio_samples[first.audio.start],
@@ -827,7 +842,7 @@ fn final_video_filter(plan: &Plan) -> Result<String> {
         .0;
     let presented = before + last_frame;
     let end = plan.duration;
-    let duration = if source.audio.is_none() {
+    let duration = if source.info.audio.is_none() {
         let decoded = before + count - 1;
         let tail = last
             .duration
@@ -1001,7 +1016,7 @@ fn verify(
                         return Err("Output video decode timestamps are inconsistent".into());
                     }
                     last_dts = Some(dts);
-                    if !matroska && source.audio.is_none() {
+                    if !matroska && source.info.audio.is_none() {
                         let expected = i128::from(clip.start)
                             + i128::from(clip.decode(source, ordinal)?)
                             - i128::from(delay);
@@ -1094,8 +1109,7 @@ fn verify(
         }
     }
     if only_audio {
-        // Decoded WAV lengths follow the selected source sample boundaries,
-        // which can round differently from the cumulative timeline clock.
+        // WAV duration follows the rounded absolute timeline endpoint.
         if let Some(track) = track {
             let expected = ticks_us(audio_base, track.samples)?;
             if actual_duration.abs_diff(expected) > 1 {
@@ -1131,7 +1145,7 @@ fn verify(
         }
         return Ok(None);
     }
-    let tolerance = if reference.audio.is_some() {
+    let tolerance = if reference.info.audio.is_some() {
         2000
     } else if matroska {
         1000

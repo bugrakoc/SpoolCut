@@ -27,7 +27,7 @@ impl Estimate {
 }
 
 /// Budget ISO sample tables/fragments, container indexes and per-file headers.
-/// Audio stream copy stages video. WAV conversion skips it. Extracted PCM files coexist with
+/// Audio-only jobs never stage video. Extracted PCM files coexist with
 /// segments, and encoded audio can require a full clip beside the raw track.
 pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Estimate> {
     // A small fixed header plus per-packet tables is closer for short
@@ -36,7 +36,7 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
     let mut temporary = 65536u128 + extra as u128;
     let overhead = if format.is_matroska() { 24 } else { 40 };
     for clip in &plan.clips {
-        if plan.mode == Mode::Wav {
+        if plan.mode.native() && plan.mode.audio_only() {
             break;
         }
         let index = &plan.sources[&clip.clip.source];
@@ -45,7 +45,11 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
                 .iter()
                 .try_fold(0u128, |sum, p| Ok::<_, String>(sum + p.bytes()? as u128))
         };
-        let video = bytes(&index.video_packets[clip.video.clone()])?;
+        if !plan.mode.audio_only() {
+            let video = bytes(&index.video_packets[clip.video.clone()])?;
+            temporary += video + 48 * clip.video.len() as u128;
+            output += video + overhead * clip.video.len() as u128;
+        }
         let audio = if let Some(pcm) = &clip.pcm {
             let size = pcm.count as u128 * index.pcm_block as u128;
             temporary += size;
@@ -53,17 +57,22 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
         } else {
             bytes(&index.audio_packets[clip.audio.clone()])?
         };
-        temporary += 65536 + video + audio + 48 * (clip.video.len() + clip.audio.len()) as u128;
-        if plan.mode != Mode::Audio {
-            output += video + overhead * clip.video.len() as u128;
-        }
+        temporary += 65536 + audio + 48 * clip.audio.len() as u128;
         output += audio + overhead * clip.audio.len() as u128;
     }
     if let Some(track) = &plan.track {
         let raw = track.samples as u128 * track.channels as u128 * 3;
         output += raw + overhead * (track.samples as u128).div_ceil(1024);
+        if plan.mode.native() {
+            temporary += plan
+                .sources
+                .values()
+                .map(|s| s.audio_packets.len() as u128 * 1024 * track.channels as u128 * 3)
+                .max()
+                .unwrap_or_default();
+        }
         temporary += raw
-            * if matches!(plan.mode, Mode::Encode { .. } | Mode::Wav) {
+            * if matches!(plan.mode, Mode::Encode { .. }) {
                 2
             } else {
                 1

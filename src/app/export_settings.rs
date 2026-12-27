@@ -61,11 +61,13 @@ impl ExportSettings {
             };
             retimed |= sequence.speed(&edit.sources, media) != Ok(Time::ONE);
             has_audio &= media.audio.is_some();
-            has_aac &= media.audio.as_deref() == Some("aac");
+            has_aac &= media.native_aac();
         }
         Self {
             mode: if retimed || !has_audio {
                 Mode::Video
+            } else if has_aac {
+                Mode::PCM
             } else {
                 Mode::Copy
             },
@@ -145,10 +147,13 @@ impl ExportSettings {
     /// Installs the probe result and chooses an eligible remembered/default format.
     pub fn ready(&mut self, result: Result<Settings>, remembered: Option<Container>) {
         let previous = self.selected.or(self.preferred);
-        self.selected = result
-            .as_ref()
-            .ok()
-            .and_then(|settings| settings.preferred_container(self.preferred.or(remembered)));
+        self.selected = result.as_ref().ok().and_then(|settings| {
+            settings.preferred_container(self.preferred.or(if self.has_aac && !self.retimed {
+                None
+            } else {
+                remembered
+            }))
+        });
         if let Some(format) = self.selected {
             Self::update_suffix(&mut self.path, format, previous);
         }
@@ -173,13 +178,51 @@ impl ExportSettings {
         self.options = Some(result);
     }
 
+    /// Store smoothing in the rendered job itself so copies can never
+    /// inherit it from a previously selected mode.
+    fn aac_choices(&mut self, ui: &mut egui::Ui) {
+        let mut smooth = matches!(self.mode, Mode::Native { smooth: true, .. });
+        ui.radio_value(
+            &mut self.mode,
+            Mode::Native {
+                only: false,
+                smooth,
+            },
+            "24-bit PCM (Recommended)",
+        );
+        ui.radio_value(&mut self.mode, Mode::Copy, "Original AAC (Lossless copy)");
+        ui.radio_value(
+            &mut self.mode,
+            Mode::Native { only: true, smooth },
+            "Audio only · 24-bit PCM WAV",
+        );
+        ui.radio_value(
+            &mut self.mode,
+            Mode::Audio,
+            "Audio only · Original AAC (Lossless copy)",
+        );
+        ui.add_enabled(
+            self.mode.native(),
+            egui::Checkbox::new(&mut smooth, "Smooth audio cuts"),
+        )
+        .on_hover_text("Short 5 ms fades modify samples near cuts to reduce clicks.");
+        if let Mode::Native { smooth: value, .. } = &mut self.mode {
+            *value = smooth;
+        }
+        ui.label("PCM gives sample-accurate cuts and larger files. Copying complete AAC packets can leave gaps that players and editors handle differently.");
+    }
+
     /// Changing the policy invalidates the previous format decision.
     fn stream_choices(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
         let previous = self.mode.clone();
         let mut replace = false;
         ui.add_enabled_ui(self.options.is_some() && !self.checking, |ui| {
             if self.has_audio && !self.retimed {
-                ui.radio_value(&mut self.mode, Mode::Copy, "Copy all timeline streams");
+                if self.has_aac {
+                    self.aac_choices(ui);
+                } else {
+                    ui.radio_value(&mut self.mode, Mode::Copy, "Copy all timeline streams");
+                }
             }
             ui.radio_value(&mut self.mode, Mode::Video, "Video only · Lossless copy");
             if self.has_audio {
@@ -198,15 +241,8 @@ impl ExportSettings {
                         },
                         "Encode audio · preserve pitch",
                     );
-                } else {
+                } else if !self.has_aac {
                     ui.radio_value(&mut self.mode, Mode::Audio, "Audio only · Lossless copy");
-                    if self.has_aac {
-                        ui.radio_value(
-                            &mut self.mode,
-                            Mode::Wav,
-                            "Audio only · Encode to 24-bit PCM WAV",
-                        );
-                    }
                 }
             }
             replace = ui.button("Replace audio with 24-bit PCM…").clicked();
@@ -476,7 +512,7 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
             "Audio",
             match mode {
                 Mode::Replace(_) => "PCM 24-bit · Lossless copy",
-                Mode::Encode { .. } | Mode::Wav => "PCM 24-bit · encode",
+                Mode::Encode { .. } | Mode::Native { .. } => "PCM 24-bit · encode",
                 _ => &audio,
             },
         );
@@ -667,11 +703,14 @@ mod tests {
         modal.ready(export::settings(&modal.edit, &cancel), None);
         frame(&ctx, &mut modal, vec![]);
         let (_, native) = frame(&ctx, &mut modal, vec![]);
-        assert_eq!(modal.mode, Mode::Copy);
-        let (wav, _) = control(&native, "Audio only · Encode to 24-bit PCM WAV");
+        assert_eq!(modal.mode, Mode::PCM);
+        assert_eq!(modal.selected, Some(Container::Matroska));
+        control(&native, "Original AAC (Lossless copy)");
+        control(&native, "Smooth audio cuts");
+        let (wav, _) = control(&native, "Audio only · 24-bit PCM WAV");
         let (action, _) = frame(&ctx, &mut modal, vec![click(wav)]);
         assert!(matches!(action, Some(ExportAction::Refresh)));
-        assert_eq!(modal.mode, Mode::Wav);
+        assert_eq!(modal.mode, Mode::WAV);
         modal.ready(
             export::settings_for(&modal.edit, &modal.mode, &cancel),
             None,
@@ -680,6 +719,34 @@ mod tests {
         control(&converted, "WAV (.wav)");
         control(&converted, "PCM 24-bit · encode");
         assert!(modal.path.ends_with(".wav"));
+        let (smooth, _) = control(&converted, "Smooth audio cuts");
+        let (action, _) = frame(&ctx, &mut modal, vec![click(smooth)]);
+        assert!(matches!(action, Some(ExportAction::Refresh)));
+        let mode = Mode::Native {
+            only: true,
+            smooth: true,
+        };
+        assert_eq!(modal.mode, mode);
+        let jobs = export::preflight(
+            modal.edit.clone(),
+            Container::Wav,
+            std::path::Path::new(&modal.path),
+            &mode,
+            &modal.metadata,
+            Scope::Timeline,
+            &cancel,
+        )
+        .unwrap();
+        let reopened = ExportSettings::queued(0, &jobs[0]);
+        assert_eq!(reopened.mode, mode);
+        assert_eq!(reopened.path, modal.path);
+        assert!(
+            jobs[0]
+                .run(&cancel)
+                .unwrap()
+                .report
+                .contains("smooth cuts true")
+        );
     }
 
     #[test]
@@ -705,7 +772,7 @@ mod tests {
             !native
                 .nodes
                 .iter()
-                .any(|(_, n)| n.label() == Some("Audio only · Encode to 24-bit PCM WAV"))
+                .any(|(_, n)| n.label() == Some("Audio only · 24-bit PCM WAV"))
         );
         assert!(
             !native

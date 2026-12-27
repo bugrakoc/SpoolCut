@@ -590,8 +590,8 @@ mod tests {
     }
 
     /// Three closed GOPs with audio covering only the first. Inspection
-    /// recovers safe video cuts, while selected-interval checks reject the
-    /// full clip because retaining it would leave an audio coverage gap.
+    /// permits native PCM silence for the uncovered tail. Packet copy and
+    /// retiming still need the original coverage checks.
     #[test]
     fn checks_selected_audio_on_open_paste_rate_change_and_relink() {
         let dir = tempfile::tempdir().unwrap();
@@ -635,7 +635,9 @@ mod tests {
         let coverage =
             |error: String| assert!(error.contains("Selected audio does not cover"), "{error}");
         write(vec![entry("short", 72000)]);
-        coverage(open(&project, &cancel).err().unwrap());
+        let full = open(&project, &cancel).unwrap();
+        coverage(crate::plan::plan(&full, &cancel).unwrap_err());
+        assert!(crate::export::settings(&full, &cancel).is_ok());
 
         write(vec![entry("short", 24000)]);
         let mut edit = open(&project, &cancel).unwrap();
@@ -647,7 +649,7 @@ mod tests {
         assert_eq!(restored.sequence.manual_rate, Some(Time::integer(30)));
         assert_eq!(restored.sequence.clips, edit.sequence.clips);
         assert!(
-            crate::export::settings(&restored, &cancel)
+            crate::export::settings_for(&restored, &crate::export::Mode::Copy, &cancel)
                 .err()
                 .unwrap()
                 .contains("Stream copy")
@@ -657,14 +659,15 @@ mod tests {
         let mut invalid = clips[0].clone();
         invalid.end = 72000;
         edit.clipboard = Some(vec![invalid.clone()]);
-        coverage(edit.paste(1).unwrap_err());
+        edit.paste(1).unwrap();
+        coverage(crate::plan::plan(&edit, &cancel).unwrap_err());
         edit.undo();
         assert_eq!(edit.sequence.clips, clips);
 
         // Model a committed sequence from a build that checked cut
         // boundaries without checking the selected audio interval.
         edit.sequence.clips[0] = invalid;
-        coverage(edit.set_rate(Some(Time::integer(24))).unwrap_err());
+        coverage(edit.set_rate(Some(Time::integer(30))).unwrap_err());
         assert_eq!(edit.sequence.manual_rate, None);
         assert_eq!(edit.sequence.clips[0].end, 72000);
 
@@ -672,17 +675,15 @@ mod tests {
         let mut edit = open(&project, &cancel).unwrap();
         let original = edit.sequence.clips.clone();
         let replacement = Source::new(source, Some(info), None);
-        coverage(edit.relink("missing", replacement.clone()).unwrap_err());
-        assert_eq!(edit.sources["missing"].path, missing);
+        edit.relink("missing", replacement).unwrap();
+        coverage(crate::plan::plan(&edit, &cancel).unwrap_err());
         assert_eq!(edit.sequence.clips, original);
-        // Failed relinking leaves the unresolved project available for
-        // saving or for removing the offending instance with one undo.
+        // Preserve the native selection through saving and undo.
         let copy = dir.path().join("unresolved.spoolcut.json");
         save(&copy, &edit).unwrap();
         assert_eq!(open(&copy, &cancel).unwrap().sequence.clips, original);
         edit.select(Some(original[1].id));
         edit.remove().unwrap();
-        coverage(edit.relink("missing", replacement).unwrap_err()); // historical interval
         edit.undo();
         assert_eq!(edit.sequence.clips, original);
     }

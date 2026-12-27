@@ -33,6 +33,8 @@ pub(crate) struct Pcm {
 /// grid is present only for video-only CFR conformance.
 pub(crate) struct PlannedClip {
     pub clip: Clip,
+    /// Absolute endpoint before rounding to muxer or audio ticks.
+    pub exact_end: Time,
     pub start: i64,
     pub duration: i64,
     pub video: Range<usize>,
@@ -140,6 +142,7 @@ pub(crate) fn prepare_mode(
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
     }
+    let mut mode = mode.clone();
     let mut sources = BTreeMap::new();
     let mut inspected = BTreeMap::new();
     let mut reference = None;
@@ -157,7 +160,7 @@ pub(crate) fn prepare_mode(
         if source.media.is_some() || source.changed() {
             source.available()?;
         }
-        let mut index = media::read(&source.path, hashes, cancel)
+        let mut index = media::read_for_export(&source.path, hashes, cancel, mode.audio_only())
             .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
         if source.media.is_some() {
             source.available()?;
@@ -165,17 +168,32 @@ pub(crate) fn prepare_mode(
         if let Some(reason) = &index.info.preview_only {
             return Err(format!("inspecting {}: {reason}", source.path.display()));
         }
-        index.inspect_details(&source.path, cancel, false)?;
+        if mode.audio_only() {
+            index.snapshot_details(None);
+        } else {
+            index.inspect_details(&source.path, cancel, false)?;
+        }
         if let Some(first) = reference {
             let first: &Index = &sources[first];
             media::compatible(&first.info, &index.info)?;
         } else {
             reference = Some(clip.source.as_str());
         }
+        if mode == Mode::Auto {
+            mode = if index.info.native_aac() {
+                Mode::PCM
+            } else {
+                Mode::Copy
+            };
+        }
         if !matches!(mode, Mode::Copy | Mode::Audio) {
             index.audio = None;
             index.pcm_block = 0;
-            index.info.audio = None;
+            // Native PCM uses the very same video timestamps as AAC copy.
+            // Only the packet selection changes, never conform pictures.
+            if !mode.native() {
+                index.info.audio = None;
+            }
         }
         inspected.insert(
             clip.source.clone(),
@@ -280,7 +298,7 @@ fn plan_clip(
     if selected.is_empty() || selected.iter().any(|packet| !packet.usable()) {
         return Err("Selected video contains unusable packets".into());
     }
-    let grid = (source.audio.is_none() && source.info.cfr).then_some(rate);
+    let grid = (source.info.audio.is_none() && source.info.cfr).then_some(rate);
     let audio = source.audio.is_some();
     if grid.is_none() {
         let packet = selected.iter().max_by_key(|packet| packet.pts).unwrap();
@@ -317,6 +335,7 @@ fn plan_clip(
     };
     let planned = PlannedClip {
         clip: clip.clone(),
+        exact_end: end,
         start,
         duration,
         video,
@@ -325,7 +344,7 @@ fn plan_clip(
         speed,
         grid,
     };
-    if !audio && grid.is_none() {
+    if source.info.audio.is_none() && grid.is_none() {
         check_decode_end(
             planned.decode(source, planned.video.len() - 1)?,
             exact_duration,
@@ -569,7 +588,12 @@ impl EditCuts {
         {
             return Err("Selected video contains unusable packets".into());
         }
-        if let Some(audio) = &self.audio {
+        // Native AAC can render uncovered intervals as silence. Enforce
+        // complete-packet coverage only when planning a copy, or when
+        // validating an existing retimed workflow.
+        if let Some(audio) = &self.audio
+            && (audio.pcm || speed != Time::ONE)
+        {
             let range = if audio.pcm {
                 pcm_range(&audio.samples, audio.rate, clip, media.base)?.0
             } else {
@@ -613,7 +637,7 @@ fn frame_time(frames: i64, rate: Time) -> Result<i64> {
 impl PlannedClip {
     /// Clip-relative PTS in microseconds; audio-bearing video keeps its clock.
     pub fn presentation(&self, source: &Index, pts: i64) -> Result<i64> {
-        if source.audio.is_some() {
+        if source.info.audio.is_some() {
             return ticks_us(source.info.base, pts)?
                 .checked_sub(ticks_us(source.info.base, self.clip.start)?)
                 .ok_or_else(|| CLOCK_ERROR.into());

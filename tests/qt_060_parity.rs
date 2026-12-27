@@ -192,7 +192,13 @@ fn h264_aac_project_and_cli() {
                 .arg(&copy)
                 .arg(&qt_output),
         );
-        stdout(rust_cli(cwd).arg("export").arg(&copy).arg(&rust_output));
+        stdout(
+            rust_cli(cwd)
+                .arg("export")
+                .arg(&copy)
+                .arg(&rust_output)
+                .arg("--copy"),
+        );
         assert_eq!(
             packet_table(&rust_output),
             packet_table(&qt_output),
