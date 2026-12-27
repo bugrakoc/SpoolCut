@@ -22,6 +22,8 @@ pub(super) enum ExportAction {
 /// Retains the snapshot and binds preflight approval to unchanged fields.
 pub(super) struct ExportSettings {
     pub mode: Mode,
+    /// Video + Audio needs an explicit encoding or external track when copy is unavailable.
+    choosing_audio: bool,
     pub revision: u64,
     retimed: bool,
     has_audio: bool,
@@ -71,6 +73,7 @@ impl ExportSettings {
             } else {
                 Mode::Copy
             },
+            choosing_audio: false,
             revision,
             retimed,
             has_audio,
@@ -178,29 +181,49 @@ impl ExportSettings {
         self.options = Some(result);
     }
 
-    /// Store smoothing in the rendered job itself so copies can never
-    /// inherit it from a previously selected mode.
-    fn aac_choices(&mut self, ui: &mut egui::Ui) {
-        let mut smooth = matches!(self.mode, Mode::Native { smooth: true, .. });
-        ui.radio_value(
-            &mut self.mode,
-            Mode::Native {
-                only: false,
-                smooth,
+    /// Keep the selected AAC policy when switching between outputs with audio.
+    /// Returning from video-only or external PCM uses the source's default.
+    fn source_mode(&self, only: bool) -> Mode {
+        match self.mode {
+            Mode::Native { smooth, .. } => Mode::Native { only, smooth },
+            Mode::Copy | Mode::Audio => {
+                if only {
+                    Mode::Audio
+                } else {
+                    Mode::Copy
+                }
+            }
+            _ if self.has_aac => Mode::Native {
+                only,
+                smooth: false,
             },
-            "24-bit PCM (Recommended)",
-        );
-        ui.radio_value(&mut self.mode, Mode::Copy, "Original AAC (Lossless copy)");
-        ui.radio_value(
-            &mut self.mode,
-            Mode::Native { only: true, smooth },
-            "Audio only · 24-bit PCM WAV",
-        );
-        ui.radio_value(
-            &mut self.mode,
-            Mode::Audio,
-            "Audio only · Original AAC (Lossless copy)",
-        );
+            _ if only => Mode::Audio,
+            _ => Mode::Copy,
+        }
+    }
+
+    /// Both output types share the same source choices but require different plans.
+    fn aac_choices(&mut self, ui: &mut egui::Ui) {
+        let smooth = matches!(self.mode, Mode::Native { smooth: true, .. });
+        let only = self.mode.audio_only();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Audio");
+            ui.radio_value(
+                &mut self.mode,
+                Mode::Native { only, smooth },
+                "Decode to 24-bit PCM",
+            );
+            ui.radio_value(
+                &mut self.mode,
+                if only { Mode::Audio } else { Mode::Copy },
+                "Original AAC",
+            );
+        });
+    }
+
+    /// Store smoothing in the rendered job so copies cannot inherit it.
+    fn smoothing(&mut self, ui: &mut egui::Ui) {
+        let mut smooth = matches!(self.mode, Mode::Native { smooth: true, .. });
         ui.add_enabled(
             self.mode.native(),
             egui::Checkbox::new(&mut smooth, "Smooth audio cuts"),
@@ -217,36 +240,61 @@ impl ExportSettings {
         let previous = self.mode.clone();
         let mut replace = false;
         ui.add_enabled_ui(self.options.is_some() && !self.checking, |ui| {
-            if self.has_audio && !self.retimed {
-                if self.has_aac {
-                    self.aac_choices(ui);
-                } else {
-                    ui.radio_value(&mut self.mode, Mode::Copy, "Copy all timeline streams");
+            let video = self.mode == Mode::Video && !self.choosing_audio;
+            let only = self.mode.audio_only();
+            ui.horizontal_wrapped(|ui| {
+                if ui.radio(!video && !only, "Video + Audio").clicked() && (video || only) {
+                    if self.retimed || !self.has_audio {
+                        self.choosing_audio = true;
+                    } else {
+                        self.mode = self.source_mode(false);
+                    }
                 }
+                if ui.radio(video, "Video only").clicked() {
+                    self.choosing_audio = false;
+                    self.mode = Mode::Video;
+                }
+                if ui
+                    .add_enabled(
+                        self.has_audio && !self.retimed,
+                        egui::RadioButton::new(only, "Audio only"),
+                    )
+                    .clicked()
+                    && !only
+                {
+                    self.mode = self.source_mode(true);
+                }
+            });
+            if self.mode == Mode::Video && !self.choosing_audio {
+                return;
             }
-            ui.radio_value(&mut self.mode, Mode::Video, "Video only · Lossless copy");
+            ui.separator();
             if self.has_audio {
                 if self.retimed {
-                    ui.radio_value(
-                        &mut self.mode,
-                        Mode::Encode {
-                            preserve_pitch: false,
-                        },
-                        "Encode audio · pitch follows speed",
-                    );
-                    ui.radio_value(
-                        &mut self.mode,
-                        Mode::Encode {
-                            preserve_pitch: true,
-                        },
-                        "Encode audio · preserve pitch",
-                    );
-                } else if !self.has_aac {
-                    ui.radio_value(&mut self.mode, Mode::Audio, "Audio only · Lossless copy");
+                    for (preserve_pitch, label) in [
+                        (false, "Encode audio · pitch follows speed"),
+                        (true, "Encode audio · preserve pitch"),
+                    ] {
+                        ui.radio_value(&mut self.mode, Mode::Encode { preserve_pitch }, label);
+                    }
+                } else if self.has_aac {
+                    self.aac_choices(ui);
+                } else if matches!(self.mode, Mode::Replace(_)) {
+                    ui.radio_value(&mut self.mode, Mode::Copy, "Copy timeline audio");
                 }
             }
-            replace = ui.button("Replace audio with 24-bit PCM…").clicked();
+            if !self.mode.audio_only() {
+                replace = ui
+                    .button("Replace audio with external 24-bit PCM")
+                    .clicked();
+            }
+            if self.has_audio && self.has_aac && !self.retimed {
+                self.smoothing(ui);
+            }
         });
+        if self.mode != Mode::Video {
+            self.choosing_audio = false;
+        }
         if replace {
             return Some(ExportAction::Replace);
         }
@@ -269,6 +317,10 @@ impl ExportSettings {
     /// Invalidate the entire prepared batch on any change to an output field.
     fn fields(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
         let mut action = self.stream_choices(ui);
+        // A pending audio choice must never submit the previous video-only plan.
+        if self.choosing_audio {
+            return action;
+        }
         ui.separator();
         match &self.options {
             None => {
@@ -436,7 +488,8 @@ impl ExportSettings {
                 if ui.button("Cancel").clicked() {
                     action = Some(ExportAction::Cancel);
                 }
-                let ready = !self.waiting && matches!(self.checked, Some(Ok(_)));
+                let ready =
+                    !self.choosing_audio && !self.waiting && matches!(self.checked, Some(Ok(_)));
                 let buttons: &[_] = if self.editing.is_some() {
                     &[("Save changes", true)]
                 } else {
@@ -449,6 +502,7 @@ impl ExportSettings {
                 }
             });
             if action.is_none()
+                && !self.choosing_audio
                 && !self.waiting
                 && !self.checking
                 && self.checked.is_none()
@@ -580,8 +634,8 @@ mod tests {
         modal.begin_check();
         for label in [
             "Export Settings",
-            "Video only · Lossless copy",
-            "Replace audio with 24-bit PCM…",
+            "Video only",
+            "Video + Audio",
             "128 × 72",
             "29.97 (30000/1001)",
             "H.264 (AVC) · Lossless copy",
@@ -650,7 +704,7 @@ mod tests {
         assert_eq!(modal.edit.sequence.clips[0].end, 24_000);
         assert!(!ready.nodes.iter().any(|(_, n)| {
             n.label()
-                .is_some_and(|s| s.starts_with("Encode audio") || s.starts_with("Audio only"))
+                .is_some_and(|s| s.starts_with("Encode audio") || s.starts_with("Replace audio"))
         }));
     }
 
@@ -692,6 +746,45 @@ mod tests {
         edit
     }
 
+    /// Switching output type must not silently decode an AAC copy or retain
+    /// a previous container approval.
+    #[test]
+    fn original_aac_follows_the_output_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let edit = audio_fixture(&dir.path().join("audio.mp4"), "aac", 44100);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut modal = ExportSettings::new(Arc::new(edit), 1);
+        for (label, expected) in [
+            ("Original AAC", Mode::Copy),
+            ("Audio only", Mode::Audio),
+            ("Video + Audio", Mode::Copy),
+            ("Video only", Mode::Video),
+            ("Audio only", Mode::WAV),
+            ("Original AAC", Mode::Audio),
+            ("Decode to 24-bit PCM", Mode::WAV),
+        ] {
+            modal.ready(
+                export::settings_for(&modal.edit, &modal.mode, &AtomicBool::new(false)),
+                None,
+            );
+            frame(&ctx, &mut modal, vec![]);
+            let (_, tree) = frame(&ctx, &mut modal, vec![]);
+            let visible = |label| tree.nodes.iter().any(|(_, n)| n.label() == Some(label));
+            assert_eq!(visible("Original AAC"), modal.mode != Mode::Video);
+            assert_eq!(visible("Decode to 24-bit PCM"), modal.mode != Mode::Video);
+            assert_eq!(
+                visible("Replace audio with external 24-bit PCM"),
+                !modal.mode.audio_only() && modal.mode != Mode::Video
+            );
+            let (target, _) = control(&tree, label);
+            let (action, _) = frame(&ctx, &mut modal, vec![click(target)]);
+            assert_eq!(modal.mode, expected);
+            assert!(matches!(action, Some(ExportAction::Refresh)));
+            assert!(modal.selected.is_none());
+        }
+    }
+
     #[test]
     fn wav_conversion_requires_an_explicit_choice_on_aac() {
         let dir = tempfile::tempdir().unwrap();
@@ -705,9 +798,11 @@ mod tests {
         let (_, native) = frame(&ctx, &mut modal, vec![]);
         assert_eq!(modal.mode, Mode::PCM);
         assert_eq!(modal.selected, Some(Container::Matroska));
-        control(&native, "Original AAC (Lossless copy)");
+        control(&native, "Original AAC");
         control(&native, "Smooth audio cuts");
-        let (wav, _) = control(&native, "Audio only · 24-bit PCM WAV");
+        control(&native, "Decode to 24-bit PCM");
+        control(&native, "Replace audio with external 24-bit PCM");
+        let (wav, _) = control(&native, "Audio only");
         let (action, _) = frame(&ctx, &mut modal, vec![click(wav)]);
         assert!(matches!(action, Some(ExportAction::Refresh)));
         assert_eq!(modal.mode, Mode::WAV);
@@ -716,6 +811,14 @@ mod tests {
             None,
         );
         let (_, converted) = frame(&ctx, &mut modal, vec![]);
+        control(&converted, "Decode to 24-bit PCM");
+        control(&converted, "Original AAC");
+        assert!(
+            !converted
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label().is_some_and(|s| s.starts_with("Replace audio")))
+        );
         control(&converted, "WAV (.wav)");
         control(&converted, "PCM 24-bit · encode");
         assert!(modal.path.ends_with(".wav"));
@@ -767,12 +870,12 @@ mod tests {
         );
         frame(&ctx, &mut modal, vec![]);
         let (_, native) = frame(&ctx, &mut modal, vec![]);
-        control(&native, "Replace audio with 24-bit PCM…");
+        control(&native, "Replace audio with external 24-bit PCM");
         assert!(
             !native
                 .nodes
                 .iter()
-                .any(|(_, n)| n.label() == Some("Audio only · 24-bit PCM WAV"))
+                .any(|(_, n)| n.label() == Some("Decode to 24-bit PCM"))
         );
         assert!(
             !native
@@ -781,7 +884,7 @@ mod tests {
                 .any(|(_, n)| n.label().is_some_and(|s| s.starts_with("Encode audio")))
         );
 
-        let (audio, _) = control(&native, "Audio only · Lossless copy");
+        let (audio, _) = control(&native, "Audio only");
         modal.path = "custom.mkv".into();
         let (action, _) = frame(&ctx, &mut modal, vec![click(audio)]);
         assert!(matches!(action, Some(ExportAction::Refresh)));
@@ -801,7 +904,7 @@ mod tests {
                     .any(|(_, node)| node.label() == Some(format.label()))
             );
         }
-        let (video, _) = control(&choices, "Video only · Lossless copy");
+        let (video, _) = control(&choices, "Video only");
         frame(&ctx, &mut modal, vec![click(video)]);
         modal.ready(
             export::settings_for(&modal.edit, &modal.mode, &cancel),
@@ -820,6 +923,12 @@ mod tests {
         assert_eq!(modal.selected, Some(Container::Mp4));
         frame(&ctx, &mut modal, vec![]);
         let (_, ready) = frame(&ctx, &mut modal, vec![]);
+        assert!(control(&ready, "Audio only").1.is_disabled());
+        let (combined, _) = control(&ready, "Video + Audio");
+        modal.checked = Some(Ok(vec![]));
+        let (action, ready) = frame(&ctx, &mut modal, vec![click(combined)]);
+        assert!(action.is_none());
+        assert!(control(&ready, "Export").1.is_disabled());
         control(&ready, "Encode audio · pitch follows speed");
         assert!(
             !ready

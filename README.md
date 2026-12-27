@@ -260,34 +260,37 @@ refer to it. On the timeline, **Delete** or right-click → **Remove**
 removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
-**Export Settings** defaults to **24-bit PCM (Recommended)** in MKV for
-eligible native-speed AAC. MOV also supports rendered PCM. Use
-**Original AAC (Lossless copy)** to retain compressed packets in MKV, MOV
+In **Export Settings**, choose **Video + Audio**, **Video only** or
+**Audio only**. For eligible native-speed AAC, both outputs with audio
+offer **Decode to 24-bit PCM** (the default) and **Original AAC**.
+Video with decoded PCM defaults to MKV and also supports MOV. Use
+**Original AAC** to retain compressed packets in MKV, MOV
 or MP4. Complete-packet cuts can leave gaps that players and editors
 handle differently. Changing the container keeps the audio policy. If any clip is retimed, the default is **Video only**. Choose
-a pitch option explicitly to keep the retimed audio. The editor shows
+**Video + Audio** and select a pitch option to keep the retimed audio. The editor shows
 these pitch options only for retimed timelines with source audio. Silent timelines
-default to video only. You can supply exact-length replacement PCM at any
-speed. Changing the timeline rate resets the choice. CLI video exports use the same native AAC default.
+default to video only. At any speed, select **Video + Audio** to
+use **Replace audio with external 24-bit PCM**. The track must match
+the timeline duration exactly. Changing the timeline rate resets the choice. CLI video exports use the same native AAC default.
 
 | Selection | CLI option | Output |
 | --- | --- | --- |
-| 24-bit PCM (Recommended) | Default for eligible AAC or `--pcm` | Video and source-rate PCM in MKV or MOV |
-| Copy timeline streams | `--copy` | Original AAC, direct PCM or video without audio |
+| Video + Audio → Decode to 24-bit PCM | Default for eligible AAC or `--pcm` | Video and source-rate PCM in MKV or MOV |
+| Video + Audio with original streams | `--copy` | Original AAC, direct PCM or video without audio |
 | Video only | `--video-only` | Original pictures in MKV, MOV or MP4 |
-| Audio only · Lossless copy | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
-| Audio only · 24-bit PCM WAV | `--audio-only-pcm` | Native-speed AAC-LC decoded to a 24-bit WAV at the source sample rate |
+| Audio only with original audio | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
+| Audio only → Decode to 24-bit PCM | `--audio-only-pcm` | Native-speed AAC-LC decoded to a 24-bit WAV at the source sample rate |
 | Encode audio, pitch follows speed | `--encode-pcm` | Video and 48 kHz 24-bit PCM in MKV or MOV |
 | Encode audio, preserve pitch | `--encode-pcm-preserve-pitch` | Same format with tempo processing |
 | Replace audio | `--replace PATH` | Video and exact-length 24-bit PCM in MKV or MOV |
 
-**Audio only · Lossless copy** copies the original audio. Export Settings updates the filename
+For a lossless AAC copy, choose **Audio only** and **Original AAC**. Export Settings updates the filename
 extension when you switch formats. Use Matroska Audio (MKA) to include
 chapters. Raw AAC cannot preserve gaps between packets, and MP3 would
 require re-encoding. Existing CLI exports to MKV, MOV and AAC in MP4
 remain supported.
 
-Use **Audio only · 24-bit PCM WAV** to edit AAC audio in a PCM
+Use **Audio only → Decode to 24-bit PCM** to edit AAC audio in a PCM
 workflow. SpoolCut decodes each selected interval to its sample boundaries,
 keeps the source mono or stereo layout and verifies the rendered samples
 before saving. Conversion cannot recover detail lost during AAC compression.
@@ -295,7 +298,7 @@ PCM files are larger. Rendering uses the original decoder context, includes
 samples from packets crossing cuts and fills verified missing coverage with
 silence. Allow temporary space for the rendered track and the largest
 decoded source audio track. Audio-only exports stage no video files.
-For an existing 24-bit PCM stream, choose lossless copy and WAV.
+For an existing 24-bit PCM stream, choose **Audio only** and WAV.
 
 **Smooth audio cuts** is off by default. For native AAC rendered to PCM,
 append `--smooth-audio-cuts` to the CLI command or enable the checkbox.
