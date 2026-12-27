@@ -1215,6 +1215,88 @@ The keyframe layer is implemented. Windows zoom verification remains open.
   handle completion, failure and cancellation without reporting unfinished
   work as successfully exported.
 
+### 1.0.0-rc.3 — Audio export timing, compatibility and efficiency
+
+Complete these items before 1.0. For eligible native-speed AAC timelines,
+this milestone changes the default audio policy while retaining explicit
+stream copy. Keep video lossless and verify selected pictures and timing
+in both modes. Preserve existing retiming and replacement workflows.
+
+#### Export choices
+
+- [ ] Default to **24-bit PCM (Recommended)** for native-speed AAC. Decode
+  without additional lossy compression. Explain the larger output size and
+  sample-accurate cuts. Default video exports to MKV.
+- [ ] Offer **Original AAC (Lossless copy)** to preserve compressed packet
+  payloads and planned timestamps. Explain that complete-packet cuts can
+  leave gaps that players and editors may handle differently. Never collapse
+  gaps, insert approximate silent AAC frames or re-encode AAC.
+- [ ] Offer the combinations below when supported by the installed tools.
+  Update container choices, extension, estimates and automatic preflight
+  together. Keep the selected policy explicit when changing containers.
+  Carry settings through queue submission, editing and execution. Apply
+  the same validation and verification to CLI exports.
+
+| Native-speed AAC source | 24-bit PCM | Original AAC |
+| --- | --- | --- |
+| Video with audio | MKV, MOV | MKV, MOV, MP4 |
+| Audio only | WAV | M4A, MKA |
+
+#### Sample-accurate PCM rendering
+
+- [ ] Share one renderer between WAV and video with PCM. Decode each original
+  source with sufficient decoder context, including packets that straddle
+  cuts. Trim decoded samples to the selection. Never substitute silence for
+  available samples excluded by the whole-packet copy policy.
+- [ ] Preserve the source sample rate and supported channel layout. Derive
+  sample positions from absolute rational timeline boundaries to avoid
+  cumulative rounding drift. Write signed 24-bit PCM.
+- [ ] Replace blanket rejection of discontinuous AAC clocks with exact
+  silence insertion only for verified missing source coverage, including
+  leading, internal and trailing gaps. Reject overlaps and ambiguous or
+  unverifiable timing. Identify the source, clip, timestamp and discrepancy
+  where available.
+- [ ] Before publication, verify the rendered sample count, continuous
+  timing, alignment with the timeline and output PCM payload against the
+  rendered samples.
+
+#### Optional cut smoothing
+
+- [ ] Add **Smooth audio cuts**, unchecked by default, for rendered PCM
+  in video and WAV exports. Disable it for all stream copies, including
+  direct PCM copy. Explain in the tooltip that short fades modify samples
+  near cuts to reduce clicks. Preserve the setting per queued job.
+- [ ] Apply a fixed 5 ms half-cosine fade-out before each eligible cut and
+  a 5 ms half-cosine fade-in after it. Use the same envelope on all channels.
+  Shorten fades on short clips to avoid overlap. Keep every sample position
+  and the exact duration. Never mix clips or include out-of-selection audio.
+- [ ] Skip continuous joins between adjacent selections of the same source.
+  Leave the outer export boundaries untouched. Defer adjustable durations
+  and overlapping crossfades until after 1.0.
+
+#### Audio-only staging and disk space
+
+- [ ] Stage only audio for lossless audio-only exports. Remove video packet
+  copying, video intermediates and video-specific staging work. Preserve
+  packet selection, timestamps, payload verification, cancellation and cleanup.
+- [ ] Base temporary space estimates and free-space checks on actual staging
+  needs. Verify that larger video payloads do not increase audio-only scratch
+  requirements for identical audio selections.
+
+#### Release qualification
+
+- [ ] Test continuous and gapped AAC, previously exported files, cuts inside
+  AAC packets and timelines with 1, 10, 50 and 100 joins across supported
+  sample rates, frame rates and containers. Verify AAC hashes and timing.
+- [ ] Use deterministic fixtures to check PCM against decoded source slices,
+  exact silence placement, no artificial gaps and no cumulative drift.
+  Check both WAV and video exports. Verify smoothing off and on, including
+  short clips, stereo, continuous splits and unchanged export boundaries.
+- [ ] Qualify on Linux and Windows, including queue edits, low disk space,
+  cancellation and cleanup. Check playback, sync and reimport with SpoolCut,
+  FFmpeg/FFprobe, mpv, VLC, GStreamer, Windows Media Player and independent
+  editors where available. Record unverified combinations separately.
+
 ### Broader qualification
 
 - [ ] Expand community hardware, graphics driver and real-footage coverage;
