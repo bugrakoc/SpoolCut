@@ -978,7 +978,17 @@ mod tests {
         .unwrap();
         let reopened = ExportSettings::queued(0, &jobs[0]);
         assert_eq!(reopened.mode, mode);
-        assert_eq!(reopened.path, modal.path);
+        // Preflight resolves the existing parent. Windows may expand an
+        // 8.3 temporary directory and add a verbatim prefix. The output
+        // itself does not exist yet, so compare its filename separately.
+        let typed = Path::new(&modal.path);
+        let queued = Path::new(&reopened.path);
+        assert_eq!(queued, jobs[0].target());
+        assert_eq!(queued.file_name(), typed.file_name());
+        assert_eq!(
+            queued.parent().unwrap(),
+            typed.parent().unwrap().canonicalize().unwrap()
+        );
         assert!(
             jobs[0]
                 .run(&cancel)
