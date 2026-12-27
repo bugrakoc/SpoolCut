@@ -1332,6 +1332,87 @@ See the [rc.4 regression checks and coverage limits](docs/1.0.0-rc.4-QUALIFICATI
 - [ ] Keep filesystem, executable lookup, process cancellation, path
   handling and renderer boundaries portable for future macOS support.
 
+## 0.13.x — Isolated export worker and streaming remux
+
+The completed 1.0.0-rc.4 on `dev/1.0` is the reference for this work.
+Develop on `dev/0.13`. Pause 1.0 qualification for this export change
+only. Use numbered releases throughout this series. Keep existing export
+paths available for unsupported cases during development and preserve
+all user-facing capabilities in each release.
+
+### 0.13.0 — Workspace and worker isolation
+
+- [ ] Separate shared core, desktop, public CLI and internal
+  `spoolcut-export` crates. Keep direct FFmpeg bindings in the headless
+  worker. Run the existing exporter through it first.
+- [ ] Have desktop and CLI launch one bundled child per active job by
+  trusted path. Keep queue ownership in the parent. Exchange versioned
+  JSON lines over stdin/stdout for job details, progress, cancellation,
+  errors and completion. Reserve stderr for diagnostics.
+- [ ] Check worker compatibility before writing. Handle missing dependencies,
+  cancellation, child failure and parent exit without orphaned jobs,
+  unintended publication or loss of editor state.
+
+### 0.13.1 — Direct video remuxing
+
+- [ ] Start with video-only export. Read planned compressed packets from
+  original sources through libavformat and write one seekable staged
+  output beside the destination. Eliminate intermediate video segments.
+- [ ] Preserve packet payloads, exact cut ranges, codec configuration,
+  decode and presentation order, and final frame duration. Bound buffering,
+  document unsafe bindings and retain independent verification and safe
+  publication without overwriting existing files.
+
+### 0.13.2 — Audio integration
+
+- [ ] Interleave copied AAC and integrate existing PCM copy and rendering
+  paths. Preserve sample-accurate cuts, intentional gaps, sync, audio
+  defaults and optional smoothing. Keep audio-only jobs free of video
+  staging. Retain necessary audio scratch files and account for their peak.
+
+### 0.13.3 — Timing and container parity
+
+- [ ] Cover fixed-rate retiming and supported VFR cases with rational
+  timestamp conversion. Verify B-frames, repeated sources, mixed speeds,
+  discontinuities and tail corrections against rc.4.
+- [ ] Match supported MKV, MOV, MP4 and audio-only combinations, metadata,
+  chapter rules and rejection of incompatible inputs.
+
+### 0.13.4 — Queue and storage integration
+
+- [ ] Connect all supported desktop and CLI modes to the new backend.
+  Preserve responsive automatic preflight, queue editing, progress and
+  cancellation. Recheck available space at execution.
+- [ ] Estimate peak concurrent files per filesystem. Count the staged
+  output once, include actual audio scratch and muxing overhead, and
+  exclude duplicate video storage on streaming paths. Keep estimates
+  accurate for any remaining legacy paths.
+
+### 0.13.5 — Cross-platform qualification
+
+- [ ] Test packaged Linux AppImage and Windows 11 portable ZIP builds
+  with bundled worker and matching native libraries. Exercise both entry
+  points, protocol mismatch, crashes, cancellation, disk exhaustion,
+  cleanup, destination races and verification failures.
+- [ ] Compare packet hashes, timestamps, decoded audio samples, sync,
+  duration and metadata against the plan and rc.4. Measure peak disk use,
+  I/O, memory and elapsed time on large projects and legacy hardware.
+  Demonstrate a video copy export with space for one output plus overhead
+  but insufficient space for the old intermediate segments.
+
+### 0.13.6 — Exporter rollout
+
+- [ ] Resolve qualification findings and require parity across supported
+  modes before retiring segmented video staging. Confirm that video
+  exports need no second video-sized working copy. Publish measured
+  results, remaining audio storage requirements and updated documentation.
+
+### 1.0.0-rc.5 — Resume release qualification
+
+- [ ] After acceptance of 0.13.6, integrate the qualified series into
+  `dev/1.0` and repeat full release qualification. Keep unrelated feature
+  work deferred and retain all outstanding 1.0 release gates.
+
 ## 1.0.0 — stable release and Flatpak distribution
 
 Treat 1.0.0 as stabilization and distribution qualification of the
