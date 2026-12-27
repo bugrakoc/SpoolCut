@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import urllib.request
 
 RUNTIME = ("https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
            "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46")
@@ -21,8 +20,8 @@ def output(*args):
 
 
 def fetch(url, target):
-    with urllib.request.urlopen(url, timeout=60) as response, target.open("wb") as stream:
-        shutil.copyfileobj(response, stream)
+    # Use the same bounded retries as runtime-sources.sh for transient 5xx errors.
+    run("curl", "-fsSL", "--retry", "3", "--max-time", "90", url, "-o", target)
 
 
 def digest(path):

@@ -27,7 +27,7 @@ impl Estimate {
 }
 
 /// Budget ISO sample tables/fragments, container indexes and per-file headers.
-/// Even audio-only exports stage video. Extracted PCM files coexist with
+/// Audio stream copy stages video. WAV conversion skips it. Extracted PCM files coexist with
 /// segments, and encoded audio can require a full clip beside the raw track.
 pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Estimate> {
     // A small fixed header plus per-packet tables is closer for short
@@ -36,6 +36,9 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
     let mut temporary = 65536u128 + extra as u128;
     let overhead = if format.is_matroska() { 24 } else { 40 };
     for clip in &plan.clips {
+        if plan.mode == Mode::Wav {
+            break;
+        }
         let index = &plan.sources[&clip.clip.source];
         let bytes = |packets: &[Packet]| {
             packets
@@ -60,7 +63,7 @@ pub(super) fn estimate(plan: &Plan, format: Container, extra: u64) -> Result<Est
         let raw = track.samples as u128 * track.channels as u128 * 3;
         output += raw + overhead * (track.samples as u128).div_ceil(1024);
         temporary += raw
-            * if matches!(plan.mode, Mode::Encode { .. }) {
+            * if matches!(plan.mode, Mode::Encode { .. } | Mode::Wav) {
                 2
             } else {
                 1

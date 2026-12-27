@@ -262,8 +262,8 @@ on disk. **File → Exit** and window close prompt before discarding edits.
 
 **Export Settings** defaults to copying all streams for native-speed clips
 with audio. If any clip is retimed, the default is **Video only**. Choose
-an encoding option explicitly to keep the retimed audio. The editor shows
-these options only for retimed timelines with source audio. Silent timelines
+a pitch option explicitly to keep the retimed audio. The editor shows
+these pitch options only for retimed timelines with source audio. Silent timelines
 default to video only. You can supply exact-length replacement PCM at any
 speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
 
@@ -271,16 +271,23 @@ speed. Changing the timeline rate resets the choice. CLI defaults are unchanged.
 | --- | --- | --- |
 | Copy timeline streams | Default | Native-speed audio or video without audio |
 | Video only | `--video-only` | Original pictures in MKV, MOV or MP4 |
-| Audio only | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
+| Audio only · Lossless copy | `--audio-only` | Native-speed AAC-LC in M4A or MKA, or 24-bit PCM in WAV or MKA |
+| Audio only · Encode to 24-bit PCM WAV | `--audio-only-pcm` | Native-speed AAC-LC decoded to a 24-bit WAV at the source sample rate |
 | Encode audio, pitch follows speed | `--encode-pcm` | Video and 48 kHz 24-bit PCM in MKV or MOV |
 | Encode audio, preserve pitch | `--encode-pcm-preserve-pitch` | Same format with tempo processing |
 | Replace audio | `--replace PATH` | Video and exact-length 24-bit PCM in MKV or MOV |
 
-**Audio only** copies the original audio. Export Settings updates the filename
+**Audio only · Lossless copy** copies the original audio. Export Settings updates the filename
 extension when you switch formats. Use Matroska Audio (MKA) to include
 chapters. Raw AAC cannot preserve gaps between packets, and MP3 would
 require re-encoding. Existing CLI exports to MKV, MOV and AAC in MP4
 remain supported.
+
+Use **Audio only · Encode to 24-bit PCM WAV** to edit AAC audio in a PCM
+workflow. SpoolCut decodes each selected interval to its sample boundaries,
+keeps the source mono or stereo layout and verifies the rendered samples
+before saving. Conversion cannot recover detail lost during AAC compression.
+For an existing 24-bit PCM stream, choose lossless copy and WAV.
 
 To change speed with source audio, select an encoding option. SpoolCut
 retains mono or stereo channels and fits each filter tail to the clip sample
@@ -348,6 +355,7 @@ spoolcut save-as old.spoolcut.json timeline.spoolcut
 spoolcut plan timeline.spoolcut
 spoolcut export timeline.spoolcut output.mkv
 spoolcut export timeline.spoolcut soundtrack.m4a --audio-only
+spoolcut export timeline.spoolcut soundtrack.wav --audio-only-pcm
 spoolcut export timeline.spoolcut retimed.mov --encode-pcm-preserve-pitch
 spoolcut export timeline.spoolcut mastered.mkv --replace mix.wav
 ```

@@ -12,7 +12,7 @@ use std::{
 // Signal handlers only request cancellation; normal execution performs cleanup.
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
-const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut save-as PROJECT OUTPUT.spoolcut\n  spoolcut plan PROJECT.spoolcut\n  spoolcut export PROJECT.spoolcut OUTPUT.{m4a,wav,mka} --audio-only\n  spoolcut export PROJECT.spoolcut OUTPUT.{mkv,mp4,mov} [--video-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
+const CLI_USAGE: &str = "SpoolCut stream-copy editor\n  spoolcut inspect SOURCE\n  spoolcut save-as PROJECT OUTPUT.spoolcut\n  spoolcut plan PROJECT.spoolcut\n  spoolcut export PROJECT.spoolcut OUTPUT.{m4a,wav,mka} --audio-only\n  spoolcut export PROJECT.spoolcut OUTPUT.wav --audio-only-pcm\n  spoolcut export PROJECT.spoolcut OUTPUT.{mkv,mp4,mov} [--video-only | --replace PATH | --encode-pcm | --encode-pcm-preserve-pitch]";
 
 /// Recognizes console actions that must bypass desktop renderer startup.
 pub fn is_action(action: &str) -> bool {
@@ -131,6 +131,7 @@ fn dispatch(args: &[OsString]) -> Result<()> {
             let mode = match (args.len(), args.get(3).and_then(|s| s.to_str())) {
                 (3, _) => Mode::Copy,
                 (4, Some("--video-only")) => Mode::Video,
+                (4, Some("--audio-only-pcm")) => Mode::Wav,
                 (4, Some("--audio-only")) => Mode::Audio,
                 (5, Some("--replace")) => Mode::Replace(path(4)?),
                 (4, Some("--encode-pcm")) => Mode::Encode {

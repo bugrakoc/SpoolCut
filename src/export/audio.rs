@@ -12,6 +12,8 @@ pub enum Mode {
     Video,
     /// Retain native audio within the existing source cuts.
     Audio,
+    /// Decode native-speed AAC cuts to a standalone 24-bit PCM WAV.
+    Wav,
     /// Copy a complete externally supplied PCM track from time zero.
     Replace(PathBuf),
     /// Render selected source intervals to 48 kHz signed 24-bit PCM.
@@ -19,8 +21,13 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Audio-only modes omit pictures from the final file.
+    pub fn audio_only(&self) -> bool {
+        matches!(self, Self::Audio | Self::Wav)
+    }
+
     pub(super) fn processed(&self) -> bool {
-        matches!(self, Self::Replace(_) | Self::Encode { .. })
+        matches!(self, Self::Replace(_) | Self::Wav | Self::Encode { .. })
     }
 }
 
@@ -115,11 +122,14 @@ impl Track {
         path: &Path,
         stream: &media::Stream,
         packets: &[&Packet],
-        mkv: bool,
+        muxer: &str,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        self.coverage(stream, packets, mkv)?;
-        if !media::default_stream(stream) || digest(path, cancel)? != self.digest {
+        self.coverage(stream, packets, muxer == "matroska")?;
+        // WAV has one implicit stream and no default disposition flag.
+        if (muxer != "wav" && !media::default_stream(stream))
+            || digest(path, cancel)? != self.digest
+        {
             return Err("PCM sample payload or disposition changed".into());
         }
         Ok(())
@@ -165,7 +175,14 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                 process::media_format(path)? == "matroska",
             )?;
         }
-        Mode::Encode { preserve_pitch } => {
+        Mode::Encode { .. } | Mode::Wav => {
+            let wav = plan.mode == Mode::Wav;
+            let preserve_pitch = matches!(
+                plan.mode,
+                Mode::Encode {
+                    preserve_pitch: true
+                }
+            );
             for clip in &plan.clips {
                 let source = &plan.sources[&clip.clip.source];
                 let stream = source
@@ -175,12 +192,29 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     .and_then(|d| d.audio.as_ref())
                     .ok_or("No source audio to encode")?;
                 let (rate, channels) = parameters(stream)?;
-                if !preserve_pitch {
+                if wav {
+                    if stream.codec_name.as_deref() != Some("aac") || clip.speed != Time::ONE {
+                        return Err("WAV conversion requires native-speed AAC. Use Audio only lossless copy for PCM.".into());
+                    }
+                    track.rate = rate;
+                } else if !preserve_pitch {
                     rate_filter(clip.speed, rate)?;
                 }
                 track.channels = channels;
                 let start = media::sample_at(source.info.base, clip.clip.start, rate)?;
                 let end = media::sample_at(source.info.base, clip.clip.end, rate)?;
+                // WAV preserves the original sample grid. Round each source
+                // boundary once, without padding or resampling across cuts.
+                if wav {
+                    track.samples = track
+                        .samples
+                        .checked_add(
+                            end.checked_sub(start)
+                                .filter(|n| *n > 0)
+                                .ok_or("Empty WAV selection")?,
+                        )
+                        .ok_or("Audio duration overflow")?;
+                }
                 // Stream copy can represent a gap at an AAC join. A
                 // continuous filter would collapse it and shift later audio.
                 if stream.codec_name.as_deref() == Some("aac") {
@@ -210,17 +244,15 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
             cmd.arg("-filters");
             let filters =
                 String::from_utf8_lossy(&media::execute(cmd, cancel, 512000)?).into_owned();
-            for filter in [
-                "atrim",
-                "asetpts",
-                "aresample",
-                "apad",
-                if *preserve_pitch {
-                    "atempo"
-                } else {
-                    "asetrate"
-                },
-            ] {
+            let mut required = vec!["atrim", "asetpts"];
+            if !wav {
+                required.extend([
+                    "aresample",
+                    "apad",
+                    if preserve_pitch { "atempo" } else { "asetrate" },
+                ]);
+            }
+            for filter in required {
                 if !filters.split_whitespace().any(|s| s == filter) {
                     return Err(format!("FFmpeg lacks {filter}"));
                 }
@@ -233,10 +265,12 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
             {
                 return Err("FFmpeg lacks PCM encoder".into());
             }
-            track.samples = plan
-                .exact_duration
-                .scaled(track.rate)
-                .ok_or("Audio duration overflow")?;
+            if !wav {
+                track.samples = plan
+                    .exact_duration
+                    .scaled(track.rate)
+                    .ok_or("Audio duration overflow")?;
+            }
         }
         Mode::Audio if plan.sources.values().any(|s| s.audio.is_none()) => {
             return Err("No audio on this timeline".into());
@@ -282,39 +316,52 @@ pub(super) fn stage(
         cmd.args(["-map", "0:a:0", "-c", "copy", "-f", "s24le"])
             .arg(&track.path);
         media::execute(cmd, cancel, 4096)?;
-    } else if let Mode::Encode { preserve_pitch } = plan.mode {
+    } else if matches!(plan.mode, Mode::Encode { .. } | Mode::Wav) {
+        let preserve_pitch = matches!(
+            plan.mode,
+            Mode::Encode {
+                preserve_pitch: true
+            }
+        );
         let io = |e: std::io::Error| e.to_string();
         let mut output = File::create(&track.path).map_err(io)?;
         let mut hash = Sha256::new();
         let mut previous = 0;
         for (n, clip) in plan.clips.iter().enumerate() {
             let source = &plan.sources[&clip.clip.source];
-            let next = if n + 1 == plan.clips.len() {
-                track.samples
-            } else {
-                media::sample_at(
-                    Time::new(1, MICROS).unwrap(),
-                    clip.start + clip.duration,
-                    track.rate,
-                )?
-            };
-            let length = next - previous;
-            previous = next;
+            source.check_source(&edit.sources[&clip.clip.source].path)?;
             let start = media::sample_at(source.info.base, clip.clip.start, source.audio_rate)?;
             let stop = media::sample_at(source.info.base, clip.clip.end, source.audio_rate)?;
-            let speed = clip.speed.seconds();
-            let tempo = if preserve_pitch {
-                if speed < 0.5 {
-                    format!("atempo=0.5,atempo={}", speed * 2.)
-                } else {
-                    format!("atempo={speed}")
-                }
+            let mut filter = format!("atrim=start_pts={start}:end_pts={stop},asetpts=PTS-STARTPTS");
+            let length = if plan.mode == Mode::Wav {
+                stop - start
             } else {
-                rate_filter(clip.speed, source.audio_rate)?
+                let next = if n + 1 == plan.clips.len() {
+                    track.samples
+                } else {
+                    media::sample_at(
+                        Time::new(1, MICROS).unwrap(),
+                        clip.start + clip.duration,
+                        track.rate,
+                    )?
+                };
+                let length = next - previous;
+                previous = next;
+                let speed = clip.speed.seconds();
+                let tempo = if preserve_pitch {
+                    if speed < 0.5 {
+                        format!("atempo=0.5,atempo={}", speed * 2.)
+                    } else {
+                        format!("atempo={speed}")
+                    }
+                } else {
+                    rate_filter(clip.speed, source.audio_rate)?
+                };
+                filter.push_str(&format!(
+                    ",{tempo},aresample=48000,apad=whole_len={length},atrim=end_sample={length}"
+                ));
+                length
             };
-            let filter = format!(
-                "atrim=start_pts={start}:end_pts={stop},asetpts=PTS-STARTPTS,{tempo},aresample=48000,apad=whole_len={length},atrim=end_sample={length}"
-            );
             let part = parent.join("audio.raw");
             let mut cmd = media::ffmpeg();
             cmd.arg("-copyts");
@@ -327,7 +374,7 @@ pub(super) fn stage(
                 "-ac",
                 &track.channels.to_string(),
                 "-ar",
-                "48000",
+                &track.rate.to_string(),
                 "-c:a",
                 "pcm_s24le",
                 "-f",

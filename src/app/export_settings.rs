@@ -25,6 +25,7 @@ pub(super) struct ExportSettings {
     pub revision: u64,
     retimed: bool,
     has_audio: bool,
+    has_aac: bool,
     pub edit: Arc<Edit>,
     options: Option<Result<Settings>>,
     selected: Option<Container>,
@@ -47,6 +48,7 @@ impl ExportSettings {
     pub fn new(edit: Arc<Edit>, revision: u64) -> Self {
         let sequence = &edit.sequence;
         let mut retimed = false;
+        let mut has_aac = true;
         let mut has_audio = !sequence.clips.is_empty();
         for clip in &sequence.clips {
             let Some(media) = edit
@@ -59,6 +61,7 @@ impl ExportSettings {
             };
             retimed |= sequence.speed(&edit.sources, media) != Ok(Time::ONE);
             has_audio &= media.audio.is_some();
+            has_aac &= media.audio.as_deref() == Some("aac");
         }
         Self {
             mode: if retimed || !has_audio {
@@ -69,6 +72,7 @@ impl ExportSettings {
             revision,
             retimed,
             has_audio,
+            has_aac,
             edit,
             options: None,
             selected: None,
@@ -196,6 +200,13 @@ impl ExportSettings {
                     );
                 } else {
                     ui.radio_value(&mut self.mode, Mode::Audio, "Audio only · Lossless copy");
+                    if self.has_aac {
+                        ui.radio_value(
+                            &mut self.mode,
+                            Mode::Wav,
+                            "Audio only · Encode to 24-bit PCM WAV",
+                        );
+                    }
                 }
             }
             replace = ui.button("Replace audio with 24-bit PCM…").clicked();
@@ -443,7 +454,7 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
             ui.label(value);
             ui.end_row();
         };
-        if *mode != Mode::Audio {
+        if !mode.audio_only() {
             row(
                 "Resolution",
                 &format!("{} × {}", summary.width, summary.height),
@@ -465,7 +476,7 @@ fn output_summary(ui: &mut egui::Ui, summary: &Summary, mode: &Mode) {
             "Audio",
             match mode {
                 Mode::Replace(_) => "PCM 24-bit · Lossless copy",
-                Mode::Encode { .. } => "PCM 24-bit · encode",
+                Mode::Encode { .. } | Mode::Wav => "PCM 24-bit · encode",
                 _ => &audio,
             },
         );
@@ -607,12 +618,8 @@ mod tests {
         }));
     }
 
-    /// Attach a real 48 kHz PCM stream without changing the video fixture.
-    /// The same source exercises both native copy and explicit retiming.
-    #[test]
-    fn audio_choices_follow_exact_rates_and_require_fresh_approval() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("audio.mov");
+    /// Keep video cuts identical while varying the audio codec and sample rate.
+    fn audio_fixture(path: &Path, codec: &str, rate: u32) -> Edit {
         assert!(
             std::process::Command::new(spoolcut::process::tool("ffmpeg"))
                 .args([
@@ -623,29 +630,64 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "anullsrc=r=48000:cl=stereo",
+                    &format!("anullsrc=r={rate}:cl=stereo"),
                     "-t",
                     "1",
                     "-c:v",
                     "copy",
                     "-c:a",
-                    "pcm_s24le"
+                    codec
                 ])
-                .arg(&path)
+                .arg(path)
                 .status()
                 .unwrap()
                 .success()
         );
         let cancel = AtomicBool::new(false);
-        let media = spoolcut::media::inspect(&path, &cancel).unwrap();
+        let media = spoolcut::media::inspect(path, &cancel).unwrap();
         let mut edit = Edit::default();
-        let source = edit.import(Source::new(path, Some(Arc::new(media)), None));
+        let source = edit.import(Source::new(path.to_owned(), Some(Arc::new(media)), None));
         edit.sequence.clips.push(Clip {
             id: 1,
-            source: source.clone(),
+            source,
             start: 0,
             end: 24_000,
         });
+        edit
+    }
+
+    #[test]
+    fn wav_conversion_requires_an_explicit_choice_on_aac() {
+        let dir = tempfile::tempdir().unwrap();
+        let edit = audio_fixture(&dir.path().join("audio.mp4"), "aac", 44100);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let cancel = AtomicBool::new(false);
+        let mut modal = ExportSettings::new(Arc::new(edit), 1);
+        modal.ready(export::settings(&modal.edit, &cancel), None);
+        frame(&ctx, &mut modal, vec![]);
+        let (_, native) = frame(&ctx, &mut modal, vec![]);
+        assert_eq!(modal.mode, Mode::Copy);
+        let (wav, _) = control(&native, "Audio only · Encode to 24-bit PCM WAV");
+        let (action, _) = frame(&ctx, &mut modal, vec![click(wav)]);
+        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert_eq!(modal.mode, Mode::Wav);
+        modal.ready(
+            export::settings_for(&modal.edit, &modal.mode, &cancel),
+            None,
+        );
+        let (_, converted) = frame(&ctx, &mut modal, vec![]);
+        control(&converted, "WAV (.wav)");
+        control(&converted, "PCM 24-bit · encode");
+        assert!(modal.path.ends_with(".wav"));
+    }
+
+    #[test]
+    fn audio_choices_follow_exact_rates_and_require_fresh_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let edit = audio_fixture(&dir.path().join("audio.mov"), "pcm_s24le", 48000);
+        let source = edit.sequence.clips[0].source.clone();
+        let cancel = AtomicBool::new(false);
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut modal = ExportSettings::new(Arc::new(edit), 1);
@@ -659,6 +701,12 @@ mod tests {
         frame(&ctx, &mut modal, vec![]);
         let (_, native) = frame(&ctx, &mut modal, vec![]);
         control(&native, "Replace audio with 24-bit PCM…");
+        assert!(
+            !native
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Audio only · Encode to 24-bit PCM WAV"))
+        );
         assert!(
             !native
                 .nodes

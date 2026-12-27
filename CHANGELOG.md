@@ -2,6 +2,8 @@
 
 ## 1.0.0-rc.2
 
+- Add an explicit audio-only conversion from native-speed AAC-LC to 24-bit PCM WAV at the original sample rate and channel count.
+- Bundle the AppImage runtime license from the pinned source archive and retry transient runtime download failures.
 - Show M4A for AAC-LC and WAV for 24-bit PCM in Audio only. Both codecs also support Matroska Audio (MKA) with optional chapters.
 - Update the output extension when switching between audio and video exports.
 

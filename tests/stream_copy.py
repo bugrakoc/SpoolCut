@@ -1283,10 +1283,23 @@ def audio_modes(root, cli):
         run(cli, "export", project, audio, "--audio-only")
         assert [p["data_hash"] for p in packets(audio, "a")] == expected
         assert len(probe(audio, "-show_streams")["streams"]) == 1
+    # Reverse two intervals and compare every sample against independent
+    # whole-source decoding. Each GOP contains 30,720 stereo samples.
+    wav = root / "converted.wav"
+    save_project(project, sources, [clip("a", *cuts[1:3]), *clips])
+    run(cli, "export", project, wav, "--audio-only-pcm")
+    stream, = probe(wav, "-show_streams")["streams"]
+    assert (stream["codec_name"], stream["sample_rate"], stream["channels"]) == ("pcm_s24le", "48000", 2)
+    decoded = pcm_samples(source)
+    size = 30720 * 6
+    assert pcm_samples(wav) == decoded[size:2 * size] + decoded[:size]
+    run(cli, "export", project, root / "bad.m4a", "--audio-only-pcm", failure="Choose WAV")
+    save_project(project, sources, clips)
     run(cli, "export", project, root / "wrong.wav", "--audio-only", failure="WAV for 24-bit PCM")
     run(cli, "export", project, root / "wrong.m4a", failure="Select Audio only")
     save_project(project, sources, clips, fps=50)
     failed = root / "failed.mov"
+    run(cli, "export", project, root / "retimed.wav", "--audio-only-pcm", failure="native-speed AAC")
     run(cli, "export", project, failed, failure="Stream copy")
     original = [p["data_hash"] for p in packets(source, "v")[:16]]
     video = root / "only.mp4"

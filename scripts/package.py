@@ -166,8 +166,10 @@ def linux(executable, dist, scratch, revision):
     runtime_sources.mkdir()
     native.fetch(f"https://codeload.github.com/AppImage/type2-runtime/tar.gz/{native.RUNTIME_REV}",
                  runtime_sources / "type2-runtime.tar.gz")
-    native.fetch(f"https://raw.githubusercontent.com/AppImage/type2-runtime/{native.RUNTIME_REV}/LICENSE",
-                 app / "AppImage-runtime-LICENSE")
+    # Use the license from the exact source revision already bundled.
+    with tarfile.open(runtime_sources / "type2-runtime.tar.gz") as archive:
+        with archive.extractfile(f"type2-runtime-{native.RUNTIME_REV}/LICENSE") as license_file:
+            (app / "AppImage-runtime-LICENSE").write_bytes(license_file.read())
     run("bash", ROOT / "packaging/linux/runtime-sources.sh", runtime_sources, app / "runtime-licenses")
 
     mpv = Path(output("pkg-config", "--variable=libdir", "mpv")) / "libmpv.so.2"

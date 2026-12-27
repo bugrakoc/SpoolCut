@@ -39,7 +39,9 @@ impl Container {
     /// The copy planner accepts only AAC-LC and 24-bit PCM. Raw ADTS
     /// cannot represent the packet offsets and gaps allowed at AAC cuts.
     fn choices(plan: &Plan) -> &'static [Self] {
-        if plan.mode != super::Mode::Audio {
+        if plan.mode == super::Mode::Wav {
+            &[Self::Wav]
+        } else if plan.mode != super::Mode::Audio {
             &Self::VIDEO
         } else if plan.sources[&plan.clips[0].clip.source].pcm_block != 0 {
             &[Self::Wav, Self::Mka]
@@ -223,6 +225,16 @@ pub(super) fn check_format(
     if plan.mode.processed() && (!muxers.contains("s24le") || !muxers.contains("hash")) {
         return Err("This FFmpeg build needs s24le and hash muxers for verified PCM output".into());
     }
+    // Decoded WAV needs neither an ISO staging container nor video declarations.
+    if plan.mode == super::Mode::Wav {
+        if format != Container::Wav {
+            return Err("Choose WAV for audio-only PCM conversion".into());
+        }
+        if !muxers.contains("wav") {
+            return Err("FFmpeg is missing the WAV muxer".into());
+        }
+        return Ok(None);
+    }
     if plan.mode.processed() && format == Container::Mp4 {
         return Err("Choose MOV or Matroska for 24-bit PCM".into());
     }
@@ -374,6 +386,32 @@ mod tests {
                 .with_extension(format.extension());
             super::super::export_selected(&edit, format, &target, &mode, &cancel).unwrap();
         }
+    }
+
+    /// A non-packet-aligned cut must include all decoded samples, including
+    /// the edges deliberately omitted by the lossless AAC copy option.
+    #[test]
+    fn wav_conversion_is_explicit_and_audio_only() {
+        let scratch = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let edit = audio_edit(scratch.path().join("aac.mp4"), "aac", &cancel);
+        let mode = super::super::Mode::Wav;
+        let options = settings_for(&edit, &mode, &cancel).unwrap();
+        assert_eq!(options.containers().collect::<Vec<_>>(), [Container::Wav]);
+        let target = scratch.path().join("converted.wav");
+        let result =
+            super::super::export_selected(&edit, Container::Wav, &target, &mode, &cancel).unwrap();
+        assert!(result.report.contains("Video — omitted"));
+        assert!(result.report.contains("AAC decoded"));
+        let streams = media::metadata(&target, &cancel).unwrap().streams;
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].codec_name.as_deref(), Some("pcm_s24le"));
+        let bytes: usize = media::packets(&target, false, &cancel)
+            .unwrap()
+            .iter()
+            .map(|p| p.bytes().unwrap())
+            .sum();
+        assert_eq!(bytes, 48000 * 3);
     }
 
     #[test]

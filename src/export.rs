@@ -138,64 +138,12 @@ fn export_with(
     let estimate = space::estimate(&plan, format, annotations.overhead())?;
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
-    let mut listing = File::create(&manifest).map_err(|error| error.to_string())?;
-    listing
-        .write_all(b"ffconcat version 1.0\n")
-        .map_err(|error| error.to_string())?;
-
-    let mut opts = Command::new(process::tool("ffmpeg"));
-    opts.args(["-hide_banner", "-h", "bsf=setts"]);
-    let help = media::execute(opts, cancel, 30_000)?;
-    // Detect setts option support in the installed FFmpeg build.
-    let prescale = String::from_utf8_lossy(&help).contains("-prescale ");
-    let delay = video_delay(&plan, cancel)?;
     let mut pcm_hash = Sha256::new();
-    for (i, clip) in plan.clips.iter().enumerate() {
-        media::check_cancel(cancel)?;
-        let index = &plan.sources[&clip.clip.source];
-        let source = &edit.sources[&clip.clip.source].path;
-        index.check_source(source)?;
-        let name = if clip.pcm.is_some() {
-            format!("{i}.mov")
-        } else {
-            format!("{i}.mp4")
-        };
-        let part = parent.join(&name);
-        write_clip(
-            index,
-            clip,
-            source,
-            &part,
-            &mut pcm_hash,
-            delay,
-            prescale,
-            cancel,
-        )
-        .map_err(|error| format!("Copying clip {}: {error}", i + 1))?;
-        if let Some(declaration) = plan.declaration {
-            video::patch(&part, index, declaration)?;
-        }
-        // Windows uses quoted absolute URLs; other platforms use relative
-        // names controlled by the staging directory.
-        #[cfg(windows)]
-        let name = {
-            let absolute = part.to_str().ok_or("Staged path is not valid UTF-8")?;
-            format!("'file:{}'", absolute.replace('\'', "'\\''"))
-        };
-        writeln!(
-            listing,
-            "file {name}\nduration {}",
-            ffmpeg_time(clip.duration)
-        )
-        .map_err(|error| error.to_string())?;
-        // Weight the copy phase by timeline duration. Reserve the rest
-        // for audio, joining, verification (including retries) and publication.
-        let fraction = (clip.start + clip.duration) as f64 / plan.duration as f64;
-        progress(20 + (35.0 * fraction) as u8);
-    }
-    listing.flush().map_err(|error| error.to_string())?;
-    drop(listing);
-
+    let delay = if *mode == Mode::Wav {
+        0
+    } else {
+        stage_segments(&plan, edit, &manifest, &mut pcm_hash, cancel, progress)?
+    };
     let output = parent.join(format!("output.{}", format.extension()));
     let pcm_hash = pcm_hash.finalize();
     let prepared = plan.track.take();
@@ -267,7 +215,7 @@ fn export_with(
         .clips
         .iter()
         .map(|clip| {
-            if *mode == Mode::Audio {
+            if mode.audio_only() {
                 clip.audio.len()
             } else {
                 clip.video.len() + clip.audio.len()
@@ -275,12 +223,16 @@ fn export_with(
         })
         .sum();
     let pictures: usize = plan.clips.iter().map(|c| c.video.len()).sum();
-    let video = if *mode == Mode::Audio {
+    let video = if mode.audio_only() {
         "omitted".to_string()
     } else {
         format!("{pictures} copied packets, payload hashes, configuration and timing checked")
     };
     let audio = match mode {
+        Mode::Wav => {
+            "AAC decoded to 24-bit PCM WAV, sample clock and bytes checked against rendered PCM"
+                .into()
+        }
         Mode::Encode { preserve_pitch } => format!(
             "encoded 48 kHz PCM (preserve pitch {preserve_pitch}), sample clock and bytes checked against rendered PCM, not source identity"
         ),
@@ -316,6 +268,7 @@ fn export_with(
     Ok(Export {
         report,
         message: match mode {
+            Mode::Wav => format!("Audio encoded to 24-bit PCM. Saved {}", target.display()),
             Mode::Encode { .. } => format!(
                 "{count} video packets copied. Audio encoded to 24-bit PCM. Saved {}",
                 target.display()
@@ -328,6 +281,70 @@ fn export_with(
         },
         promotion: plan.promotion(),
     })
+}
+
+/// Stage the video-bearing concat inputs used by copy and video exports.
+/// Standalone WAV conversion reads the source audio directly.
+fn stage_segments(
+    plan: &Plan,
+    edit: &Edit,
+    manifest: &Path,
+    pcm_hash: &mut Sha256,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u8),
+) -> Result<i64> {
+    let parent = manifest.parent().ok_or("Missing staging directory")?;
+    let mut listing = File::create(manifest).map_err(|error| error.to_string())?;
+    listing
+        .write_all(b"ffconcat version 1.0\n")
+        .map_err(|error| error.to_string())?;
+
+    let mut opts = Command::new(process::tool("ffmpeg"));
+    opts.args(["-hide_banner", "-h", "bsf=setts"]);
+    let help = media::execute(opts, cancel, 30_000)?;
+    // Detect setts option support in the installed FFmpeg build.
+    let prescale = String::from_utf8_lossy(&help).contains("-prescale ");
+    let delay = video_delay(plan, cancel)?;
+    for (i, clip) in plan.clips.iter().enumerate() {
+        media::check_cancel(cancel)?;
+        let index = &plan.sources[&clip.clip.source];
+        let source = &edit.sources[&clip.clip.source].path;
+        index.check_source(source)?;
+        let name = if clip.pcm.is_some() {
+            format!("{i}.mov")
+        } else {
+            format!("{i}.mp4")
+        };
+        let part = parent.join(&name);
+        write_clip(
+            index, clip, source, &part, pcm_hash, delay, prescale, cancel,
+        )
+        .map_err(|error| format!("Copying clip {}: {error}", i + 1))?;
+        if let Some(declaration) = plan.declaration {
+            video::patch(&part, index, declaration)?;
+        }
+        // Windows uses quoted absolute URLs; other platforms use relative
+        // names controlled by the staging directory.
+        #[cfg(windows)]
+        let name = {
+            let absolute = part.to_str().ok_or("Staged path is not valid UTF-8")?;
+            format!("'file:{}'", absolute.replace('\'', "'\\''"))
+        };
+        writeln!(
+            listing,
+            "file {name}\nduration {}",
+            ffmpeg_time(clip.duration)
+        )
+        .map_err(|error| error.to_string())?;
+        // Weight the copy phase by timeline duration. Reserve the rest
+        // for audio, joining, verification (including retries) and publication.
+        let fraction = (clip.start + clip.duration) as f64 / plan.duration as f64;
+        progress(20 + (35.0 * fraction) as u8);
+    }
+    listing.flush().map_err(|error| error.to_string())?;
+    drop(listing);
+
+    Ok(delay)
 }
 
 /// Publishes via a same-filesystem hard link that fails if the name exists.
@@ -712,6 +729,12 @@ fn join(
     let first = &plan.clips[0];
     let reference = &plan.sources[&first.clip.source];
     let mut command = media::ffmpeg();
+    if plan.mode == Mode::Wav {
+        track.ok_or("Missing rendered audio")?.input(&mut command);
+        annotations.apply(&mut command, output, false)?;
+        command.args(["-map", "0:a:0"]);
+        return copy_output(command, muxer, output, cancel);
+    }
     command.args(["-protocol_whitelist", "file", "-f", "concat", "-safe"]);
     #[cfg(windows)]
     command
@@ -837,7 +860,7 @@ fn verify(
     let reference = &plan.sources[&plan.clips[0].clip.source];
     let matroska = muxer == "matroska";
     let output = media::metadata(path, cancel)?;
-    let only_audio = plan.mode == Mode::Audio;
+    let only_audio = plan.mode.audio_only();
     if output.streams.len()
         != usize::from(!only_audio) + usize::from(reference.audio.is_some() || track.is_some())
     {
@@ -1037,7 +1060,7 @@ fn verify(
             path,
             audio.ok_or("Missing PCM")?,
             &audio_packets,
-            matroska,
+            muxer,
             cancel,
         )?;
         ai = audio_packets.len();
@@ -1071,6 +1094,15 @@ fn verify(
         }
     }
     if only_audio {
+        // Decoded WAV lengths follow the selected source sample boundaries,
+        // which can round differently from the cumulative timeline clock.
+        if let Some(track) = track {
+            let expected = ticks_us(audio_base, track.samples)?;
+            if actual_duration.abs_diff(expected) > 1 {
+                return Err("Rendered WAV duration changed".into());
+            }
+            return Ok(None);
+        }
         // Whole AAC packets can leave an uncovered edge shorter than one
         // frame. Verify the actual audio endpoint independently of video.
         let end = if reference.pcm_block == 0 {
