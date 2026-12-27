@@ -205,7 +205,7 @@ impl Media {
 
 /// FFprobe packet evidence in demux/decode order. Optional fields remain
 /// absent until a validated recovery path can establish them.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct Packet {
     pub stream_index: usize,
     pub pts: Option<i64>,
@@ -226,18 +226,25 @@ impl Packet {
             && matches!(self.side_data_list.as_slice(),[d] if d["side_data_type"]=="Skip Samples" && d["skip_samples"]==1024 && d["discard_padding"]==0)
     }
 
-    /// Newer ISO demuxers explicitly discard final AAC encoder padding.
-    pub(crate) fn aac_padding(&self) -> Option<u64> {
+    /// ISO may report a trimmed duration or (FFmpeg 9.1) a full AAC
+    /// frame plus explicit discard. For the latter require the independent
+    /// stream endpoint to agree, in sample ticks verified by the caller.
+    pub(crate) fn aac_padding(&self, stream: &Stream) -> Option<u64> {
         let [data] = self.side_data_list.as_slice() else {
             return None;
         };
         let n = data["discard_padding"].as_u64()?;
+        let retained = 1024_i64.checked_sub(i64::try_from(n).ok()?)?;
+        let duration_matches = self.duration == Some(retained)
+            || (self.duration == Some(1024)
+                && self.pts?.checked_add(retained)?
+                    == stream.start_pts?.checked_add(stream.duration_ts?)?);
         (!self.flags.contains(['C', 'D'])
             && data["side_data_type"] == "Skip Samples"
             && data["skip_samples"] == 0
             && (1..1024).contains(&n)
-            && self.duration == Some(1024 - n as i64))
-        .then_some(n)
+            && duration_matches)
+            .then_some(n)
     }
 
     /// A demuxer key flag nominates a candidate, not a verified closed cut.
@@ -405,6 +412,7 @@ enum Timing {
 /// Full packet-level inspection retained during planning and verification.
 /// Cuts map presentation timestamps to packet indices in decode order;
 /// audio_samples stores packet starts and a final exclusive sample position.
+#[derive(Clone)]
 pub(crate) struct Index {
     pub info: Media,
     timing: Timing,
@@ -1671,6 +1679,31 @@ fn closed_idr(mut bytes: &[u8], length: usize, hevc: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two MSYS2 FFmpeg 9.1 failures used 3 s and 1.5 s of 48 kHz
+    /// AAC. Only native decoding can trim the padded final frame.
+    #[test]
+    fn aac_tail_requires_consistent_padding() {
+        for (pts, padding, end) in [(143360, 384, 144000), (71680, 704, 72000)] {
+            let mut stream: Stream = serde_json::from_value(json!({
+                "index":1,"codec_type":"audio","time_base":"1/48000","start_pts":0,"duration_ts":end
+            }))
+            .unwrap();
+            let mut packet: Packet = serde_json::from_value(json!({
+                "stream_index":1,"pts":pts,"flags":"K__","duration":1024,"size":"244",
+                "side_data_list":[{"side_data_type":"Skip Samples","skip_samples":0,"discard_padding":padding}]
+            })).unwrap();
+            assert!(!packet.usable());
+            assert_eq!(packet.aac_padding(&stream), Some(padding));
+            stream.duration_ts = Some(end + 1);
+            assert_eq!(packet.aac_padding(&stream), None);
+            stream.duration_ts = Some(end);
+            packet.duration = Some(end - pts);
+            assert_eq!(packet.aac_padding(&stream), Some(padding));
+            packet.flags.push('C');
+            assert_eq!(packet.aac_padding(&stream), None);
+        }
+    }
 
     #[test]
     fn iso_decode_recovery_requires_a_corresponding_sample_clock() {

@@ -637,7 +637,23 @@ mod tests {
         write(vec![entry("short", 72000)]);
         let full = open(&project, &cancel).unwrap();
         coverage(crate::plan::plan(&full, &cancel).unwrap_err());
-        assert!(crate::export::settings(&full, &cancel).is_ok());
+        crate::export::settings(&full, &cancel).unwrap();
+        // Read across the padded last AAC frame into the uncovered tail.
+        // The renderer must stop at the decoded sample count and fill silence.
+        let output = dir.path().join("full.wav");
+        crate::export::export_selected(
+            &full,
+            crate::export::Container::Wav,
+            &output,
+            &crate::export::Mode::WAV,
+            &cancel,
+        )
+        .unwrap();
+        let mut decode = media::ffmpeg();
+        decode.arg("-i").arg(output).args(["-f", "s24le", "-"]);
+        let pcm = media::execute(decode, &cancel, 500_000).unwrap();
+        assert_eq!(pcm.len(), 144000 * 3);
+        assert!(pcm[72000 * 3..].iter().all(|&byte| byte == 0));
 
         write(vec![entry("short", 24000)]);
         let mut edit = open(&project, &cancel).unwrap();

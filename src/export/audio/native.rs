@@ -8,6 +8,7 @@ use std::io::{Seek, SeekFrom};
 struct Decoded {
     file: File,
     first: usize,
+    samples: u64,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -24,16 +25,15 @@ pub(super) fn coverage(source: &Index) -> Result<(usize, u64)> {
         if p.usable() {
             continue;
         }
+        let stream = source
+            .info
+            .details
+            .as_ref()
+            .and_then(|d| d.audio.as_ref())
+            .ok_or("Missing AAC stream")?;
         if i + 1 == packets.len()
-            && let Some(padding) = p.aac_padding()
-            && source
-                .info
-                .details
-                .as_ref()
-                .and_then(|d| d.audio.as_ref())
-                .ok_or("Missing AAC stream")?
-                .base()?
-                == Time::new(1, source.audio_rate).unwrap()
+            && stream.base()? == Time::new(1, source.audio_rate).unwrap()
+            && let Some(padding) = p.aac_padding(stream)
         {
             samples -= padding;
         } else {
@@ -68,7 +68,11 @@ impl Decoded {
                 "AAC decode produced {bytes} bytes, expected {expected}"
             ));
         }
-        Ok(Self { file, first })
+        Ok(Self {
+            file,
+            first,
+            samples,
+        })
     }
 
     /// Fill only intersections with decoded packet coverage. The index
@@ -91,7 +95,13 @@ impl Decoded {
         {
             let left = start.max(pts);
             let mut stop = pts.checked_add(1024).ok_or("AAC timestamp overflow")?;
-            // ISO may trim the last frame's padding in the sample table.
+            // A full packet duration can include discarded encoder padding.
+            // Bound reads by the verified decoded length even in that case.
+            if i + 1 == starts.len() {
+                let remaining = self.samples - (i - self.first) as u64 * 1024;
+                stop = stop.min(pts.saturating_add(remaining as i64));
+            }
+            // ISO may also trim the last frame in the sample table.
             if i + 1 == starts.len()
                 && let Some(duration) = source.audio_packets[i].duration
                 && let Some(stream) = source.info.details.as_ref().and_then(|d| d.audio.as_ref())

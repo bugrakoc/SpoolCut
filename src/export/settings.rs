@@ -169,43 +169,79 @@ pub fn settings(edit: &Edit, cancel: &AtomicBool) -> Result<Settings> {
 }
 /// Uses the execution planner for the selected streams and processing policy.
 pub fn settings_for(edit: &Edit, mode: &super::Mode, cancel: &AtomicBool) -> Result<Settings> {
-    let plan = plan::prepare_mode(edit, false, cancel, mode)?;
-    let muxers = available_muxers(cancel)?;
-    let choices = Container::choices(&plan);
-    let formats = choices
-        .iter()
-        .map(|&format| {
-            (
-                format,
-                check_format(&plan, format, &muxers, cancel).map(|_| ()),
-            )
-        })
-        .collect();
-    media::check_cancel(cancel)?;
-    let info = &plan.sources[&plan.clips[0].clip.source].info;
-    Ok(Settings {
-        summary: Summary {
-            width: info.width,
-            height: info.height,
-            rate: plan.rate,
-            duration_us: plan.duration,
-            video: info.codec.clone(),
-            audio: if plan.mode.processed() {
-                Some("pcm_s24le".into())
-            } else {
-                info.audio.clone()
+    super::InspectionCache::default().settings(edit, mode, cancel)
+}
+
+impl super::InspectionCache {
+    /// Reuse compatible source observations for the current dialog.
+    pub fn settings(
+        &self,
+        edit: &Edit,
+        mode: &super::Mode,
+        cancel: &AtomicBool,
+    ) -> Result<Settings> {
+        let plan = plan::prepare_cached(edit, false, cancel, mode, Some(self))?;
+        let muxers = available_muxers(cancel)?;
+        let choices = Container::choices(&plan);
+        let formats = choices
+            .iter()
+            .map(|&format| {
+                (
+                    format,
+                    check_format(&plan, format, &muxers, cancel).map(|_| ()),
+                )
+            })
+            .collect();
+        media::check_cancel(cancel)?;
+        let info = &plan.sources[&plan.clips[0].clip.source].info;
+        Ok(Settings {
+            summary: Summary {
+                width: info.width,
+                height: info.height,
+                rate: plan.rate,
+                duration_us: plan.duration,
+                video: info.codec.clone(),
+                audio: if plan.mode.processed() {
+                    Some("pcm_s24le".into())
+                } else {
+                    info.audio.clone()
+                },
             },
-        },
-        formats,
-    })
+            formats,
+        })
+    }
+}
+
+/// Cache successful capability queries by executable and listing. Failed or
+/// cancelled probes must remain retryable. Include PATH for bare tool names.
+pub(super) fn capabilities(
+    query: &'static str,
+    cancel: &AtomicBool,
+) -> Result<std::sync::Arc<str>> {
+    use std::sync::{Arc, LazyLock, Mutex};
+    type Key = (PathBuf, Option<std::ffi::OsString>, &'static str);
+    type Listings = std::collections::HashMap<Key, Arc<str>>;
+    static CACHE: LazyLock<Mutex<Listings>> = LazyLock::new(Mutex::default);
+    let tool = process::tool("ffmpeg");
+    let path = (!tool.is_absolute())
+        .then(|| std::env::var_os("PATH"))
+        .flatten();
+    let key = (tool, path, query);
+    let mut cache = CACHE.lock().map_err(|_| "Capability cache unavailable")?;
+    media::check_cancel(cancel)?;
+    if let Some(output) = cache.get(&key) {
+        return Ok(output.clone());
+    }
+    let mut command = Command::new(&key.0);
+    command.args(["-hide_banner", query]);
+    let output = media::execute(command, cancel, 512000)?;
+    let listing = Arc::from(String::from_utf8_lossy(&output).as_ref());
+    Ok(cache.entry(key).or_insert(listing).clone())
 }
 
 /// Reads actual FFmpeg muxer availability rather than assuming it.
 pub(super) fn available_muxers(cancel: &AtomicBool) -> Result<HashSet<String>> {
-    let mut command = Command::new(process::tool("ffmpeg"));
-    command.args(["-hide_banner", "-muxers"]);
-    let output = media::execute(command, cancel, 128_000)?;
-    Ok(String::from_utf8_lossy(&output)
+    Ok(capabilities("-muxers", cancel)?
         .lines()
         .filter_map(|line| {
             let mut columns = line.split_whitespace();
@@ -416,6 +452,80 @@ mod tests {
             assert!(estimate.check(peak).is_ok());
             assert!(estimate.check(peak - 1).is_err());
         }
+    }
+
+    /// Alternate two physical files for 100 joins. Audio-only evidence
+    /// needs one upgrade per file for video, then all policies can share it.
+    #[test]
+    fn long_dialog_reuses_inspections_and_rejects_changed_sources() {
+        use crate::export::{InspectionCache, Job, Metadata, Mode, Scope};
+        use std::sync::{Arc, atomic::Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut edit = Edit::default();
+        let a = dir.path().join("first.mp4");
+        let b = dir.path().join("second.mp4");
+        audio_edit(a.clone(), "aac", &cancel);
+        fs::copy(&a, &b).unwrap();
+        let ids = [&a, &b].map(|path| {
+            let info = media::inspect(path, &cancel).unwrap();
+            edit.import(Source::new(path.clone(), Some(Arc::new(info)), None))
+        });
+        for i in 0..101 {
+            edit.sequence.clips.push(Clip {
+                id: i + 1,
+                source: ids[(i % 2) as usize].clone(),
+                start: 24000,
+                end: 48000,
+            });
+        }
+        let edit = Arc::new(edit);
+        let cache = InspectionCache::default();
+        let listing = capabilities("-muxers", &cancel).unwrap();
+        for (mode, scans) in [
+            (Mode::WAV, 2),
+            (Mode::Audio, 2),
+            (Mode::PCM, 4),
+            (Mode::Copy, 4),
+            (Mode::Video, 4),
+            (Mode::WAV, 4),
+        ] {
+            cache.settings(&edit, &mode, &cancel).unwrap();
+            assert_eq!(cache.scans.load(Ordering::Relaxed), scans);
+        }
+        let path = dir.path().join("out.wav");
+        let check = || {
+            cache.preflight(
+                edit.clone(),
+                Container::Wav,
+                &path,
+                &Mode::WAV,
+                &Metadata::default(),
+                Scope::Timeline,
+                &cancel,
+            )
+        };
+        let batch = check().unwrap();
+        let mut tags = Metadata {
+            title: "Ü".into(),
+            ..Default::default()
+        };
+        let updated = Job::retag(&batch, &tags).unwrap();
+        assert_eq!(
+            updated[0].estimate().output,
+            batch[0].estimate().output + 130
+        );
+        assert_eq!(updated[0].settings_snapshot().3, tags);
+        tags.title.push('\n');
+        assert!(Job::retag(&batch, &tags).is_err());
+        assert_eq!(cache.scans.load(Ordering::Relaxed), 4);
+        assert!(Arc::ptr_eq(
+            &listing,
+            &capabilities("-muxers", &cancel).unwrap()
+        ));
+        fs::write(b, b"replaced").unwrap();
+        assert!(Job::check_sources(&updated).is_err());
+        assert!(check().is_err());
     }
 
     /// A non-packet-aligned cut must include all decoded samples, including

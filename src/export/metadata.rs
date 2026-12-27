@@ -31,14 +31,12 @@ fn nanoseconds(time: Time) -> Result<i64> {
 }
 
 impl Metadata {
-    /// Map user-facing names to portable FFmpeg fields. ISO chapter tracks
-    /// would add a data stream outside the verified media layout.
-    pub(super) fn prepare(
-        &self,
-        edit: &Edit,
-        format: Container,
-        plan: &Plan,
-    ) -> Result<Annotations> {
+    /// Validate text without consulting media or the destination filesystem.
+    pub fn text_overhead(&self) -> Result<u64> {
+        Ok(self.tags()?.overhead())
+    }
+
+    fn tags(&self) -> Result<Annotations> {
         let mut data = Annotations::default();
         for (key, value) in [
             ("title", &self.title),
@@ -53,6 +51,18 @@ impl Metadata {
             }
             data.tags.push((key, value.clone()));
         }
+        Ok(data)
+    }
+
+    /// Map user-facing names to portable FFmpeg fields. ISO chapter tracks
+    /// would add a data stream outside the verified media layout.
+    pub(super) fn prepare(
+        &self,
+        edit: &Edit,
+        format: Container,
+        plan: &Plan,
+    ) -> Result<Annotations> {
+        let mut data = self.tags()?;
         if self.chapters {
             if !format.is_matroska() {
                 return Err("Choose MKV or MKA to embed chapters".into());

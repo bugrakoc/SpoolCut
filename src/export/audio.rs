@@ -53,6 +53,7 @@ impl Mode {
 }
 
 /// Headerless little-endian samples owned by the export staging directory.
+#[derive(Clone)]
 pub(crate) struct Track {
     path: PathBuf,
     rate: i64,
@@ -261,10 +262,8 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     return Err("Audio does not cover the selected interval".into());
                 }
             }
-            let mut cmd = media::ffmpeg();
-            cmd.arg(if native { "-decoders" } else { "-filters" });
-            let capabilities = media::execute(cmd, cancel, 512000)?;
-            let list = String::from_utf8_lossy(&capabilities);
+            let list =
+                settings::capabilities(if native { "-decoders" } else { "-filters" }, cancel)?;
             let required: &[&str] = if native {
                 &["aac"]
             } else {
@@ -281,9 +280,7 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     return Err(format!("FFmpeg lacks {feature}"));
                 }
             }
-            let mut cmd = media::ffmpeg();
-            cmd.arg("-encoders");
-            if !String::from_utf8_lossy(&media::execute(cmd, cancel, 512000)?)
+            if !settings::capabilities("-encoders", cancel)?
                 .split_whitespace()
                 .any(|s| s == "pcm_s24le")
             {

@@ -260,6 +260,12 @@ refer to it. On the timeline, **Delete** or right-click → **Remove**
 removes the selected group or the targeted individual clip. You can undo either action. Original files stay
 on disk. **File → Exit** and window close prompt before discarding edits.
 
+You can change export settings while SpoolCut checks the files and destination.
+Container choices and the filename extension follow the selected streams.
+**Export**, **Add to queue** and **Save changes** become available once the
+current settings pass. Editing the title, author or description updates the
+estimated sizes locally. Each field accepts one line of up to 4096 UTF-8 bytes.
+
 In **Export Settings**, choose **Video + Audio**, **Video only** or
 **Audio only**. For eligible native-speed AAC, both outputs with audio
 offer **Decode to 24-bit PCM** (the default) and **Original AAC**.
@@ -300,8 +306,8 @@ silence. Allow temporary space for the rendered track and the largest
 decoded source audio track. Audio-only exports stage no video files.
 For an existing 24-bit PCM stream, choose **Audio only** and WAV.
 
-**Smooth audio cuts** is off by default. For native AAC rendered to PCM,
-append `--smooth-audio-cuts` to the CLI command or enable the checkbox.
+**Smooth audio cuts** appears only for native AAC rendered to PCM and is off by default.
+To enable it, append `--smooth-audio-cuts` to the CLI command or select the checkbox.
 This changes samples with 5 ms half-cosine fades on each side of a cut.
 Fades shorten on short clips and skip continuous splits of the same source.
 Export boundaries and duration stay unchanged. Copy modes never apply fades.

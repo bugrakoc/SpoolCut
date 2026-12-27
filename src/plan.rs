@@ -138,10 +138,84 @@ pub(crate) fn prepare_mode(
     cancel: &AtomicBool,
     mode: &crate::export::Mode,
 ) -> Result<Plan> {
+    prepare_cached(edit, hashes, cancel, mode, None)
+}
+
+/// Unmodified evidence for one settings dialog. A full video inspection
+/// satisfies audio-only requests. The reverse lacks parameter-set proof.
+/// Execution always requests fresh packet hashes outside this cache.
+#[derive(Default, Clone)]
+pub struct InspectionCache {
+    #[cfg(test)]
+    pub(crate) scans: Arc<std::sync::atomic::AtomicUsize>,
+    sources: Arc<std::sync::Mutex<BTreeMap<std::path::PathBuf, Evidence>>>,
+    replacement: Arc<std::sync::Mutex<Option<Replacement>>>,
+}
+
+struct Evidence {
+    audio_only: bool,
+    index: Index,
+}
+
+/// A replacement is verified against a specific timeline length.
+struct Replacement {
+    path: std::path::PathBuf,
+    identity: media::SourceIdentity,
+    duration: Time,
+    track: crate::export::audio::Track,
+}
+
+impl InspectionCache {
+    /// The external track has its own packet coverage and file identity.
+    fn replacement(
+        &self,
+        path: &std::path::Path,
+        plan: &Plan,
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::export::audio::Track>> {
+        process::local_input(path)?;
+        let identity =
+            || media::SourceIdentity::read(&std::fs::File::open(path).map_err(|e| e.to_string())?);
+        let before = identity()?;
+        let mut slot = self
+            .replacement
+            .lock()
+            .map_err(|_| "Replacement cache unavailable")?;
+        if let Some(entry) = slot.as_ref()
+            && entry.path == path
+            && entry.identity == before
+            && entry.duration == plan.exact_duration
+        {
+            return Ok(Some(entry.track.clone()));
+        }
+        let track = crate::export::audio::specification(plan, cancel)?
+            .ok_or("Missing replacement audio")?;
+        if before != identity()? {
+            return Err("Replacement audio changed during inspection".into());
+        }
+        *slot = Some(Replacement {
+            path: path.to_owned(),
+            identity: before,
+            duration: plan.exact_duration,
+            track: track.clone(),
+        });
+        Ok(Some(track))
+    }
+}
+
+/// Clone before applying mode-specific stream suppression to a plan.
+pub(crate) fn prepare_cached(
+    edit: &Edit,
+    hashes: bool,
+    cancel: &AtomicBool,
+    mode: &crate::export::Mode,
+    cache: Option<&InspectionCache>,
+) -> Result<Plan> {
     use crate::export::Mode;
     if edit.sequence.clips.is_empty() {
         return Err("project has no clips".into());
     }
+    let cache = cache.filter(|_| !hashes);
     let mut mode = mode.clone();
     let mut sources = BTreeMap::new();
     let mut inspected = BTreeMap::new();
@@ -160,18 +234,53 @@ pub(crate) fn prepare_mode(
         if source.media.is_some() || source.changed() {
             source.available()?;
         }
-        let mut index = media::read_for_export(&source.path, hashes, cancel, mode.audio_only())
-            .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
+        let only = mode.audio_only();
+        let cached = cache.and_then(|cache| {
+            let mut entries = cache.sources.lock().ok()?;
+            let Evidence { audio_only, index } = entries.get(&source.path)?;
+            if index.check_source(&source.path).is_err() {
+                entries.remove(&source.path);
+                return None;
+            }
+            (only || !audio_only).then(|| index.clone())
+        });
+        let mut index = if let Some(index) = cached {
+            index
+        } else {
+            #[cfg(test)]
+            if let Some(cache) = cache {
+                cache
+                    .scans
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let mut index = media::read_for_export(&source.path, hashes, cancel, only)
+                .map_err(|error| format!("inspecting {}: {error}", source.path.display()))?;
+            if let Some(reason) = &index.info.preview_only {
+                return Err(format!("inspecting {}: {reason}", source.path.display()));
+            }
+            if only {
+                index.snapshot_details(None);
+            } else {
+                index.inspect_details(&source.path, cancel, false)?;
+            }
+            index.check_source(&source.path)?;
+            if let Some(cache) = cache {
+                cache
+                    .sources
+                    .lock()
+                    .map_err(|_| "Inspection cache unavailable")?
+                    .insert(
+                        source.path.clone(),
+                        Evidence {
+                            audio_only: only,
+                            index: index.clone(),
+                        },
+                    );
+            }
+            index
+        };
         if source.media.is_some() {
             source.available()?;
-        }
-        if let Some(reason) = &index.info.preview_only {
-            return Err(format!("inspecting {}: {reason}", source.path.display()));
-        }
-        if mode.audio_only() {
-            index.snapshot_details(None);
-        } else {
-            index.inspect_details(&source.path, cancel, false)?;
         }
         if let Some(first) = reference {
             let first: &Index = &sources[first];
@@ -260,7 +369,10 @@ pub(crate) fn prepare_mode(
         plan.clips.push(planned);
     }
     plan.exact_duration = timeline_clock;
-    plan.track = crate::export::audio::specification(&plan, cancel)?;
+    plan.track = match (cache, &plan.mode) {
+        (Some(cache), Mode::Replace(path)) => cache.replacement(path, &plan, cancel)?,
+        _ => crate::export::audio::specification(&plan, cancel)?,
+    };
     Ok(plan)
 }
 

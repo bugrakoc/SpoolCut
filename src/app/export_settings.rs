@@ -1,5 +1,6 @@
 //! Export settings modal. The worker computes eligibility; this module
 //! requests a fresh plan whenever the selected audio policy changes.
+use super::export_queue::Queue;
 use eframe::egui;
 use spoolcut::{
     edit::Edit,
@@ -29,9 +30,15 @@ pub(super) struct ExportSettings {
     has_audio: bool,
     has_aac: bool,
     pub edit: Arc<Edit>,
+    pub cache: spoolcut::export::InspectionCache,
+    /// Background results exclude editable free text, so even invalid input
+    /// can be corrected without another scan.
+    prepared: Option<Vec<Job>>,
+    pub deferred: Option<ExportAction>,
     options: Option<Result<Settings>>,
     selected: Option<Container>,
     pub path: String,
+    path_initialized: bool,
     pub metadata: Metadata,
     pub scope: Scope,
     pub checked: Option<Result<Vec<Job>>>,
@@ -41,6 +48,7 @@ pub(super) struct ExportSettings {
     preferred: Option<Container>,
     checking: bool,
     stale: bool,
+    policy_changed: bool,
     retry_at: f64,
 }
 
@@ -79,9 +87,13 @@ impl ExportSettings {
             has_audio,
             has_aac,
             edit,
+            cache: Default::default(),
+            prepared: None,
+            deferred: None,
             options: None,
             selected: None,
             path: String::new(),
+            path_initialized: false,
             scope: Scope::Timeline,
             metadata: Metadata::default(),
             checked: None,
@@ -90,6 +102,7 @@ impl ExportSettings {
             preferred: None,
             checking: false,
             stale: false,
+            policy_changed: false,
             retry_at: 0.,
         }
     }
@@ -102,31 +115,73 @@ impl ExportSettings {
         settings.preferred = Some(format);
         settings.mode = mode;
         settings.metadata = metadata;
+        settings.path_initialized = true;
         settings.path = job.target().to_str().unwrap_or_default().into();
         settings
     }
 
     /// Invalidate immediately, but let a burst of edits settle before probing.
-    fn changed(&mut self, now: f64) {
+    pub fn changed(&mut self, now: f64) {
         self.checked = None;
-        self.stale = self.checking;
+        self.prepared = None;
+        self.stale |= self.checking;
         self.retry_at = now + 0.3;
     }
 
-    /// Edits during a probe require a new check even if the old one passed.
-    pub fn checked_result(&mut self, result: Result<Vec<Job>>) {
+    /// Only current results may grant approval or display a failure.
+    pub fn checked_result(&mut self, result: Result<Vec<Job>>, queue: &Queue) {
         self.checking = false;
-        if !self.stale {
-            self.checked = Some(result);
+        if !std::mem::take(&mut self.stale) {
+            match result {
+                Ok(jobs) => {
+                    self.prepared = Some(jobs);
+                    self.retag(queue);
+                }
+                Err(error) => self.checked = Some(Err(error)),
+            }
         }
-        self.stale = false;
     }
 
-    /// Never carry a container approval across a policy change or file picker.
+    fn retag(&mut self, queue: &Queue) {
+        if let Some(batch) = &self.prepared {
+            self.checked = Some(
+                Job::retag(batch, &self.metadata).and_then(|jobs| queue.check(jobs, self.editing)),
+            );
+        }
+    }
+
+    /// Predict from the captured timeline while the worker verifies the files.
+    fn choices(&self) -> &'static [Container] {
+        use Container::*;
+        match self.mode {
+            Mode::Native { only: true, .. } => &[Wav],
+            Mode::Audio if self.has_aac => &[M4a, Mka],
+            Mode::Audio => &[Wav, Mka],
+            Mode::Copy if !self.has_aac => &[Matroska, QuickTime],
+            Mode::Native { .. } | Mode::Replace(_) | Mode::Encode { .. } => &[Matroska, QuickTime],
+            _ => &Container::VIDEO,
+        }
+    }
+
+    /// Apply the remembered container once, before the first probe starts.
+    pub fn initialize(&mut self, remembered: Option<Container>) {
+        if self.selected.is_none() && (!self.has_aac || self.retimed) {
+            self.preferred = self.preferred.or(remembered);
+        }
+        self.invalidate();
+    }
+
+    /// Preserve typed paths and compatible selections through policy changes.
     pub fn invalidate(&mut self) {
-        self.checked = None;
+        self.policy_changed = self.checking;
+        self.changed(0.);
         self.options = None;
-        self.preferred = self.selected.take().or(self.preferred);
+        let previous = self.selected.or(self.preferred);
+        let choices = self.choices();
+        let next = previous
+            .filter(|f| choices.contains(f))
+            .unwrap_or(choices[0]);
+        self.select(next, previous);
     }
 
     /// Follow a changed container only when the suffix belonged to the previous choice.
@@ -147,22 +202,35 @@ impl ExportSettings {
         }
     }
 
-    /// Installs the probe result and chooses an eligible remembered/default format.
+    /// Preserve edits made while a format probe was running.
     pub fn ready(&mut self, result: Result<Settings>, remembered: Option<Container>) {
+        self.checking = false;
+        // Path, scope and container edits affect only the later preflight.
+        self.stale = false;
+        if std::mem::take(&mut self.policy_changed) {
+            return;
+        }
         let previous = self.selected.or(self.preferred);
-        self.selected = result.as_ref().ok().and_then(|settings| {
-            settings.preferred_container(self.preferred.or(if self.has_aac && !self.retimed {
+        if let Ok(settings) = &result {
+            let preferred = previous.or(if self.has_aac && !self.retimed {
                 None
             } else {
                 remembered
-            }))
-        });
-        if let Some(format) = self.selected {
-            Self::update_suffix(&mut self.path, format, previous);
+            });
+            if let Some(format) = settings.preferred_container(preferred) {
+                self.select(format, previous);
+            } else {
+                self.selected = None;
+            }
         }
-        if self.path.is_empty()
-            && let Some(format) = self.selected
-        {
+        self.options = Some(result);
+    }
+
+    fn select(&mut self, format: Container, previous: Option<Container>) {
+        self.selected = Some(format);
+        Self::update_suffix(&mut self.path, format, previous);
+        if self.path.is_empty() && !self.path_initialized {
+            self.path_initialized = true;
             let dir = self
                 .edit
                 .sequence
@@ -178,7 +246,6 @@ impl ExportSettings {
                     .into();
             }
         }
-        self.options = Some(result);
     }
 
     /// Keep the selected AAC policy when switching between outputs with audio.
@@ -224,22 +291,18 @@ impl ExportSettings {
     /// Store smoothing in the rendered job so copies cannot inherit it.
     fn smoothing(&mut self, ui: &mut egui::Ui) {
         let mut smooth = matches!(self.mode, Mode::Native { smooth: true, .. });
-        ui.add_enabled(
-            self.mode.native(),
-            egui::Checkbox::new(&mut smooth, "Smooth audio cuts"),
-        )
-        .on_hover_text("Short 5 ms fades modify samples near cuts to reduce clicks.");
+        ui.checkbox(&mut smooth, "Smooth audio cuts")
+            .on_hover_text("Short 5 ms fades modify samples near cuts to reduce clicks.");
         if let Mode::Native { smooth: value, .. } = &mut self.mode {
             *value = smooth;
         }
-        ui.label("PCM gives sample-accurate cuts and larger files. Copying complete AAC packets can leave gaps that players and editors handle differently.");
     }
 
     /// Changing the policy invalidates the previous format decision.
     fn stream_choices(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
         let previous = self.mode.clone();
         let mut replace = false;
-        ui.add_enabled_ui(self.options.is_some() && !self.checking, |ui| {
+        ui.scope(|ui| {
             let video = self.mode == Mode::Video && !self.choosing_audio;
             let only = self.mode.audio_only();
             ui.horizontal_wrapped(|ui| {
@@ -288,8 +351,11 @@ impl ExportSettings {
                     .button("Replace audio with external 24-bit PCM")
                     .clicked();
             }
-            if self.has_audio && self.has_aac && !self.retimed {
+            if self.mode.native() {
                 self.smoothing(ui);
+            }
+            if self.has_audio && self.has_aac && !self.retimed {
+                ui.label("PCM gives sample-accurate cuts and larger files. Copying complete AAC packets can leave gaps that players and editors handle differently.");
             }
         });
         if self.mode != Mode::Video {
@@ -300,7 +366,7 @@ impl ExportSettings {
         }
         if previous != self.mode {
             self.invalidate();
-            return Some(ExportAction::Refresh);
+            self.changed(ui.input(|i| i.time));
         }
         match &self.mode {
             Mode::Replace(path) => {
@@ -314,141 +380,147 @@ impl ExportSettings {
         None
     }
 
-    /// Invalidate the entire prepared batch on any change to an output field.
-    fn fields(&mut self, ui: &mut egui::Ui) -> Option<ExportAction> {
+    /// Reuse the prepared batch for text edits. Other changes revoke approval.
+    fn fields(&mut self, ui: &mut egui::Ui, queue: &Queue) -> Option<ExportAction> {
         let mut action = self.stream_choices(ui);
         // A pending audio choice must never submit the previous video-only plan.
         if self.choosing_audio {
             return action;
         }
         ui.separator();
-        match &self.options {
-            None => {
-                ui.spinner();
-                ui.label("Checking export formats…");
-            }
-            Some(Err(reason)) => {
-                ui.strong("The timeline cannot be exported");
-                ui.label(reason);
-            }
-            Some(Ok(settings)) => {
-                let mut changed = false;
-                ui.horizontal_wrapped(|ui| {
-                    for format in settings.containers() {
-                        let reason = settings.unavailable(format);
-                        if ui
-                            .add_enabled(
-                                reason.is_none(),
-                                egui::RadioButton::new(
-                                    self.selected == Some(format),
-                                    format.label(),
-                                ),
-                            )
-                            .clicked()
-                        {
-                            Self::update_suffix(&mut self.path, format, self.selected);
-                            self.selected = Some(format);
-                            changed = true;
-                        }
-                    }
-                });
-                for format in settings.containers() {
-                    if let Some(reason) = settings.unavailable(format) {
-                        ui.small(format!("{} — {reason}", format.label()));
-                    }
-                }
-                output_summary(ui, &settings.summary, &self.mode);
-                ui.separator();
-                let width = (ui.available_width() - 100.).max(80.);
-
-                for (label, text) in [
-                    ("Title", &mut self.metadata.title),
-                    ("Author", &mut self.metadata.author),
-                    ("Description", &mut self.metadata.description),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([80., 18.], egui::Label::new(label));
-                        changed |= ui
-                            .add(egui::TextEdit::singleline(text).desired_width(width))
-                            .changed();
-                    });
-                }
-                ui.separator();
-                ui.strong("Output path");
-
-                ui.horizontal(|ui| {
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.path)
-                                .desired_width((ui.available_width() - 90.).max(100.)),
-                        )
-                        .changed();
-                    if let Some(format) = self.selected
-                        && ui
-                            .add_enabled(!self.checking, egui::Button::new("Browse…"))
-                            .clicked()
-                    {
-                        action = Some(ExportAction::Browse(format));
-                    }
-                });
-                if self.editing.is_none() {
-                    ui.horizontal_wrapped(|ui| {
-                        for (scope, name) in [
-                            (Scope::Timeline, "Timeline"),
-                            (Scope::Clips, "Each clip"),
-                            (Scope::Chapters, "Each chapter"),
-                        ] {
-                            changed |= ui.radio_value(&mut self.scope, scope, name).changed();
-                        }
-                    });
-                }
-                if self.scope != Scope::Timeline {
-                    ui.small(
-                        "Numbered files (-001, -002, …). Replacement audio requires one timeline.",
-                    );
-                }
-                if self.scope == Scope::Chapters {
-                    ui.label("Starts at zero and each marker. Exact safe cuts only. No snapping.");
-                    for m in &self.edit.sequence.markers {
-                        ui.small(format!("{} s · {}", m.position, m.name));
-                    }
-                }
-                let matroska = self.selected.is_some_and(Container::is_matroska);
-                if !matroska {
-                    self.metadata.chapters = false;
-                }
-                changed |= ui
+        let mut changed = false;
+        let settings = self.options.as_ref().and_then(|s| s.as_ref().ok());
+        let choices = self.choices();
+        ui.horizontal_wrapped(|ui| {
+            for &format in choices {
+                let reason = settings.and_then(|s| s.unavailable(format));
+                if ui
                     .add_enabled(
-                        matroska,
-                        egui::Checkbox::new(
-                            &mut self.metadata.chapters,
-                            "Embed markers as chapters (MKV or MKA)",
-                        ),
+                        reason.is_none(),
+                        egui::RadioButton::new(self.selected == Some(format), format.label()),
+                    )
+                    .clicked()
+                {
+                    Self::update_suffix(&mut self.path, format, self.selected);
+                    self.selected = Some(format);
+                    changed = true;
+                }
+            }
+        });
+        if let Some(settings) = settings {
+            for &format in choices {
+                if let Some(reason) = settings.unavailable(format) {
+                    ui.small(format!("{} — {reason}", format.label()));
+                }
+            }
+            output_summary(ui, &settings.summary, &self.mode);
+        } else if let Some(Err(reason)) = &self.options {
+            ui.colored_label(ui.visuals().error_fg_color, reason);
+        } else {
+            ui.label("Checking export formats…");
+        }
+        ui.separator();
+        let width = (ui.available_width() - 100.).max(80.);
+
+        let mut text_changed = false;
+        for (label, text) in [
+            ("Title", &mut self.metadata.title),
+            ("Author", &mut self.metadata.author),
+            ("Description", &mut self.metadata.description),
+        ] {
+            ui.horizontal(|ui| {
+                ui.add_sized([80., 18.], egui::Label::new(label));
+                text_changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(text)
+                            .id(egui::Id::unique(("export-tag", label)))
+                            .desired_width(width),
                     )
                     .changed();
-                ui.separator();
-                if changed {
-                    self.changed(ui.input(|i| i.time));
+            });
+        }
+        ui.separator();
+        ui.strong("Output path");
+
+        ui.horizontal(|ui| {
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.path)
+                        .id(egui::Id::unique("export-path"))
+                        .desired_width((ui.available_width() - 90.).max(100.)),
+                )
+                .changed();
+            if let Some(format) = self.selected
+                && ui.button("Browse…").clicked()
+            {
+                action = Some(ExportAction::Browse(format));
+            }
+        });
+        if self.editing.is_none() {
+            ui.horizontal_wrapped(|ui| {
+                for (scope, name) in [
+                    (Scope::Timeline, "Timeline"),
+                    (Scope::Clips, "Each clip"),
+                    (Scope::Chapters, "Each chapter"),
+                ] {
+                    changed |= ui.radio_value(&mut self.scope, scope, name).changed();
                 }
-                match &self.checked {
-                    Some(Err(e)) => {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
+            });
+        }
+        if self.scope != Scope::Timeline {
+            ui.small("Numbered files (-001, -002, …). Replacement audio requires one timeline.");
+        }
+        if self.scope == Scope::Chapters {
+            ui.label("Starts at zero and each marker. Exact safe cuts only. No snapping.");
+            for m in &self.edit.sequence.markers {
+                ui.small(format!("{} s · {}", m.position, m.name));
+            }
+        }
+        let matroska = self.selected.is_some_and(Container::is_matroska);
+        if !matroska {
+            self.metadata.chapters = false;
+        }
+        changed |= ui
+            .add_enabled(
+                matroska,
+                egui::Checkbox::new(
+                    &mut self.metadata.chapters,
+                    "Embed markers as chapters (MKV or MKA)",
+                ),
+            )
+            .changed();
+        ui.separator();
+        if changed {
+            self.changed(ui.input(|i| i.time));
+        }
+        if text_changed {
+            self.retag(queue);
+        }
+        if let Err(reason) = self.metadata.text_overhead() {
+            ui.colored_label(ui.visuals().error_fg_color, reason);
+        } else if self.options.is_none()
+            && let Some(Err(error)) = &self.checked
+        {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        } else if matches!(self.options, Some(Ok(_))) && self.selected.is_some() {
+            match &self.checked {
+                Some(Err(e)) => {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                Some(Ok(jobs)) => {
+                    ui.strong("Preflight passed · estimated sizes");
+                    for job in jobs {
+                        let size = job.estimate();
+                        ui.label(format!(
+                            "{} · output {} + temporary {}",
+                            job.target().display(),
+                            bytes(size.output),
+                            bytes(size.temporary)
+                        ));
                     }
-                    Some(Ok(jobs)) => {
-                        ui.strong("Preflight passed · estimated sizes");
-                        for job in jobs {
-                            let size = job.estimate();
-                            ui.label(format!(
-                                "{} · output {} + temporary {}",
-                                job.target().display(),
-                                bytes(size.output),
-                                bytes(size.temporary)
-                            ));
-                        }
-                    }
-                    None => {
-                        ui.small("Checking destinations, cuts and available space…");
-                    }
+                }
+                None => {
+                    ui.small("Checking destinations, cuts and available space…");
                 }
             }
         }
@@ -459,10 +531,11 @@ impl ExportSettings {
     pub fn begin_check(&mut self) {
         self.checked = None;
         self.checking = true;
+        self.policy_changed = false;
     }
 
     /// Displays pending, failed or ready states and emits one modal outcome.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<ExportAction> {
+    pub fn show(&mut self, ctx: &egui::Context, queue: &Queue) -> Option<ExportAction> {
         let modal = egui::Modal::new(egui::Id::unique("export-settings")).show(ctx, |ui| {
             ui.set_width(530.0_f32.min(ctx.content_rect().width() - 48.));
             // Reserve the same viewport while a worker runs. Changing the
@@ -479,7 +552,7 @@ impl ExportSettings {
                         ui.label("Waiting for selection…");
                         None
                     } else {
-                        self.fields(ui)
+                        self.fields(ui, queue)
                     }
                 })
                 .inner;
@@ -488,8 +561,12 @@ impl ExportSettings {
                 if ui.button("Cancel").clicked() {
                     action = Some(ExportAction::Cancel);
                 }
-                let ready =
-                    !self.choosing_audio && !self.waiting && matches!(self.checked, Some(Ok(_)));
+                let ready = !self.choosing_audio
+                    && !self.waiting
+                    && !self.checking
+                    && matches!(self.options, Some(Ok(_)))
+                    && self.metadata.text_overhead().is_ok()
+                    && matches!(self.checked, Some(Ok(_)));
                 let buttons: &[_] = if self.editing.is_some() {
                     &[("Save changes", true)]
                 } else {
@@ -506,11 +583,17 @@ impl ExportSettings {
                 && !self.waiting
                 && !self.checking
                 && self.checked.is_none()
+                && !matches!(self.options, Some(Err(_)))
+                && self.metadata.text_overhead().is_ok()
                 && let Some(format) = self.selected
             {
                 let delay = self.retry_at - ui.input(|i| i.time);
                 if delay <= 0. {
-                    action = Some(ExportAction::Check(format));
+                    action = Some(if self.options.is_none() {
+                        ExportAction::Refresh
+                    } else {
+                        ExportAction::Check(format)
+                    });
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(delay));
                 }
@@ -656,7 +739,7 @@ mod tests {
         frame(&ctx, &mut modal, vec![click(mp4)]);
         assert_eq!(modal.selected, Some(Container::Mp4));
         assert!(!modal.metadata.chapters);
-        modal.checked_result(Ok(vec![]));
+        modal.checked_result(Ok(vec![]), &Queue::default());
         assert!(modal.checked.is_none());
         modal.retry_at = 0.;
         let (action, _) = frame(&ctx, &mut modal, vec![]);
@@ -771,6 +854,7 @@ mod tests {
             frame(&ctx, &mut modal, vec![]);
             let (_, tree) = frame(&ctx, &mut modal, vec![]);
             let visible = |label| tree.nodes.iter().any(|(_, n)| n.label() == Some(label));
+            assert_eq!(visible("Smooth audio cuts"), modal.mode.native());
             assert_eq!(visible("Original AAC"), modal.mode != Mode::Video);
             assert_eq!(visible("Decode to 24-bit PCM"), modal.mode != Mode::Video);
             assert_eq!(
@@ -780,9 +864,61 @@ mod tests {
             let (target, _) = control(&tree, label);
             let (action, _) = frame(&ctx, &mut modal, vec![click(target)]);
             assert_eq!(modal.mode, expected);
-            assert!(matches!(action, Some(ExportAction::Refresh)));
-            assert!(modal.selected.is_none());
+            assert!(action.is_none());
+            assert!(modal.selected.is_some());
         }
+    }
+
+    /// Simulate multiple clicks before the first worker can reply. Its
+    /// failure must not overwrite the current policy, filename or tags.
+    #[test]
+    fn rapid_policy_changes_discard_stale_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let edit = audio_fixture(&dir.path().join("audio.mp4"), "aac", 48000);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut modal = ExportSettings::new(Arc::new(edit), 1);
+        modal.initialize(None);
+        modal.begin_check();
+        modal.metadata.title = "keep me".into();
+        modal.path = "custom.mkv".into();
+        for (label, expected, smooth) in [
+            ("Original AAC", Container::Matroska, false),
+            ("Audio only", Container::M4a, false),
+            ("Decode to 24-bit PCM", Container::Wav, true),
+        ] {
+            frame(&ctx, &mut modal, vec![]);
+            let (_, tree) = frame(&ctx, &mut modal, vec![]);
+            let (target, button) = control(&tree, label);
+            assert!(!button.is_disabled());
+            let (action, tree) = frame(&ctx, &mut modal, vec![click(target)]);
+            assert!(action.is_none());
+            assert_eq!(modal.selected, Some(expected));
+            assert_eq!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some("Smooth audio cuts")),
+                smooth
+            );
+            for label in ["Export", "Add to queue"] {
+                assert!(control(&tree, label).1.is_disabled());
+            }
+            control(&tree, expected.label());
+            control(&tree, "Title");
+        }
+        modal.ready(Err("obsolete".into()), None);
+        assert!(modal.options.is_none());
+        assert_eq!(modal.path, "custom.wav");
+        assert_eq!(modal.metadata.title, "keep me");
+        modal.retry_at = 0.;
+        assert!(matches!(
+            frame(&ctx, &mut modal, vec![]).0,
+            Some(ExportAction::Refresh)
+        ));
+        modal.begin_check();
+        modal.changed(0.);
+        modal.checked_result(Err("old path".into()), &Queue::default());
+        assert!(modal.checked.is_none());
     }
 
     #[test]
@@ -804,7 +940,7 @@ mod tests {
         control(&native, "Replace audio with external 24-bit PCM");
         let (wav, _) = control(&native, "Audio only");
         let (action, _) = frame(&ctx, &mut modal, vec![click(wav)]);
-        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert!(action.is_none());
         assert_eq!(modal.mode, Mode::WAV);
         modal.ready(
             export::settings_for(&modal.edit, &modal.mode, &cancel),
@@ -824,7 +960,7 @@ mod tests {
         assert!(modal.path.ends_with(".wav"));
         let (smooth, _) = control(&converted, "Smooth audio cuts");
         let (action, _) = frame(&ctx, &mut modal, vec![click(smooth)]);
-        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert!(action.is_none());
         let mode = Mode::Native {
             only: true,
             smooth: true,
@@ -887,7 +1023,7 @@ mod tests {
         let (audio, _) = control(&native, "Audio only");
         modal.path = "custom.mkv".into();
         let (action, _) = frame(&ctx, &mut modal, vec![click(audio)]);
-        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert!(action.is_none());
         modal.ready(
             export::settings_for(&modal.edit, &modal.mode, &cancel),
             None,
@@ -938,14 +1074,14 @@ mod tests {
         );
         let (encode, _) = control(&ready, "Encode audio · preserve pitch");
         let (action, _) = frame(&ctx, &mut modal, vec![click(encode)]);
-        assert!(matches!(action, Some(ExportAction::Refresh)));
+        assert!(action.is_none());
         assert_eq!(
             modal.mode,
             Mode::Encode {
                 preserve_pitch: true
             }
         );
-        assert!(modal.selected.is_none());
+        assert!(modal.selected.is_some());
         modal.ready(
             export::settings_for(&modal.edit, &modal.mode, &cancel),
             Some(Container::Mp4),
@@ -955,7 +1091,7 @@ mod tests {
             Some(Container::Matroska | Container::QuickTime)
         ));
         modal.ready(Err("probe failed".into()), None);
-        assert!(modal.selected.is_none());
+        assert!(modal.selected.is_some());
 
         let mut edit = Arc::into_inner(modal.edit).unwrap();
         edit.sequence.manual_rate = None;
@@ -989,7 +1125,7 @@ mod tests {
             ..Default::default()
         };
         let mut action = None;
-        let mut output = ctx.run_pass(input, |ctx| action = settings.show(ctx));
+        let mut output = ctx.run_pass(input, |ctx| action = settings.show(ctx, &Queue::default()));
         output.textures_delta.clear();
         (action, output.platform_output.accesskit_update.unwrap())
     }

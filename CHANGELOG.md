@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.4
+
+- Keep Export Settings interactive during background checks and show compatible containers immediately. Hide **Smooth audio cuts** outside native AAC-to-PCM rendering.
+- Reuse file inspections and FFmpeg capability listings, validate text edits locally and ignore superseded checks.
+- Handle FFmpeg 9.1 AAC tail padding during verified PCM rendering, including the two Windows test cases that failed in rc.3.
+
 ## 1.0.0-rc.3
 
 - Default eligible native-speed AAC to sample-accurate 24-bit PCM in MKV. Choose MOV or audio-only WAV for the same renderer.

@@ -18,6 +18,7 @@ mod space;
 pub use audio::Mode;
 pub use jobs::{Job, Scope, preflight};
 pub use metadata::Metadata;
+pub use plan::InspectionCache;
 pub use settings::settings_for;
 pub use space::Estimate;
 

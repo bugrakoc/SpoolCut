@@ -443,8 +443,7 @@ impl Editor {
             Err(message) => {
                 if let Some(settings) = &mut self.export_settings {
                     settings.waiting = false;
-                    settings.checked_result(Err(message.clone()));
-                    settings.ready(Err(message), self.export_container);
+                    settings.checked_result(Err(message), &self.queue);
                     self.session.status.clear();
                 } else {
                     self.session.status = message;
@@ -460,6 +459,7 @@ impl Editor {
             }
             Ok(Response::Replacement(path)) => {
                 if let Some(mut settings) = self.export_settings.take() {
+                    settings.waiting = false;
                     if let Some(path) = path {
                         settings.mode = export::Mode::Replace(path);
                     }
@@ -470,7 +470,7 @@ impl Editor {
                 if let Some(settings) = &mut self.export_settings {
                     settings.waiting = false;
                     if let Some(path) = path {
-                        settings.checked = None;
+                        settings.changed(0.);
                         if let Some(text) = path.to_str() {
                             settings.path = text.into();
                         } else {
@@ -483,9 +483,7 @@ impl Editor {
             Ok(Response::Checked(result)) => {
                 if let Some(settings) = &mut self.export_settings {
                     settings.waiting = false;
-                    settings.checked_result(
-                        result.and_then(|jobs| self.queue.check(jobs, settings.editing)),
-                    );
+                    settings.checked_result(result, &self.queue);
                     self.session.status.clear();
                 }
             }
@@ -738,17 +736,20 @@ impl Editor {
 
     /// Re-probe on each policy change before enabling preflight.
     fn refresh_export(&mut self, mut next: ExportSettings) {
-        next.invalidate();
+        next.initialize(self.export_container);
+        next.begin_check();
+        let cache = next.cache.clone();
         let snapshot = next.edit.clone();
         let mode = next.mode.clone();
         self.start_task("Checking export formats…", false, move |cancel| {
-            Ok(Response::ExportSettings(export::settings_for(
-                &snapshot, &mode, cancel,
-            )))
+            Ok(Response::ExportSettings(
+                cache.settings(&snapshot, &mode, cancel),
+            ))
         });
-        if self.busy() {
-            self.export_settings = Some(next);
+        if !self.busy() {
+            next.ready(Err(self.session.status.clone()), None);
         }
+        self.export_settings = Some(next);
     }
 
     /// Keep path selection optional and preflight the captured settings off-thread.
@@ -768,13 +769,28 @@ impl Editor {
             self.open_export_settings();
             return;
         }
-        let Some(action) = self
-            .export_settings
-            .as_mut()
-            .and_then(|settings| settings.show(ctx))
-        else {
+        let busy = self.busy();
+        let Some(dialog) = &mut self.export_settings else {
             return;
         };
+        let action = if !busy && dialog.deferred.is_some() {
+            dialog.waiting = false;
+            dialog.deferred.take()
+        } else {
+            dialog.show(ctx, &self.queue)
+        };
+        let Some(action) = action else { return };
+        // A picker shares the single worker. Drain the superseded probe
+        // before starting it, retaining the user's original click.
+        if matches!(action, ExportAction::Browse(_) | ExportAction::Replace)
+            && let Some(task) = &self.task
+        {
+            task.cancel.store(true, Ordering::Relaxed);
+            dialog.invalidate();
+            dialog.deferred = Some(action);
+            dialog.waiting = true;
+            return;
+        }
         let settings = self.export_settings.take().unwrap();
         match action {
             ExportAction::Refresh => self.refresh_export(settings),
@@ -785,6 +801,7 @@ impl Editor {
                     .add_filter("PCM", &["wav", "mov", "mkv", "mka"]);
                 let mut pending = settings;
                 pending.invalidate();
+                pending.waiting = true;
                 self.export_settings = Some(pending);
                 self.start_task("Choosing replacement…", true, move |_| {
                     Ok(Response::Replacement(picker.pick_file()))
@@ -819,11 +836,15 @@ impl Editor {
             ExportAction::Check(format) => {
                 let edit = settings.edit.clone();
                 let mode = settings.mode.clone();
-                let tags = settings.metadata.clone();
+                let cache = settings.cache.clone();
+                let tags = export::Metadata {
+                    chapters: settings.metadata.chapters,
+                    ..Default::default()
+                };
                 let scope = settings.scope;
                 let path = PathBuf::from(&settings.path);
                 self.start_task("Checking export…", false, move |cancel| {
-                    Ok(Response::Checked(export::preflight(
+                    Ok(Response::Checked(cache.preflight(
                         edit, format, &path, &mode, &tags, scope, cancel,
                     )))
                 });
@@ -831,11 +852,20 @@ impl Editor {
                 if self.busy() {
                     settings.begin_check();
                 } else {
-                    settings.checked_result(Err(self.session.status.clone()));
+                    settings.checked_result(Err(self.session.status.clone()), &self.queue);
                 }
                 self.export_settings = Some(settings);
             }
             ExportAction::Start(format, wait) => {
+                if let Some(Ok(jobs)) = &settings.checked
+                    && let Err(error) = export::Job::check_sources(jobs)
+                {
+                    let mut settings = settings;
+                    settings.changed(0.);
+                    settings.checked = Some(Err(error));
+                    self.export_settings = Some(settings);
+                    return;
+                }
                 if let Some(Ok(mut jobs)) = settings.checked {
                     if let Some(index) = settings.editing {
                         self.queue

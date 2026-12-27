@@ -14,6 +14,7 @@ pub enum Scope {
 }
 
 /// Immutable job. The editor may load another project while this waits.
+#[derive(Clone)]
 pub struct Job {
     edit: Arc<Edit>,
     target: PathBuf,
@@ -27,6 +28,54 @@ pub struct Job {
 }
 
 impl Job {
+    /// Catch replacements since preflight, including while editing only text.
+    /// Execution still replans with fresh hashes even after this check passes.
+    pub fn check_sources(batch: &[Self]) -> Result<()> {
+        let mut seen = HashSet::new();
+        for job in batch {
+            for clip in &job.edit.sequence.clips {
+                let source = &job.edit.sources[&clip.source];
+                if seen.insert(&source.path) && source.media.is_some() {
+                    source.available()?;
+                }
+            }
+            if let (Mode::Replace(path), Some(expected)) = (&job.mode, &job.replacement)
+                && media::SourceIdentity::read(&File::open(path).map_err(|e| e.to_string())?)?
+                    != *expected
+            {
+                return Err("Replacement audio changed since preflight".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Retag a prepared batch without repeating packet or destination probes.
+    /// Each prior file reserves its output on this same destination volume.
+    /// Chapter selection remains part of the background split plan.
+    pub fn retag(batch: &[Self], metadata: &Metadata) -> Result<Vec<Self>> {
+        let extra = metadata.text_overhead()?;
+        let mut jobs = batch.to_vec();
+        let Some(first) = jobs.first() else {
+            return Ok(jobs);
+        };
+        let mut free = first.available;
+        for job in &mut jobs {
+            let old = job.metadata.text_overhead()?;
+            for size in [&mut job.estimate.output, &mut job.estimate.temporary] {
+                *size = (*size - old)
+                    .checked_add(extra)
+                    .ok_or("Export size overflow")?;
+            }
+            job.available = free;
+            job.estimate.check(free)?;
+            free -= job.estimate.output;
+            let chapters = job.metadata.chapters;
+            job.metadata = metadata.clone();
+            job.metadata.chapters = chapters;
+        }
+        Ok(jobs)
+    }
+
     /// Reopen this individual output with its original (possibly split)
     /// timeline. Approval and filesystem reservations must be recomputed.
     pub fn settings_snapshot(&self) -> (Arc<Edit>, Container, Mode, Metadata) {
@@ -221,79 +270,96 @@ pub fn preflight(
     scope: Scope,
     cancel: &AtomicBool,
 ) -> Result<Vec<Job>> {
-    media::check_cancel(cancel)?;
-    let base = destination(path, format)?;
-    let parent = base.parent().ok_or("Missing destination directory")?;
-    let probe = tempfile::tempdir_in(parent)
-        .map_err(|e| format!("Cannot stage in {}: {e}", parent.display()))?;
-    let replacement = if let Mode::Replace(path) = mode {
-        if scope != Scope::Timeline {
-            return Err("Replacement audio requires a single timeline export".into());
-        }
-        process::local_input(path)?;
-        Some(media::SourceIdentity::read(
-            &File::open(path).map_err(|e| e.to_string())?,
-        )?)
-    } else {
-        None
-    };
-    let muxers = available_muxers(cancel)?;
-    let mut jobs = Vec::new();
-    let mut free = space::available(parent)?;
-    let directory = space::directory(parent)?;
-    for (i, edit) in parts(edit, scope, metadata.chapters)?
-        .into_iter()
-        .enumerate()
-    {
+    InspectionCache::default().preflight(edit, format, path, mode, metadata, scope, cancel)
+}
+
+impl InspectionCache {
+    /// Share source evidence across format checks and all split outputs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preflight(
+        &self,
+        edit: Arc<Edit>,
+        format: Container,
+        path: &Path,
+        mode: &Mode,
+        metadata: &Metadata,
+        scope: Scope,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Job>> {
         media::check_cancel(cancel)?;
-        let target = if scope == Scope::Timeline {
-            base.clone()
-        } else {
-            let mut stem = base.file_stem().ok_or("Missing base name")?.to_owned();
-            stem.push(format!("-{:03}.{}", i + 1, format.extension()));
-            base.with_file_name(stem)
-        };
-        match target.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.to_string()),
-            Ok(_) => {
-                return Err(format!(
-                    "{} already exists. Choose another name.",
-                    target.display()
-                ));
+        let base = destination(path, format)?;
+        let parent = base.parent().ok_or("Missing destination directory")?;
+        let probe = tempfile::tempdir_in(parent)
+            .map_err(|e| format!("Cannot stage in {}: {e}", parent.display()))?;
+        let replacement = if let Mode::Replace(path) = mode {
+            if scope != Scope::Timeline {
+                return Err("Replacement audio requires a single timeline export".into());
             }
-        }
-        // Probe publication inside an owned directory. This also catches
-        // unsupported filenames and filesystems without hard links.
-        let file = tempfile::NamedTempFile::new_in(probe.path())
-            .map_err(|e| e.to_string())?
-            .into_temp_path();
-        publish(&file, &probe.path().join(target.file_name().unwrap()))?;
-        let mut tags = metadata.clone();
-        tags.chapters &= !edit.sequence.markers.is_empty();
-        let check = || -> Result<Estimate> {
-            let plan = plan::prepare_mode(&edit, false, cancel, mode)?;
-            check_format(&plan, format, &muxers, cancel)?;
-            let annotations = tags.prepare(&edit, format, &plan)?;
-            let size = space::estimate(&plan, format, annotations.overhead())?;
-            size.check(free)?;
-            Ok(size)
+            process::local_input(path)?;
+            Some(media::SourceIdentity::read(
+                &File::open(path).map_err(|e| e.to_string())?,
+            )?)
+        } else {
+            None
         };
-        let estimate = check().map_err(|e| format!("{}: {e}", target.display()))?;
-        jobs.push(Job {
-            available: free,
-            directory,
-            edit,
-            target,
-            format,
-            mode: mode.clone(),
-            metadata: tags,
-            replacement: replacement.clone(),
-            estimate,
-        });
-        free -= estimate.output;
+        let muxers = available_muxers(cancel)?;
+        let mut jobs = Vec::new();
+        let mut free = space::available(parent)?;
+        let directory = space::directory(parent)?;
+        for (i, edit) in parts(edit, scope, metadata.chapters)?
+            .into_iter()
+            .enumerate()
+        {
+            media::check_cancel(cancel)?;
+            let target = if scope == Scope::Timeline {
+                base.clone()
+            } else {
+                let mut stem = base.file_stem().ok_or("Missing base name")?.to_owned();
+                stem.push(format!("-{:03}.{}", i + 1, format.extension()));
+                base.with_file_name(stem)
+            };
+            match target.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.to_string()),
+                Ok(_) => {
+                    return Err(format!(
+                        "{} already exists. Choose another name.",
+                        target.display()
+                    ));
+                }
+            }
+            // Probe publication inside an owned directory. This also catches
+            // unsupported filenames and filesystems without hard links.
+            let file = tempfile::NamedTempFile::new_in(probe.path())
+                .map_err(|e| e.to_string())?
+                .into_temp_path();
+            publish(&file, &probe.path().join(target.file_name().unwrap()))?;
+            let mut tags = metadata.clone();
+            tags.chapters &= !edit.sequence.markers.is_empty();
+            let check = || -> Result<Estimate> {
+                let plan = plan::prepare_cached(&edit, false, cancel, mode, Some(self))?;
+                check_format(&plan, format, &muxers, cancel)?;
+                let annotations = tags.prepare(&edit, format, &plan)?;
+                let size = space::estimate(&plan, format, annotations.overhead())?;
+                size.check(free)?;
+                Ok(size)
+            };
+            let estimate = check().map_err(|e| format!("{}: {e}", target.display()))?;
+            jobs.push(Job {
+                available: free,
+                directory,
+                edit,
+                target,
+                format,
+                mode: mode.clone(),
+                metadata: tags,
+                replacement: replacement.clone(),
+                estimate,
+            });
+            free -= estimate.output;
+        }
+        Ok(jobs)
     }
-    Ok(jobs)
 }
 
 #[cfg(test)]
