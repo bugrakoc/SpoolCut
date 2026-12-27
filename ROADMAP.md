@@ -1299,6 +1299,24 @@ See the [rc.3 Linux checks and remaining qualification](docs/1.0.0-rc.3-QUALIFIC
   FFmpeg/FFprobe, mpv, VLC, GStreamer, Windows Media Player and independent
   editors where available. Record unverified combinations separately.
 
+### 1.0.0-rc.4 — Responsive Export settings
+
+- [ ] Keep controls visible and interactive while checks run. Update container
+  choices immediately from known compatibility rules. Show any pending check
+  inline and gate export and queue submission until current settings pass.
+  Preserve PCM, explicit AAC stream copy, retiming and replacement workflows.
+- [ ] Cache FFmpeg capabilities per tool for the session. Reuse compatible
+  source inspection results across option changes and preflight, invalidating
+  them when source identity or required inspection data changes. Keep final
+  source integrity and export validation checks.
+- [ ] Validate metadata locally and rerun only affected checks. Coalesce rapid
+  edits into one background preflight for the latest settings and discard
+  stale results, including failures.
+- [ ] Verify on long, multi-source timelines on Windows and Linux. Switch
+  audio modes and containers rapidly and edit metadata. Confirm no dialog
+  resets, redundant source scans or repeated muxer queries. Verify changed
+  sources and incompatible settings still block submission.
+
 ### Broader qualification
 
 - [ ] Expand community hardware, graphics driver and real-footage coverage;
