@@ -41,7 +41,6 @@ def exercise(root, binaries, desktop):
         try:
             window = desktop.locate(editor)
             time.sleep(3)
-            desktop.select_clip(window)
             user = desktop.user
             scale = user.GetDpiForWindow(window) / 96
             rect = w.RECT()
@@ -50,13 +49,13 @@ def exercise(root, binaries, desktop):
             print("Client", width, height, scale, flush=True)
 
             def click(x, y):
-                assert user.GetForegroundWindow() == window
                 point = w.POINT(round(x * scale), round(y * scale))
-                assert user.ClientToScreen(window, c.byref(point))
-                assert user.SetCursorPos(point.x, point.y)
-                time.sleep(0.2)
-                user.mouse_event(2, 0, 0, 0, 0)
-                user.mouse_event(4, 0, 0, 0, 0)
+                # Address the editor client directly. A hosted desktop
+                # can deny foreground activation after mounting the VHD.
+                coords = point.x | (point.y << 16)
+                for message, buttons in [(0x0200, 0), (0x0201, 1), (0x0202, 0)]:
+                    assert user.PostMessageW(window, message, buttons, coords)
+                    time.sleep(0.15)
                 time.sleep(0.4)
 
             def export():
@@ -79,7 +78,7 @@ def exercise(root, binaries, desktop):
             marker.unlink()
             time.sleep(1)
             click(50, 200)  # Dismiss the completed queue report.
-            desktop.select_clip(window)
+            click(160, height - 96)
             export()
             marker.unlink()
             wait_for(lambda: list(root.glob("SpoolCut-export.*")), 30)
