@@ -419,7 +419,10 @@ fn publish(staged: &Path, target: &Path) -> Result<()> {
             .chain([0])
             .collect::<Vec<_>>()
     };
-    let from = path(staged);
+    // The CLI can create its staging directory under an ordinary Win32 path
+    // longer than MAX_PATH. MoveFileExW needs the verbatim spelling too.
+    let source = process::resolved_path(staged).map_err(|error| error.to_string())?;
+    let from = path(&source);
     let to = path(&destination);
     // Both buffers are NUL-terminated and remain alive for the call. No replace or cross-volume flags.
     // SAFETY: Both pointers refer to live NUL-terminated UTF-16 buffers.
