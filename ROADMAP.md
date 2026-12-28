@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.5.** Qualify the isolated exporter on packaged
-Linux and Windows builds. The [changelog](CHANGELOG.md) covers previous releases.
+**In progress — 0.13.5.** Fix Windows worker crash recovery (W1) and
+finish cross-platform qualification. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -69,24 +69,70 @@ all user-facing capabilities in each release.
 
 [Queue and storage checks](docs/BUILD.md#0134-development-checks)
 
-### 0.13.5 — Cross-platform qualification
+### 0.13.5 — Worker crash recovery and cross-platform qualification
 
-- [ ] Test packaged Linux AppImage and Windows 11 portable ZIP builds
-  with bundled worker and matching native libraries. Exercise both entry
-  points, protocol mismatch, crashes, cancellation, disk exhaustion,
-  cleanup, destination races and verification failures.
-- [ ] Compare packet hashes, timestamps, decoded audio samples, sync,
-  duration and metadata against the plan and rc.4. Measure peak disk use,
-  I/O, memory and elapsed time on large projects and legacy hardware.
-  Demonstrate a video copy export with space for one output plus overhead
-  but insufficient space for the old intermediate segments.
+**VM baseline, 28 December 2026.** Both VMs tested the 0.13.4 packages
+from [6053578](https://github.com/bugrakoc/SpoolCut/commit/6053578b8346f741d688b27468c052e2f93e88ad).
+Accept Fedora 45 results within the extracted AppImage configuration.
+Hold Windows 11 portable ZIP sign-off pending W1. Keep this milestone open.
+
+- [x] Both packaged entry points passed the tested media integrity,
+  protocol rejection, cancellation, destination race and verification
+  failure checks. Both VMs completed video copy with room for one output
+  plus overhead but insufficient space for intermediate segments.
+- [x] Linux passed mid-write disk exhaustion and cleanup. The full DJI MKV
+  retained all 12,678 selected video and 23,771 selected AAC packets.
+  Decoded audio matched the source interval byte for byte. Windows
+  preserved all 10,500 video packets and timestamps in a 4.015 GB MP4
+  with 5.674 GB free. These were different workloads.
+
+#### W1 — Windows worker death during verification
+
+Killing only the worker while a delayed FFprobe verified staged packet
+hashes left both command entry points waiting about 48 seconds. Both
+eventually rejected publication and cleaned up. The interactive editor
+passed a separate write-phase crash test. The cause remains unconfirmed.
+
+- [ ] Reproduce W1 and audit handle inheritance and Job Object lifetime in
+  `src/export/worker.rs`. Detect worker exit independently of pipe closure,
+  terminate surviving descendants on failure and drain buffered protocol
+  messages on normal exit. Preserve completion and exit-status checks.
+- [ ] Add an automated blocked-probe regression for the CLI and desktop
+  command mode. Kill only the worker during verification. Require failure
+  within five seconds with no publication, staging residue or surviving
+  descendant. Repeat in the interactive editor and confirm the project
+  remains usable and a subsequent export succeeds.
+
+#### Corrected packages and comparison
+
+- [ ] Build a fresh 0.13.5 AppImage and portable ZIP from the same revision.
+  Record revisions and checksums. Rerun worker lifecycle and affected
+  export tests on both packages, including cancellation, parent death,
+  malformed or trailing messages, verification failure and publication races.
+- [ ] Verify direct AppImage startup through FUSE. On a disposable Windows
+  volume, consume remaining space after staging starts and confirm clean
+  failure without publication or residue.
+- [ ] Compare corrected packages with 1.0.0-rc.4 and the export plan on
+  identical inputs and cuts. Check ordered packet hashes, PTS/DTS, tail
+  duration, decoded audio samples, sync, metadata and chapter rules.
+  Record container rounding and investigate unexplained differences.
+- [ ] On the i7-2630QM development laptop, run both builds on the same
+  full DJI 4K video-only and copied-AAC projects, a large multi-source
+  timeline with repeated cuts, irregular retimed HEVC, default 24-bit PCM
+  and audio-only exports. Aim for three runs per workload per build.
+  Record elapsed time, peak disk use, I/O and process-tree memory. Check
+  audio scratch use and absence of video staging for audio-only jobs.
 
 ### 0.13.6 — Exporter rollout
 
-- [ ] Resolve qualification findings and require parity across supported
-  modes before retiring segmented video staging. Confirm that video
-  exports need no second video-sized working copy. Publish measured
-  results, remaining audio storage requirements and updated documentation.
+- [ ] Resolve remaining findings and establish parity across supported
+  modes before retiring segmented video staging. Remove obsolete code
+  and unused dependencies only after parity is established.
+- [ ] Confirm video exports need no second video-sized working copy.
+  Publish comparative measurements, remaining audio scratch requirements
+  and updated documentation.
+- [ ] Run final packaged regressions on both platforms before acceptance
+  and integration into `dev/1.0` for 1.0.0-rc.5.
 
 ## 1.0 qualification
 
