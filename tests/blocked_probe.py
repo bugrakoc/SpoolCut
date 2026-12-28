@@ -85,8 +85,14 @@ if __name__ == "__main__":
                    REAL_PROBE=str(probe) if probe.exists() else shutil.which("ffprobe"))
         if not windows and probe.exists():
             env["LD_LIBRARY_PATH"] = str(binaries.parent / "lib")
+        baseline = sys.argv[2:] == ["--baseline"]
         for name in apps:
-            for scenario in ("worker", "verification", "race", "parent"):
+            for scenario in (("worker",) if baseline else ("worker", "verification", "race", "parent")):
                 case = root / name / scenario
                 case.mkdir(parents=True)
-                check(case, binaries / name, env | {"MARKER": str(case / "blocked")}, scenario)
+                try:
+                    check(case, binaries / name, env | {"MARKER": str(case / "blocked")}, scenario)
+                except subprocess.TimeoutExpired as error:
+                    if not baseline or error.timeout != 5:
+                        raise
+                    print(name, "baseline exceeded five seconds", flush=True)

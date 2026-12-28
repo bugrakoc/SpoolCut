@@ -70,6 +70,22 @@ on observed exit or early return. Unix targets the worker process group.
 Buffered completion still requires EOF without trailing data and a
 successful exit. A separate two-second drain deadline bounds stuck pipes.
 
+For an existing build, dispatch the Rust workflow with
+`windows_package_run` set to its successful run ID. This selects a
+separate hosted Windows qualification job. It verifies archive checksums,
+compares recovery with 0.13.4, tests protocol failures and a retry in the
+interactive editor, and compares identical cuts with 1.0.0-rc.4. The two
+reference artifact IDs are pinned in the workflow and require unexpired
+artifacts. The space test creates a 128 MiB VHDX under the runner temp
+directory, suspends the worker after the staged file appears, reserves
+the remaining space on that volume and resumes the worker. Leave the
+input empty for normal Linux and Windows builds.
+
+For the same fixture comparison locally, pass both extracted bin
+directories to `tests/package_parity.py` in reference, candidate order.
+Use `tests/package_protocol.py` with the candidate bin directory to check
+malformed and trailing responses through both entry points.
+
 ### 0.13.4 development checks
 
 Desktop preflight and the worker use the same writer selection and size

@@ -8,12 +8,18 @@ on:
     branches: [main]
     paths: ['src/**', 'desktop/**', 'cli/**', 'worker/**', 'tests/**', 'scripts/**', 'packaging/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/rust.yml', 'README.md', 'docs/BUILD.md', 'docs/PACKAGING.md']
   workflow_dispatch:
+    inputs:
+      windows_package_run:
+        description: 'Optional run ID for Windows qualification of an existing ZIP instead of rebuilding'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   linux:
+    if: inputs.windows_package_run == ''
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 55
@@ -149,6 +155,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: inputs.windows_package_run == ''
     runs-on: windows-2025
     timeout-minutes: 70
     env:
@@ -325,6 +332,57 @@ jobs:
           path: dist/*.tar.zst*
           compression-level: 0
           if-no-files-found: error
+
+  qualify_windows:
+    if: inputs.windows_package_run != ''
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch portable packages from this repository
+        id: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.windows_package_run }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:PACKAGE_RUN -notmatch '^[0-9]+$') { throw 'Expected a run ID' }
+          $runs = @{candidate=$env:PACKAGE_RUN; baseline='52315438489'; reference='52158549196'}
+          foreach ($name in $runs.Keys) {
+            $id = $runs[$name]
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$id" | ConvertFrom-Json
+            if ($run.event -ne 'workflow_dispatch' -or $run.path -ne '.github/workflows/rust.yml' -or
+                $run.head_branch -notin @('dev/0.13','dev/1.0') -or $run.conclusion -ne 'success') {
+              throw 'Expected a successful development package workflow'
+            }
+            Write-Host "$name $id $($run.head_sha)"
+            gh run download $id -p '*-Windows-x86_64' -D "packages/$name"
+            $zip = Get-ChildItem "packages/$name" -Recurse -Filter '*.zip'
+            if ($zip.Count -ne 1 -or (Get-FileHash $zip.FullName).Hash -ne
+                (Get-Content "$($zip.FullName).sha256").Split(' ')[0]) { throw 'Bad ZIP checksum' }
+            Expand-Archive $zip.FullName $name
+          }
+          python -m pip install psutil
+      - name: Compare baseline and candidate worker recovery
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python tests/blocked_probe.py baseline/SpoolCut/bin --baseline
+          python tests/blocked_probe.py candidate/SpoolCut/bin
+          python tests/package_protocol.py candidate/SpoolCut/bin
+      - name: Exhaust the disposable volume during a write
+        if: "!cancelled() && steps.packages.outcome == 'success'"
+        run: ./tests/windows-volume.ps1
+      - name: Compare identical exports with rc.4
+        if: "!cancelled() && steps.packages.outcome == 'success'"
+        run: python tests/package_parity.py reference/SpoolCut/bin candidate/SpoolCut/bin
+      - name: Recover and retry in the same interactive editor
+        if: "!cancelled() && steps.packages.outcome == 'success'"
+        run: python tests/windows_recovery.py candidate/SpoolCut/bin
 
   # One-time maintainer-approved stable publication. Never publish RCs or
   # unrelated pushes; this job runs only for the explicit 0.12.0 merge.
