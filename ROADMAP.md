@@ -1,7 +1,9 @@
 # SpoolCut roadmap
 
-**In progress — 0.13.5.** Complete the remaining camera qualification.
-See the [0.13.5 evidence](docs/0.13.5-QUALIFICATION.md). The [changelog](CHANGELOG.md) covers previous releases.
+**In progress — 0.13.5.** W1 passed on the hosted Windows runner.
+Resume with the full DJI comparison and Windows 11 VM retest on
+`dev/0.13`. See the [0.13.5 evidence](docs/0.13.5-QUALIFICATION.md).
+The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -71,10 +73,18 @@ all user-facing capabilities in each release.
 
 ### 0.13.5 — Worker crash recovery and cross-platform qualification
 
+**Handoff.** The Linux and Windows builds passed at
+[`56f8847`](https://github.com/bugrakoc/SpoolCut/actions/runs/52369624091).
+The [qualification report](docs/0.13.5-QUALIFICATION.md) records checksums
+and measurements for the earlier [`d2ab88e` package pair](https://github.com/bugrakoc/SpoolCut/actions/runs/52339378075).
+The intervening commits updated tests, workflow and documentation.
+Use the measured pair for the remaining checks. If using newer packages,
+record their revision and checksums alongside the results.
+
 **VM baseline, 28 December 2026.** Both VMs tested the 0.13.4 packages
 from [6053578](https://github.com/bugrakoc/SpoolCut/commit/6053578b8346f741d688b27468c052e2f93e88ad).
 Accept Fedora 45 results within the extracted AppImage configuration.
-Hold Windows 11 portable ZIP sign-off pending W1. Keep this milestone open.
+Hold Windows 11 portable ZIP sign-off pending the VM retest below.
 
 - [x] Both packaged entry points passed the tested media integrity,
   protocol rejection, cancellation, destination race and verification
@@ -106,6 +116,17 @@ The original VM handle responsible remains unconfirmed.
   descendant. Repeat in the interactive editor and confirm the project
   remains usable and a subsequent export succeeds.
 
+The [Windows Server 2025 qualification run](https://github.com/bugrakoc/SpoolCut/actions/runs/52369101666)
+reproduced the five-second timeout on 0.13.4. The corrected ZIP took
+31 ms for the CLI, 94 ms for desktop command mode and 47 ms for
+interactive cleanup. The same editor published the retry.
+
+- [ ] Repeat W1 with the corrected ZIP on the original Windows 11 VM.
+  Run `python tests/blocked_probe.py <portable-bin-directory>` for both
+  command entry points. Repeat the worker-only kill during staged hash
+  verification in the editor and confirm a successful retry. Record the
+  timings and cleanup results before Windows 11 sign-off.
+
 #### Corrected packages and comparison
 
 - [x] Build a fresh 0.13.5 AppImage and portable ZIP from the same revision.
@@ -119,14 +140,19 @@ The original VM handle responsible remains unconfirmed.
   identical inputs and cuts. Check ordered packet hashes, PTS/DTS, tail
   duration, decoded audio samples, sync, metadata and chapter rules.
   Record container rounding and investigate unexplained differences.
-- [ ] On the i7-2630QM development laptop, run both builds on the same
-  full DJI 4K video-only and copied-AAC projects, a large multi-source
-  timeline with repeated cuts, irregular retimed HEVC, default 24-bit PCM
-  and audio-only exports. Aim for three runs per workload per build.
-  Record elapsed time, peak disk use, I/O and process-tree memory. Check
-  audio scratch use and absence of video staging for audio-only jobs.
-  Three runs per package are recorded for the available workloads.
-  The local DJI file has 124 pictures. Full-length testing remains open.
+- [x] On the i7-2630QM laptop, run three exports per build for the
+  72-cut multi-source timeline, irregular retimed HEVC, default 24-bit
+  PCM and audio-only WAV. Record elapsed time, peak disk use, I/O and
+  process-tree memory. Check audio scratch and confirm that audio-only
+  exports create no video staging.
+- [ ] Obtain the full DJI 4K source and matching projects from the
+  maintainer. The laptop has only the 124-picture clip used for the
+  preliminary measurements. Run the full video-only and copied-AAC
+  projects three times each on 0.13.5 and the [rc.4 reference](https://github.com/bugrakoc/SpoolCut/actions/runs/52158549196).
+  Use identical cuts and record the same measurements. Check the copied
+  AAC MKV against the VM baseline of 12,678 video and 23,771 AAC packets,
+  including ordered hashes, timing and decoded audio. Update the report
+  before accepting 0.13.5.
 
 ### 0.13.6 — Exporter rollout
 
