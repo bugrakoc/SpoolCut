@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**In progress — 0.13.5.** Fix Windows worker crash recovery (W1) and
-finish cross-platform qualification. The [changelog](CHANGELOG.md) covers previous releases.
+**In progress — 0.13.5.** Complete the remaining camera qualification.
+See the [0.13.5 evidence](docs/0.13.5-QUALIFICATION.md). The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -91,13 +91,16 @@ Hold Windows 11 portable ZIP sign-off pending W1. Keep this milestone open.
 Killing only the worker while a delayed FFprobe verified staged packet
 hashes left both command entry points waiting about 48 seconds. Both
 eventually rejected publication and cleaned up. The interactive editor
-passed a separate write-phase crash test. The cause remains unconfirmed.
+passed a separate write-phase crash test. Both 0.13.4 command entry
+points also exceeded five seconds on the hosted runner. The supervisor
+waited for pipe EOF before checking exit.
+The original VM handle responsible remains unconfirmed.
 
-- [ ] Reproduce W1 and audit handle inheritance and Job Object lifetime in
+- [x] Reproduce W1 and audit handle inheritance and Job Object lifetime in
   `src/export/worker.rs`. Detect worker exit independently of pipe closure,
   terminate surviving descendants on failure and drain buffered protocol
   messages on normal exit. Preserve completion and exit-status checks.
-- [ ] Add an automated blocked-probe regression for the CLI and desktop
+- [x] Add an automated blocked-probe regression for the CLI and desktop
   command mode. Kill only the worker during verification. Require failure
   within five seconds with no publication, staging residue or surviving
   descendant. Repeat in the interactive editor and confirm the project
@@ -105,14 +108,14 @@ passed a separate write-phase crash test. The cause remains unconfirmed.
 
 #### Corrected packages and comparison
 
-- [ ] Build a fresh 0.13.5 AppImage and portable ZIP from the same revision.
+- [x] Build a fresh 0.13.5 AppImage and portable ZIP from the same revision.
   Record revisions and checksums. Rerun worker lifecycle and affected
   export tests on both packages, including cancellation, parent death,
   malformed or trailing messages, verification failure and publication races.
-- [ ] Verify direct AppImage startup through FUSE. On a disposable Windows
+- [x] Verify direct AppImage startup through FUSE. On a disposable Windows
   volume, consume remaining space after staging starts and confirm clean
   failure without publication or residue.
-- [ ] Compare corrected packages with 1.0.0-rc.4 and the export plan on
+- [x] Compare corrected packages with 1.0.0-rc.4 and the export plan on
   identical inputs and cuts. Check ordered packet hashes, PTS/DTS, tail
   duration, decoded audio samples, sync, metadata and chapter rules.
   Record container rounding and investigate unexplained differences.
@@ -122,6 +125,8 @@ passed a separate write-phase crash test. The cause remains unconfirmed.
   and audio-only exports. Aim for three runs per workload per build.
   Record elapsed time, peak disk use, I/O and process-tree memory. Check
   audio scratch use and absence of video staging for audio-only jobs.
+  Three runs per package are recorded for the available workloads.
+  The local DJI file has 124 pictures. Full-length testing remains open.
 
 ### 0.13.6 — Exporter rollout
 
