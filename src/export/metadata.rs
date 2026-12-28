@@ -101,11 +101,15 @@ impl Annotations {
             .iter()
             .map(|(_, v)| v.len() as u64 + 128)
             .sum::<u64>()
-            + self
-                .chapters
-                .iter()
-                .map(|(_, _, v)| 2 * v.len() as u64 + 256)
-                .sum::<u64>()
+            + self.chapter_overhead()
+    }
+
+    /// Only segmented joins need a separate chapter input file.
+    pub(super) fn chapter_overhead(&self) -> u64 {
+        self.chapters
+            .iter()
+            .map(|(_, _, v)| 2 * v.len() as u64 + 256)
+            .sum::<u64>()
     }
 
     /// Keep arbitrary marker text out of the concat manifest. Use a separate

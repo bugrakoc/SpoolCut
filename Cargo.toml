@@ -4,7 +4,7 @@ members = ["desktop", "cli", "worker"]
 default-members = [".", "desktop", "cli", "worker"]
 
 [workspace.package]
-version = "0.13.3"
+version = "0.13.4"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"

@@ -481,7 +481,7 @@ mod tests {
             let edit = audio_edit(scratch.path().join(format!("{codec}.mov")), codec, &cancel);
             let mut plan =
                 plan::prepare_mode(&edit, false, &cancel, &super::super::Mode::Audio).unwrap();
-            let peak = super::super::space::estimate(&plan, format, 0, false)
+            let peak = super::super::space::estimate(&plan, format, &Default::default())
                 .unwrap()
                 .peak();
             for index in plan.sources.values_mut() {
@@ -489,7 +489,8 @@ mod tests {
                     packet.size = "100000000".into();
                 }
             }
-            let estimate = super::super::space::estimate(&plan, format, 0, false).unwrap();
+            let estimate =
+                super::super::space::estimate(&plan, format, &Default::default()).unwrap();
             assert_eq!(estimate.peak(), peak);
             assert!(estimate.check(peak).is_ok());
             assert!(estimate.check(peak - 1).is_err());
@@ -506,16 +507,51 @@ mod tests {
         let mut plan =
             plan::prepare_mode(&edit, false, &cancel, &super::super::Mode::Copy).unwrap();
         let estimate = |plan: &plan::Plan| {
-            super::super::space::estimate(plan, Container::QuickTime, 0, true).unwrap()
+            super::super::space::estimate(plan, Container::QuickTime, &Default::default()).unwrap()
         };
         let before = estimate(&plan);
         let clip = &plan.clips[0];
         let source = plan.sources.get_mut(&clip.clip.source).unwrap();
         let packet = &mut source.audio_packets[clip.audio.start];
-        packet.size = (packet.bytes().unwrap() + 3072).to_string();
+        packet.size = (packet.bytes().unwrap() + before.output as usize).to_string();
         let after = estimate(&plan);
         assert_eq!(after.output, before.output);
-        assert_eq!(after.temporary, before.temporary + 3072);
+        assert!(after.peak() > before.peak());
+    }
+
+    /// A short WAV selection needs a full source decode before muxing.
+    /// Tags only enlarge the later, smaller phase. Encoding instead holds
+    /// the raw timeline and one filtered clip until that clip is appended.
+    #[test]
+    fn rendered_audio_uses_concurrent_files() {
+        use crate::export::{Mode, space};
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut edit = audio_edit(dir.path().join("aac.mp4"), "aac", &cancel);
+        let native = plan::prepare_mode(&edit, false, &cancel, &Mode::WAV).unwrap();
+        let track = native.track.as_ref().unwrap();
+        let mut size = space::estimate(&native, Container::Wav, &Default::default()).unwrap();
+        assert_eq!(size.peak() as u128, track.render_peak + 65536);
+        let peak = size.peak();
+        size.retag(0, 150).unwrap();
+        assert_eq!(size.peak(), peak);
+        let mut repeated = edit.sequence.clips[0].clone();
+        repeated.id = 2;
+        edit.sequence.clips.push(repeated);
+        let encoded = plan::prepare_mode(
+            &edit,
+            false,
+            &cancel,
+            &Mode::Encode {
+                preserve_pitch: false,
+            },
+        )
+        .unwrap();
+        let track = encoded.track.as_ref().unwrap();
+        let raw = track.samples as u64 * track.channels as u64 * 3;
+        assert_eq!(track.render_peak, (raw + raw / 2) as u128);
+        let size = space::estimate(&encoded, Container::QuickTime, &Default::default()).unwrap();
+        assert_eq!(size.temporary, raw + 65536);
     }
 
     /// Alternate two physical files for 100 joins. Audio-only evidence

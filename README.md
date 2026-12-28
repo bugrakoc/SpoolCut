@@ -12,7 +12,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This guide describes 0.13.3 development based on 1.0.0-rc.4.
+This guide describes 0.13.4 development based on 1.0.0-rc.4.
 The stable download has different audio defaults and export controls.
 See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
 for that build.
@@ -170,10 +170,17 @@ The worker can stream video into one staged MP4, MOV or MKV, including
 fixed-rate retiming, supported variable timing and MKV chapters. The same
 audio and codec compatibility checks apply. Native timelines without
 complete decode timestamps may still require temporary segments.
-PCM workflows use additional audio files. Space checks still reserve
-segment space conservatively for direct exports.
-Free space can change. SpoolCut rechecks each job and never
-replaces an existing output.
+**Output** estimates the file you keep. **Peak** estimates the space
+needed while that file is being made. The staged file becomes the output,
+so streaming jobs count video once. Peak includes the audio files in use
+at the same time, plus segments when the older export path needs them.
+
+SpoolCut checks queue order separately on each destination filesystem.
+Earlier files keep their output space and release their scratch space.
+**Export** runs ahead of waiting jobs, while **Add to queue** runs after
+them. If only one order fits, only that action is available. Editing a
+pending job checks it in place. Free space can change, so the worker
+checks again before writing media and never replaces an existing output.
 
 - **Timeline** writes one file. **Each clip** writes the edited intervals in
   order. **Each chapter** includes the opening interval from zero and starts

@@ -1,18 +1,40 @@
 //! Peak storage on the destination filesystem. Publication links or moves
-//! the staged join, and the tail retry removes its predecessor first.
+//! the staged output, and a tail retry removes its predecessor first.
 use super::*;
 
 /// Approximate byte counts. Actual muxer overhead varies with interleaving.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Estimate {
+    /// Retained file including container overhead.
     pub output: u64,
+    /// Additional space above the output size at the busiest phase.
     pub temporary: u64,
+    // Keep separate phase costs so editing tags needs no packet scan.
+    preparation: u64,
+    mux_extra: u64,
+    pub(super) direct: bool,
 }
 
 impl Estimate {
     /// Joint peak for the staged output and its working files.
     pub fn peak(self) -> u64 {
         self.output.saturating_add(self.temporary)
+    }
+
+    /// Text tags change the output header but never the raw audio render.
+    pub(super) fn retag(&mut self, old: u64, new: u64) -> Result<()> {
+        self.output = self
+            .output
+            .checked_sub(old)
+            .and_then(|n| n.checked_add(new))
+            .ok_or("Export size overflow")?;
+        self.temporary = self
+            .mux_extra
+            .max(self.preparation.saturating_sub(self.output));
+        self.output
+            .checked_add(self.temporary)
+            .ok_or("Export size overflow")?;
+        Ok(())
     }
 
     pub(super) fn check(self, available: u64) -> Result<()> {
@@ -26,24 +48,25 @@ impl Estimate {
     }
 }
 
-/// Budget ISO sample tables/fragments, container indexes and per-file headers.
-/// Audio-only jobs never stage video. Extracted PCM files coexist with
-/// segments, and encoded audio can require a full clip beside the raw track.
+/// Model the worker's file lifetimes. The same decision selects the writer
+/// at execution so a fallback cannot silently consume unbudgeted segments.
 pub(super) fn estimate(
     plan: &Plan,
     format: Container,
-    extra: u64,
-    direct: bool,
+    annotations: &metadata::Annotations,
 ) -> Result<Estimate> {
-    // A small fixed header plus per-packet tables is closer for short
-    // individual files. Keep conservative scratch space for filesystem blocks.
-    let mut output = 4096u128 + extra as u128;
-    let mut temporary = 65536u128 + extra as u128;
-    // write_pcm verifies complete packets before trimming either edge.
-    // The direct writer removes each slice before extracting the next.
-    // Segmented export retains all slices alongside its muxed segments.
-    let mut extraction = 0;
+    let direct = direct::eligible(plan);
     let overhead = if format.is_matroska() { 24 } else { 40 };
+    let mut output = 4096u128;
+    let mut retained = 0;
+    let mut preparation = 0;
+    let mut streaming_peak = 0;
+    if let Some(track) = &plan.track {
+        let samples = track.samples as u128;
+        retained = samples * track.channels as u128 * 3;
+        preparation = track.render_peak;
+        output += retained + overhead * samples.div_ceil(1024);
+    }
     for clip in &plan.clips {
         if plan.mode.native() && plan.mode.audio_only() {
             break;
@@ -54,55 +77,54 @@ pub(super) fn estimate(
                 .iter()
                 .try_fold(0u128, |sum, p| Ok::<_, String>(sum + p.bytes()? as u128))
         };
+        let before = output;
+        let mut segment = 65536; // segment header, allocation and manifest entry
         if !plan.mode.audio_only() {
             let video = bytes(&index.video_packets[clip.video.clone()])?;
-            temporary += video + 48 * clip.video.len() as u128;
+            segment += video + 48 * clip.video.len() as u128;
             output += video + overhead * clip.video.len() as u128;
         }
-        let audio = if let Some(pcm) = &clip.pcm {
+        let packets = bytes(&index.audio_packets[clip.audio.clone()])?;
+        let (audio, count) = if let Some(pcm) = &clip.pcm {
             let size = pcm.count as u128 * index.pcm_block as u128;
-            let packets = bytes(&index.audio_packets[clip.audio.clone()])?;
+            // write_pcm verifies complete packets before trimming. The packet
+            // file disappears before muxing this cut. Only legacy joins keep
+            // every trimmed slice until the final concatenation.
             if direct {
-                extraction = extraction.max(packets + size);
+                streaming_peak = streaming_peak.max(before + packets + size);
             } else {
-                extraction = extraction.max(packets);
-                temporary += size;
+                retained += size;
+                preparation = preparation.max(retained + packets);
             }
-            size
+            (size, (pcm.count as u128).div_ceil(1024))
         } else {
-            bytes(&index.audio_packets[clip.audio.clone()])?
+            (packets, clip.audio.len() as u128)
         };
+        output += audio + overhead * count;
         if !direct {
-            temporary += 65536 + audio + 48 * clip.audio.len() as u128;
+            retained += segment + audio + 48 * count;
+        } else if clip.pcm.is_some() {
+            streaming_peak = streaming_peak.max(output + audio);
         }
-        output += audio + overhead * clip.audio.len() as u128;
     }
-    temporary += extraction;
-    if let Some(track) = &plan.track {
-        let raw = track.samples as u128 * track.channels as u128 * 3;
-        output += raw + overhead * (track.samples as u128).div_ceil(1024);
-        if plan.mode.native() {
-            temporary += plan
-                .sources
-                .values()
-                .map(|s| s.audio_packets.len() as u128 * 1024 * track.channels as u128 * 3)
-                .max()
-                .unwrap_or_default();
-        }
-        temporary += raw
-            * if matches!(plan.mode, Mode::Encode { .. }) {
-                2
-            } else {
-                1
-            };
-    }
-    if output + temporary > u64::MAX as u128 {
-        return Err("Export size overflow".into());
-    }
-    Ok(Estimate {
-        output: output as u64,
-        temporary: temporary as u64,
-    })
+    // The direct writer includes tags and chapters in its own header.
+    // A segmented join reads a separate ffmetadata file for chapters.
+    let scratch = if direct {
+        streaming_peak.saturating_sub(output)
+    } else {
+        annotations.chapter_overhead() as u128
+    };
+    let narrow = |n: u128| u64::try_from(n).map_err(|_| "Export size overflow");
+    // Allow for block rounding and private staging directories in both phases.
+    let mut estimate = Estimate {
+        output: narrow(output)?,
+        preparation: narrow(preparation + 65536)?,
+        mux_extra: narrow(retained + scratch + 65536)?,
+        direct,
+        ..Default::default()
+    };
+    estimate.retag(0, annotations.overhead())?;
+    Ok(estimate)
 }
 
 /// Use blocks available to the current user, excluding reserved blocks.

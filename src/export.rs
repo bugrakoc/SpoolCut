@@ -152,8 +152,8 @@ pub fn stage_job<W: VideoWriter>(
         .map_err(|error| error.to_string())?;
     let parent = process::resolved_path(stage.path()).map_err(|error| error.to_string())?;
     let annotations = metadata.prepare(edit, format, &plan)?;
-    let direct = direct::eligible(&plan);
-    let estimate = space::estimate(&plan, format, annotations.overhead(), direct)?;
+    let estimate = space::estimate(&plan, format, &annotations)?;
+    let direct = estimate.direct;
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
     let mut pcm_hash = Sha256::new();
@@ -288,7 +288,7 @@ pub fn stage_job<W: VideoWriter>(
         0
     };
     let report = format!(
-        "Published {}\n{} · {} clips · {} FPS · {} s\nEstimated {} bytes · verified file {} bytes\nVideo — {video}\nAudio — {audio}\nDeclaration promotion — {}\nVerified chapter count for requested markers — {chapters}\nTitle — {}\nAuthor — {}\nDescription — {}\nStaged media verified before publication. No playback or perceptual quality test.\n",
+        "Published {}\n{} · {} clips · {} FPS · {} s\nEstimated {} bytes · verified file {} bytes\nEstimated peak {} bytes on destination filesystem\nVideo — {video}\nAudio — {audio}\nDeclaration promotion — {}\nVerified chapter count for requested markers — {chapters}\nTitle — {}\nAuthor — {}\nDescription — {}\nStaged media verified before publication. No playback or perceptual quality test.\n",
         target.display(),
         format.label(),
         plan.clips.len(),
@@ -296,6 +296,7 @@ pub fn stage_job<W: VideoWriter>(
         plan.exact_duration,
         estimate.output,
         size,
+        estimate.peak(),
         plan.promotion()
             .map_or_else(|| "none".into(), |v| v.to_string()),
         metadata.title,

@@ -59,6 +59,8 @@ pub(crate) struct Track {
     pub(super) rate: i64,
     pub(super) channels: usize,
     pub(super) samples: i64,
+    /// Maximum bytes in track.raw and its concurrent decoder or filter output.
+    pub(super) render_peak: u128,
     digest: Vec<u8>,
 }
 
@@ -85,6 +87,20 @@ fn parameters(stream: &media::Stream) -> Result<(i64, usize)> {
 }
 
 impl Track {
+    /// Share the renderer's rounded edit boundaries with storage preflight.
+    /// The final endpoint uses the exact timeline duration.
+    fn encoded_end(&self, clip: &PlannedClip, last: bool) -> Result<i64> {
+        if last {
+            Ok(self.samples)
+        } else {
+            media::sample_at(
+                Time::new(1, MICROS).unwrap(),
+                clip.start + clip.duration,
+                self.rate,
+            )
+        }
+    }
+
     pub(super) fn input(&self, cmd: &mut Command) {
         cmd.args([
             "-protocol_whitelist",
@@ -175,6 +191,7 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
         rate: 48000,
         channels: 2,
         samples: 0,
+        render_peak: 0,
         digest: vec![],
     };
     match &plan.mode {
@@ -205,7 +222,7 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     preserve_pitch: true
                 }
             );
-            let mut checked = HashSet::new();
+            let mut decoded = std::collections::HashMap::new();
             for (i, clip) in plan.clips.iter().enumerate() {
                 let source = &plan.sources[&clip.clip.source];
                 let stream = source
@@ -219,9 +236,12 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     if stream.codec_name.as_deref() != Some("aac") || clip.speed != Time::ONE {
                         return Err("PCM conversion requires native-speed AAC. Use Audio only lossless copy for PCM.".into());
                     }
-                    if checked.insert(&clip.clip.source) {
-                        native::coverage(source)
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        decoded.entry(&clip.clip.source)
+                    {
+                        let (_, samples) = native::coverage(source)
                             .map_err(|e| format!("{} clip {}: {e}", clip.clip.source, i + 1))?;
+                        slot.insert(samples);
                     }
                     track.rate = rate;
                 } else if !preserve_pitch {
@@ -235,6 +255,10 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                         .exact_end
                         .scaled(rate)
                         .ok_or("Audio duration overflow")?;
+                    // Switching sources deletes the previous decode. Only the
+                    // rendered prefix exists alongside this complete source.
+                    let samples = track.samples as u128 + decoded[&clip.clip.source] as u128;
+                    track.render_peak = track.render_peak.max(samples * channels as u128 * 3);
                     continue;
                 }
                 // Stream copy can represent a gap at an AAC join. A
@@ -291,6 +315,18 @@ pub(crate) fn specification(plan: &Plan, cancel: &AtomicBool) -> Result<Option<T
                     .exact_duration
                     .scaled(track.rate)
                     .ok_or("Audio duration overflow")?;
+                let mut previous = 0;
+                for (i, clip) in plan.clips.iter().enumerate() {
+                    let end = track.encoded_end(clip, i + 1 == plan.clips.len())?;
+                    let length = end
+                        .checked_sub(previous)
+                        .filter(|n| *n >= 0)
+                        .ok_or("Invalid encoded audio length")?;
+                    // audio.raw survives until its last byte is appended.
+                    let samples = end as u128 + length as u128;
+                    track.render_peak = track.render_peak.max(samples * track.channels as u128 * 3);
+                    previous = end;
+                }
             }
         }
         Mode::Audio if plan.sources.values().any(|s| s.audio.is_none()) => {
@@ -357,15 +393,7 @@ pub(super) fn stage(
             let stop = media::sample_at(source.info.base, clip.clip.end, source.audio_rate)?;
             let mut filter = format!("atrim=start_pts={start}:end_pts={stop},asetpts=PTS-STARTPTS");
             let length = {
-                let next = if n + 1 == plan.clips.len() {
-                    track.samples
-                } else {
-                    media::sample_at(
-                        Time::new(1, MICROS).unwrap(),
-                        clip.start + clip.duration,
-                        track.rate,
-                    )?
-                };
+                let next = track.encoded_end(clip, n + 1 == plan.clips.len())?;
                 let length = next - previous;
                 previous = next;
                 let speed = clip.speed.seconds();

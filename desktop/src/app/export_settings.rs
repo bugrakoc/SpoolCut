@@ -42,6 +42,9 @@ pub(super) struct ExportSettings {
     pub metadata: Metadata,
     pub scope: Scope,
     pub checked: Option<Result<Vec<Job>>>,
+    // Appending and exporting immediately can have different space peaks.
+    append_error: Option<String>,
+    immediate_error: Option<String>,
     pub waiting: bool,
     /// Queue rows are fixed while the settings modal owns input.
     pub editing: Option<usize>,
@@ -97,6 +100,8 @@ impl ExportSettings {
             scope: Scope::Timeline,
             metadata: Metadata::default(),
             checked: None,
+            append_error: None,
+            immediate_error: None,
             waiting: false,
             editing: None,
             preferred: None,
@@ -144,9 +149,20 @@ impl ExportSettings {
 
     fn retag(&mut self, queue: &Queue) {
         if let Some(batch) = &self.prepared {
-            self.checked = Some(
-                Job::retag(batch, &self.metadata).and_then(|jobs| queue.check(jobs, self.editing)),
-            );
+            self.checked = Some(Job::retag(batch, &self.metadata).and_then(|jobs| {
+                self.append_error = queue.check(&jobs, self.editing, false).err();
+                self.immediate_error = if self.editing.is_none() {
+                    queue.check(&jobs, None, true).err()
+                } else {
+                    None
+                };
+                if let Some(error) = &self.append_error
+                    && (self.editing.is_some() || self.immediate_error.is_some())
+                {
+                    return Err(error.clone());
+                }
+                Ok(jobs)
+            }));
         }
     }
 
@@ -508,14 +524,23 @@ impl ExportSettings {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 }
                 Some(Ok(jobs)) => {
-                    ui.strong("Preflight passed · estimated sizes");
+                    if let Some(error) = &self.append_error {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            format!("Add to queue — {error}"),
+                        );
+                    }
+                    if let Some(error) = &self.immediate_error {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("Export — {error}"));
+                    }
+                    ui.strong("Estimated sizes per file");
                     for job in jobs {
                         let size = job.estimate();
                         ui.label(format!(
-                            "{} · output {} + temporary {}",
+                            "{} · output {} · peak {}",
                             job.target().display(),
                             bytes(size.output),
-                            bytes(size.temporary)
+                            bytes(size.peak())
                         ));
                     }
                 }
@@ -573,7 +598,15 @@ impl ExportSettings {
                     &[("Add to queue", true), ("Export", false)]
                 };
                 for &(label, queue) in buttons {
-                    if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                    let fits = if queue {
+                        self.append_error.is_none()
+                    } else {
+                        self.immediate_error.is_none()
+                    };
+                    if ui
+                        .add_enabled(ready && fits, egui::Button::new(label))
+                        .clicked()
+                    {
                         action = self.selected.map(|f| ExportAction::Start(f, queue));
                     }
                 }

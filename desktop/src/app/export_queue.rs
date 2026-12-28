@@ -51,28 +51,25 @@ impl Queue {
         self.open = true;
     }
 
-    /// Avoid accidental reuse of a waiting destination. Publication still
-    /// enforces filesystem alias and race safety.
+    /// Check the intended order without refreshing media on the UI thread.
+    /// Publication still enforces filesystem alias and race safety.
     pub fn check(
         &self,
-        jobs: Vec<export::Job>,
+        jobs: &[export::Job],
         editing: Option<usize>,
-    ) -> Result<Vec<export::Job>> {
-        if let Some(index) = editing
-            && (jobs.len() != 1 || index >= self.pending.len())
-        {
-            return Err("Select one pending output to edit".into());
+        immediate: bool,
+    ) -> Result<()> {
+        for (i, prior) in self.pending.iter().enumerate() {
+            if Some(i) != editing && jobs.iter().any(|job| job.same_target(prior)) {
+                return Err(format!("Already queued: {}", prior.target().display()));
+            }
         }
-        for job in &jobs {
-            job.check_waiting(
-                self.pending
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| Some(*i) != editing)
-                    .map(|(_, job)| job.as_ref()),
-            )?;
-        }
-        Ok(jobs)
+        export::Job::check_queue(
+            jobs,
+            self.pending.iter().map(Arc::as_ref),
+            editing,
+            immediate,
+        )
     }
 
     /// Commit one validated replacement in place, preserving queue order.
@@ -292,7 +289,7 @@ mod tests {
         };
         let mut queue = Queue::default();
         queue.add(prepare("a.mp4"), true);
-        assert!(queue.check(prepare("a.mp4"), None).is_err());
+        assert!(queue.check(&prepare("a.mp4"), None, false).is_err());
         queue.add(prepare("b.mp4"), true);
         queue.add(prepare("c.mp4"), true);
         // Editing may reuse its own destination, never a sibling's.
@@ -302,13 +299,10 @@ mod tests {
         assert_eq!(draft.path, original.target().to_str().unwrap());
         drop(draft);
         assert!(Arc::ptr_eq(&queue.pending[1], &original));
-        assert!(queue.check(prepare("a.mp4"), Some(1)).is_err());
-        let replacement = queue
-            .check(prepare("b.mp4"), Some(1))
-            .unwrap()
-            .pop()
-            .unwrap();
-        queue.replace(1, replacement);
+        assert!(queue.check(&prepare("a.mp4"), Some(1), false).is_err());
+        let mut replacement = prepare("b.mp4");
+        queue.check(&replacement, Some(1), false).unwrap();
+        queue.replace(1, replacement.pop().unwrap());
         assert_eq!(queue.count(), 3);
         queue.begin(queue.count());
         queue.active_percent.store(60, Ordering::Relaxed);

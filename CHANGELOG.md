@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.4 (unreleased)
+
+- Show estimated output and peak space per file. Streaming exports count
+  video once. Space checks include concurrent audio scratch, muxing
+  overhead and any required legacy segments.
+- Check the queue in execution order on each destination filesystem,
+  including immediate exports and edits to pending files. The worker
+  rechecks space for desktop and CLI exports before writing media.
+
 ## 0.13.3 (unreleased)
 
 - Stream fixed-rate and supported variable-rate edits directly into MP4,

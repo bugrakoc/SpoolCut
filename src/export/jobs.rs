@@ -61,11 +61,7 @@ impl Job {
         let mut free = first.available;
         for job in &mut jobs {
             let old = job.metadata.text_overhead()?;
-            for size in [&mut job.estimate.output, &mut job.estimate.temporary] {
-                *size = (*size - old)
-                    .checked_add(extra)
-                    .ok_or("Export size overflow")?;
-            }
+            job.estimate.retag(old, extra)?;
             job.available = free;
             job.estimate.check(free)?;
             free -= job.estimate.output;
@@ -94,25 +90,50 @@ impl Job {
     pub fn estimate(&self) -> Estimate {
         self.estimate
     }
-    /// Reserve space for completed outputs on the same volume. The available
-    /// count already accounts for earlier files in this preflight batch.
-    pub fn check_waiting<'a>(&self, waiting: impl Iterator<Item = &'a Job>) -> Result<()> {
-        let mut free = self.available;
-        for prior in waiting {
-            if self.target == prior.target
-                || (cfg!(windows)
-                    && self
-                        .target
-                        .as_os_str()
-                        .eq_ignore_ascii_case(prior.target.as_os_str()))
-            {
-                return Err(format!("Already queued: {}", self.target.display()));
-            }
-            if self.directory.volume == prior.directory.volume {
-                free = free.saturating_sub(prior.estimate.output);
+    /// Check a fresh single-volume batch at its intended queue position.
+    /// Use the first file's free-space snapshot, before split reservations.
+    /// Jobs on other volumes are unaffected. Only published bytes survive
+    /// between jobs, and each job needs its own scratch while active.
+    pub fn check_queue<'a>(
+        batch: &'a [Self],
+        pending: impl ExactSizeIterator<Item = &'a Job> + Clone,
+        editing: Option<usize>,
+        immediate: bool,
+    ) -> Result<()> {
+        if let Some(index) = editing
+            && (batch.len() != 1 || index >= pending.len())
+        {
+            return Err("Select one pending output to edit".into());
+        }
+        let Some(first) = batch.first() else {
+            return Ok(());
+        };
+        let position = editing.unwrap_or(if immediate { 0 } else { pending.len() });
+        let mut free = first.available;
+        for job in pending
+            .clone()
+            .take(position)
+            .chain(batch)
+            .chain(pending.skip(position + usize::from(editing.is_some())))
+        {
+            if job.directory.volume == first.directory.volume {
+                job.estimate
+                    .check(free)
+                    .map_err(|e| format!("{}: {e}", job.target.display()))?;
+                free -= job.estimate.output;
             }
         }
-        self.estimate.check(free)
+        Ok(())
+    }
+
+    /// Match queued names without filesystem probes during text edits.
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.target == other.target
+            || (cfg!(windows)
+                && self
+                    .target
+                    .as_os_str()
+                    .eq_ignore_ascii_case(other.target.as_os_str()))
     }
 
     /// Replan and verify independently of any earlier job's outcome.
@@ -340,12 +361,7 @@ impl InspectionCache {
                 let mut plan = plan::prepare_cached(&edit, false, cancel, mode, Some(self))?;
                 plan.declaration = check_format(&plan, format, &muxers, cancel)?;
                 let annotations = tags.prepare(&edit, format, &plan)?;
-                let size = space::estimate(
-                    &plan,
-                    format,
-                    annotations.overhead(),
-                    direct::eligible(&plan),
-                )?;
+                let size = space::estimate(&plan, format, &annotations)?;
                 size.check(free)?;
                 Ok(size)
             };
@@ -498,7 +514,7 @@ mod tests {
             .unwrap();
             let job = &jobs[0];
             let size = job.estimate();
-            assert!(size.output > 65536 && size.temporary > size.output);
+            assert!(size.output > 65536 && size.temporary == 65536);
             assert!(size.check(size.peak() - 1).is_err());
             size.check(size.peak()).unwrap();
             let done = job.run(&RUN).unwrap();
@@ -511,6 +527,67 @@ mod tests {
             )));
             assert!(job.run(&RUN).is_err());
         }
+    }
+
+    /// Make a single job scratch-heavy. Running it first releases the
+    /// scratch in time for the other output, while appending it cannot fit.
+    #[test]
+    fn queue_peak_follows_position_and_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut jobs = preflight(
+            Arc::new(fixture(dir.path())),
+            Container::Matroska,
+            &dir.path().join("queue.mkv"),
+            &Mode::Video,
+            &Metadata::default(),
+            Scope::Clips,
+            &RUN,
+        )
+        .unwrap();
+        let mut candidate = jobs.remove(0);
+        candidate.estimate.temporary += jobs[0].estimate.output;
+        candidate.available = candidate.estimate.peak();
+        let batch = std::slice::from_ref(&candidate);
+        assert!(Job::check_queue(batch, jobs.iter(), None, true).is_ok());
+        assert!(Job::check_queue(batch, jobs.iter(), None, false).is_err());
+        jobs.insert(0, candidate.clone());
+        assert!(Job::check_queue(batch, jobs.iter(), Some(0), false).is_ok());
+        jobs[1].estimate.temporary += 1;
+        assert!(Job::check_queue(batch, jobs.iter(), Some(0), false).is_err());
+        jobs[1].directory.volume ^= 1;
+        assert!(Job::check_queue(batch, jobs.iter(), Some(0), false).is_ok());
+    }
+
+    /// Remove native decode evidence from a prepared plan to exercise the
+    /// segmented budget without relying on demuxer-specific DTS recovery.
+    #[test]
+    fn streaming_counts_repeated_video_once_per_selected_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let edit = fixture(dir.path());
+        let mut plan = plan::prepare_mode(&edit, false, &RUN, &Mode::Video).unwrap();
+        let estimate =
+            |plan: &Plan| space::estimate(plan, Container::Matroska, &Default::default()).unwrap();
+        let before = estimate(&plan);
+        assert!(before.direct);
+        let clip = &plan.clips[0];
+        let source = plan.sources.get_mut(&clip.clip.source).unwrap();
+        let packet = &mut source.video_packets[clip.video.start];
+        packet.size = (packet.bytes().unwrap() + 1000000).to_string();
+        let streamed = estimate(&plan);
+        assert_eq!(streamed.peak(), before.peak() + 2000000);
+        assert_eq!(streamed.temporary, before.temporary);
+        let clip = &mut plan.clips[0];
+        clip.grid = None;
+        plan.sources
+            .get_mut(&clip.clip.source)
+            .unwrap()
+            .video_packets[clip.video.start]
+            .dts = None;
+        let segmented = estimate(&plan);
+        assert!(!segmented.direct);
+        assert_eq!(segmented.output, streamed.output);
+        assert!(segmented.temporary > streamed.output);
+        assert!(segmented.check(streamed.peak()).is_err());
     }
 
     /// A mounted drive can point somewhere else between preflight and Run.
@@ -555,7 +632,7 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         let mut later = prepare(Scope::Timeline).unwrap();
         later[0].available = later[0].estimate.peak();
-        assert!(later[0].check_waiting(jobs.iter()).is_err());
+        assert!(Job::check_queue(&later, jobs.iter(), None, false).is_err());
         assert_eq!(
             jobs[0].target(),
             dir.path().canonicalize().unwrap().join("out-001.mkv")

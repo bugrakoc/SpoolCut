@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.4.** Integrate the export queue and update peak
-storage estimates. The [changelog](CHANGELOG.md) covers previous releases.
+**Next milestone — 0.13.5.** Qualify the isolated exporter on packaged
+Linux and Windows builds. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -59,13 +59,15 @@ all user-facing capabilities in each release.
 
 ### 0.13.4 — Queue and storage integration
 
-- [ ] Connect all supported desktop and CLI modes to the new backend.
+- [x] Connect all supported desktop and CLI modes to the new backend.
   Preserve responsive automatic preflight, queue editing, progress and
   cancellation. Recheck available space at execution.
-- [ ] Estimate peak concurrent files per filesystem. Count the staged
+- [x] Estimate peak concurrent files per filesystem. Count the staged
   output once, include actual audio scratch and muxing overhead, and
   exclude duplicate video storage on streaming paths. Keep estimates
   accurate for any remaining legacy paths.
+
+[Queue and storage checks](docs/BUILD.md#0134-development-checks)
 
 ### 0.13.5 — Cross-platform qualification
 

@@ -52,6 +52,45 @@ destination and cancellation, then publishes without replacement. A forced
 process termination can leave private scratch files. Export never resumes
 from a previous staging directory.
 
+### 0.13.4 development checks
+
+Desktop preflight and the worker use the same writer selection and size
+calculation. The worker rebuilds the plan and checks the staging volume
+before rendering or copying. Publication keeps the staged file on that
+volume. The queue uses the latest batch's free-space snapshot for that
+volume and subtracts only retained outputs as it walks the proposed order.
+A different volume is unaffected. Text changes update the output budget
+locally and compare the revised muxing peak with the audio preparation peak.
+
+Native AAC rendering holds a growing PCM track alongside one decoded
+source. Explicit encoding holds that track alongside one filtered clip.
+Those scratch inputs disappear before muxing. Replacement audio needs
+only its raw track. Direct PCM copy extracts complete packets beside
+the previous output prefix, then retains the trimmed slice while writing
+the cut. Segmented joins retain all segments and trimmed slices. Estimates
+include allowances for headers, indexes, metadata and allocation rounding.
+They cannot reserve disk space or predict exact filesystem usage.
+
+On Linux with a C compiler, run `python3 tests/storage.py target/release/spoolcut`
+and repeat with `target/release/spoolcut-desktop`. The test overrides
+`statvfs` for private staging paths and checks rejection, cleanup and
+publication at the estimated threshold. Run `tests/worker.py` and
+`tests/direct.py` as described above and below for lifecycle and media checks.
+
+Linux checks passed with libavformat 63. Formatting, Clippy, the locked
+release build and both locked test configurations passed with 106 active
+tests each. The worker lifecycle suite passed. Both release entry points
+passed direct remux and storage checks. A repeated-cut MP4 measured
+384,395 bytes. Both accepted 461,980 simulated free bytes and rejected
+461,979 with no publication or staging residue.
+
+The system FFmpeg lacked libx264 for fixture generation. With FFmpeg
+and FFprobe 7.1.5, the audio, native-audio, pcm and interrupt cases in
+`tests/stream_copy.py` passed, as did the separately enabled Qt 0.6.0
+and VFR thumbnail tests. The desktop executable ran in CLI mode.
+Interactive desktop use, actual disk exhaustion, large-project peak
+measurements, packaged builds and Windows remain unverified here.
+
 ### 0.13.3 development checks
 
 The direct writer uses the planner's rational presentation and decode
@@ -102,8 +141,8 @@ Copied PCM uses one extraction of complete packets and one verified slice
 per clip. The writer releases each slice after use and keeps a continuous
 sample count. Rendered and replacement PCM use the prepared raw track.
 Native rendering also needs the largest decoded source, and explicit
-encoding needs room for a rendered clip. Estimates still include a
-conservative segment allowance until 0.13.4. Audio-only exports keep their
+encoding needs room for a rendered clip. In 0.13.2 estimates included a
+conservative segment allowance. Audio-only exports keep their
 existing audio paths and never write video segments.
 
 Run `python3 tests/direct.py target/release/spoolcut` with generated fixtures
@@ -131,8 +170,7 @@ decode order to reach each half-open range. Late or repeated cuts can
 reread a source prefix. One reusable AVPacket feeds the single-stream
 muxer. FFmpeg maintains its own I/O buffers and container indexes.
 Planning and independent FFprobe verification still retain per-packet
-evidence. Peak space estimates still include the legacy segment allowance
-pending the storage work in 0.13.4.
+evidence. In 0.13.1 peak space estimates included the legacy segment allowance.
 
 After generating fixtures, run `python3 tests/direct.py target/release/spoolcut`
 on Linux. The test rejects segmented muxing, observes the private staging
