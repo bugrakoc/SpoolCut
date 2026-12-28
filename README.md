@@ -12,7 +12,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This guide describes 0.13.4 development based on 1.0.0-rc.4.
+This guide describes 0.13.5 development based on 1.0.0-rc.4.
 The stable download has different audio defaults and export controls.
 See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
 for that build.

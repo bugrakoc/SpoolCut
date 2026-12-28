@@ -24,7 +24,7 @@ jobs:
       - name: Prepare the Debian build container
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 \
+          apt-get install -y --no-install-recommends git ca-certificates curl g++ pkg-config python3 python3-psutil \
             ffmpeg libavformat-dev libavcodec-dev libavutil-dev libmpv-dev libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-xkb1 libdbus-1-3 fonts-dejavu-core x11-utils xvfb xauth xdotool \
             squashfs-tools xz-utils zstd
@@ -68,6 +68,8 @@ jobs:
           cp dist/*.AppImage 'dist/Relocated ü/SpoolCut.AppImage'
           image="$PWD/dist/Relocated ü/SpoolCut.AppImage"
           fixtures="$PWD/fixtures"
+          "$image" --appimage-extract > /dev/null
+          python3 tests/blocked_probe.py squashfs-root/bin
           SPOOLCUT_EGUI_GUI=software SPOOLCUT_EGUI_VIDEO=software xvfb-run -a -s '-screen 0 1280x800x24' \
             env PATH=/usr/bin:/bin "$image" --appimage-extract-and-run --smoke "$fixtures" \
             > dist/render-software.log 2>&1 || {
@@ -255,6 +257,12 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & $python scripts/verify-packaged-export.py $exe fixtures/avc-aac-ntsc.mp4 |
             Tee-Object 'dist/export.txt'
+      - name: Kill the worker during relocated ZIP verification
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install psutil
+          python tests/blocked_probe.py 'dist/Relocated ü/SpoolCut/bin'
       - name: Exercise native Windows clipboard shortcuts
         id: native_clipboard
         continue-on-error: true

@@ -48,14 +48,17 @@ fn executable() -> Result<PathBuf> {
 /// The Unix process group includes any media tool left by a crashed worker.
 struct Worker {
     process: Child,
-    reaped: bool,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    exit: Option<std::process::ExitStatus>,
 }
 
-impl Drop for Worker {
-    fn drop(&mut self) {
-        if self.reaped {
-            return;
-        }
+impl Worker {
+    /// A descendant may still hold a protocol pipe open after worker death.
+    /// Release containment immediately, before waiting for the reader's EOF.
+    fn terminate_tree(&mut self) {
+        #[cfg(windows)]
+        drop(self.job.take());
         #[cfg(unix)]
         {
             let pid = self.process.id() as i32;
@@ -67,6 +70,26 @@ impl Drop for Worker {
                 }
             }
         }
+    }
+
+    /// Cache the status so a reaped process group is never targeted twice.
+    fn poll(&mut self) -> Result<Option<std::process::ExitStatus>> {
+        if self.exit.is_none() {
+            self.exit = self.process.try_wait().map_err(|e| e.to_string())?;
+            if self.exit.is_some() {
+                self.terminate_tree();
+            }
+        }
+        Ok(self.exit)
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if self.exit.is_some() {
+            return;
+        }
+        self.terminate_tree();
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -99,10 +122,16 @@ fn supervise(
         process: command
             .spawn()
             .map_err(|e| format!("Cannot start {}: {e}", path.display()))?,
-        reaped: false,
+        #[cfg(windows)]
+        job: None,
+        exit: None,
     };
     #[cfg(windows)]
-    let _job = contain(&child.process)?;
+    {
+        // Assign before Start can launch tools. Only the supervisor owns
+        // the non-inheritable kill-on-close job handle.
+        child.job = Some(contain(&child.process)?);
+    }
     let mut input = child.process.stdin.take().unwrap();
     let mut output = BufReader::new(child.process.stdout.take().unwrap());
     let (tx, rx) = mpsc::sync_channel(1);
@@ -148,11 +177,21 @@ fn supervise(
     let mut deadline = Some(Instant::now() + Duration::from_secs(30));
     let mut stopping = false;
     let mut result = None;
+    let mut drain_until = None;
     loop {
         if !stopping && cancel.load(Ordering::Relaxed) {
             stopping = true;
             let _ = stop.send(());
             deadline = Some(Instant::now() + GRACE);
+        }
+        // Exit and protocol delivery are independent. Preserve queued errors,
+        // completion and trailing-data checks even when exit wins the race.
+        if drain_until.is_none() && child.poll()?.is_some() {
+            drain_until = Some(Instant::now() + Duration::from_secs(2));
+        }
+        if drain_until.is_some_and(|d| Instant::now() >= d) {
+            media::check_cancel(cancel)?;
+            return Err("Export worker exited with an open protocol pipe".into());
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             media::check_cancel(cancel)?;
@@ -184,8 +223,7 @@ fn supervise(
                 media::check_cancel(cancel)?;
                 let done = result.ok_or("Export worker exited without completion")?;
                 loop {
-                    if let Some(status) = child.process.try_wait().map_err(|e| e.to_string())? {
-                        child.reaped = true;
+                    if let Some(status) = child.poll()? {
                         if status.success() {
                             return Ok(done);
                         }

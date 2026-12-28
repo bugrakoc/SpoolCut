@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.5 (unreleased)
+
+- Detect worker exit while a media tool still holds a pipe open. Stop
+  remaining tools and drain buffered responses before deciding whether
+  the verified output can be published.
+
 ## 0.13.4 (unreleased)
 
 - Show estimated output and peak space per file. Streaming exports count

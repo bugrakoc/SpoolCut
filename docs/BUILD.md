@@ -52,6 +52,24 @@ destination and cancellation, then publishes without replacement. A forced
 process termination can leave private scratch files. Export never resumes
 from a previous staging directory.
 
+### 0.13.5 worker recovery
+
+Run `python3 tests/blocked_probe.py target/release` with Rust, FFprobe
+and Python psutil installed. For packages, pass the extracted AppImage
+or portable ZIP's bin directory. The test blocks staged hash verification,
+kills only the worker and checks both command entry points for failure
+and cleanup within five seconds, then retries. It also exercises probe
+failure, a destination race and parent death in separate directories.
+Parent death cannot guarantee removal of the parent's private directory.
+
+The supervisor polls exit independently of pipe EOF. Windows creates
+a non-inheritable kill-on-close job before handing over the request.
+The worker redirects tool streams, but the supervisor cannot assume
+that no additional copies of protocol handles exist. It closes the job
+on observed exit or early return. Unix targets the worker process group.
+Buffered completion still requires EOF without trailing data and a
+successful exit. A separate two-second drain deadline bounds stuck pipes.
+
 ### 0.13.4 development checks
 
 Desktop preflight and the worker use the same writer selection and size

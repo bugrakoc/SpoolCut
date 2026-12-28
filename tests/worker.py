@@ -85,6 +85,18 @@ print(json.dumps(frame), flush=True)
             assert dest.read_bytes() == b"other"
             dest.unlink()
         assert not dest.exists() and not list(root.glob(".spoolcut-*"))
+    # Keep stdout open beyond a failed peer's lifetime. Waiting for EOF
+    # before checking exit would leave this descendant alive for a minute.
+    worker.write_text(peer.split('frame["message"]')[0] + """
+import subprocess
+print(json.dumps(dict(frame, message={"progress": 5})), flush=True)
+child = subprocess.Popen(["sleep", "60"])
+Path("holder").write_text(str(child.pid))
+sys.exit(7)
+""")
+    result = subprocess.run(args, env=env, cwd=root, capture_output=True, timeout=5)
+    assert result.returncode == 1 and stopped(int((root / "holder").read_text())), result
+    assert not dest.exists() and not list(root.glob(".spoolcut-*"))
     shutil.copy2(real, worker)
     env["SPOOLCUT_EGUI_FFPROBE"] = str(root / "absent-probe")
     rejected(b"absent-probe")
