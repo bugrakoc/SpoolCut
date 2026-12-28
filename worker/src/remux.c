@@ -10,6 +10,8 @@ typedef struct {
     AVFormatContext *in, *aac, *out;
     AVPacket *packet;
     AVRational rate;
+    uint8_t *record;
+    int record_size;
     int video, audio, delayed, pcm_rate, channels;
     int (*interrupt)(void *);
 } Remux;
@@ -18,6 +20,7 @@ typedef struct {
 void sc_free(Remux *r) {
     avformat_close_input(&r->in);
     avformat_close_input(&r->aac);
+    av_freep(&r->record);
     av_packet_free(&r->packet);
     if (r->out) {
         avio_closep(&r->out->pb);
@@ -50,6 +53,36 @@ int sc_tag(Remux *r, const char *key, const char *value) {
     return av_dict_set(&r->out->metadata, key, value, 0);
 }
 
+// Hold the padded decoder record until the first video selection transfers
+// ownership to AVCodecParameters. sc_free handles an earlier failure.
+int sc_configuration(Remux *r, const uint8_t *record, int size) {
+    if (r->out->nb_streams || r->record || size <= 0 ||
+        size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) return AVERROR(EINVAL);
+    r->record = av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (!r->record) return AVERROR(ENOMEM);
+    memcpy(r->record, record, size);
+    r->record_size = size;
+    return 0;
+}
+
+// avformat_free_context owns each chapter as soon as it enters the array.
+int sc_chapter(Remux *r, int64_t start, int64_t end, const char *title) {
+    AVFormatContext *out = r->out;
+    if (out->nb_streams || start < 0 || end <= start || out->nb_chapters == UINT_MAX)
+        return AVERROR(EINVAL);
+    AVChapter **list = av_realloc_array(out->chapters, out->nb_chapters + 1, sizeof(*list));
+    if (!list) return AVERROR(ENOMEM);
+    out->chapters = list;
+    AVChapter *chapter = av_mallocz(sizeof(*chapter));
+    if (!chapter) return AVERROR(ENOMEM);
+    list[out->nb_chapters++] = chapter;
+    chapter->id = out->nb_chapters;
+    chapter->time_base = (AVRational){1, 1000000000};
+    chapter->start = start;
+    chapter->end = end;
+    return av_dict_set(&chapter->metadata, "title", title, 0);
+}
+
 // The first selected stream supplies the decoder configuration. Do not
 // inherit source tags, time offsets or unselected tracks.
 static int header(Remux *r, AVStream *source) {
@@ -57,6 +90,12 @@ static int header(Remux *r, AVStream *source) {
     if (!stream) return AVERROR(ENOMEM);
     int err = avcodec_parameters_copy(stream->codecpar, source->codecpar);
     if (err < 0) return err;
+    if (r->record) {
+        av_freep(&stream->codecpar->extradata);
+        stream->codecpar->extradata = r->record;
+        stream->codecpar->extradata_size = r->record_size;
+        r->record = NULL;
+    }
     stream->codecpar->codec_tag = 0;
     stream->disposition = AV_DISPOSITION_DEFAULT;
     stream->sample_aspect_ratio = source->sample_aspect_ratio;

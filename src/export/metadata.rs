@@ -15,7 +15,7 @@ pub struct Metadata {
 #[derive(Default)]
 pub(super) struct Annotations {
     tags: Vec<(&'static str, String)>,
-    chapters: Vec<(i64, i64, String)>,
+    pub(super) chapters: Vec<(i64, i64, String)>,
 }
 
 fn nanoseconds(time: Time) -> Result<i64> {

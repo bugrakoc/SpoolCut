@@ -1,7 +1,7 @@
 # SpoolCut roadmap
 
-**Next milestone — 0.13.3.** Extend direct remuxing to retiming, supported
-VFR cases and container parity. The [changelog](CHANGELOG.md) covers previous releases.
+**Next milestone — 0.13.4.** Integrate the export queue and update peak
+storage estimates. The [changelog](CHANGELOG.md) covers previous releases.
 
 ## 0.13.x — Isolated export worker and streaming remux
 
@@ -49,11 +49,13 @@ all user-facing capabilities in each release.
 
 ### 0.13.3 — Timing and container parity
 
-- [ ] Cover fixed-rate retiming and supported VFR cases with rational
+- [x] Cover fixed-rate retiming and supported VFR cases with rational
   timestamp conversion. Verify B-frames, repeated sources, mixed speeds,
   discontinuities and tail corrections against rc.4.
-- [ ] Match supported MKV, MOV, MP4 and audio-only combinations, metadata,
+- [x] Match supported MKV, MOV, MP4 and audio-only combinations, metadata,
   chapter rules and rejection of incompatible inputs.
+
+[Timing and container checks](docs/BUILD.md#0133-development-checks)
 
 ### 0.13.4 — Queue and storage integration
 

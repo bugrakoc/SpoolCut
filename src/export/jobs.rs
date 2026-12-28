@@ -344,7 +344,7 @@ impl InspectionCache {
                     &plan,
                     format,
                     annotations.overhead(),
-                    direct::eligible(&plan, &tags),
+                    direct::eligible(&plan),
                 )?;
                 size.check(free)?;
                 Ok(size)
@@ -434,6 +434,7 @@ mod tests {
             let report = job.run(&RUN).unwrap().report;
             assert!(report.contains(&format!("{count} copied packets")));
             assert!(report.contains("30/1 FPS"));
+            assert!(report.contains("(direct remux)"));
         }
         let split = parts(edit, Scope::Chapters, true).unwrap();
         assert_eq!(split.len(), 2);
@@ -453,7 +454,15 @@ mod tests {
     #[test]
     fn annotated_files_round_trip_and_report_verified_sizes() {
         let dir = tempfile::tempdir().unwrap();
-        let edit = Arc::new(fixture(dir.path()));
+        let mut edit = fixture(dir.path());
+        // A second chapter between packet ticks catches accidental rounding
+        // to the video or Matroska millisecond clock.
+        edit.sequence.markers.push(Marker {
+            position: Time::new(1_500_000_001, 1_000_000_000).unwrap(),
+            name: "Second".into(),
+            color: [0; 3],
+        });
+        let edit = Arc::new(edit);
         for format in Container::VIDEO {
             let path = dir.path().join("export").with_extension(format.extension());
             let mut tags = Metadata {
@@ -494,6 +503,7 @@ mod tests {
             size.check(size.peak()).unwrap();
             let done = job.run(&RUN).unwrap();
             assert!(done.report.contains("72 copied packets"));
+            assert!(done.report.contains("(direct remux)"));
             assert!(done.report.contains("Audio — omitted"));
             assert!(done.report.contains(&format!(
                 "verified file {} bytes",

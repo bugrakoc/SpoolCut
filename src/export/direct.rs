@@ -7,6 +7,10 @@ use super::*;
 pub trait VideoWriter: Sized {
     /// Create a seekable file in the worker's private directory.
     fn create(output: &Path, muxer: &str, rate: Time, metadata: &Metadata) -> Result<Self>;
+    /// Install the validated decoder record before writing the header.
+    fn configuration(&mut self, record: &[u8]) -> Result<()>;
+    /// Add a validated Matroska chapter with exact nanosecond boundaries.
+    fn chapter(&mut self, start: i64, end: i64, title: &str) -> Result<()>;
     /// Configure packed signed 24-bit little-endian audio before video selection.
     fn pcm(&mut self, rate: i64, channels: usize) -> Result<()>;
     /// Submit one whole AAC frame (None) or packed PCM on the sample clock.
@@ -26,20 +30,15 @@ pub trait VideoWriter: Sized {
     fn finish(self) -> Result<()>;
 }
 
-/// Preserve the segmented path for timing that needs reconstruction,
-/// including Matroska inputs with missing initial decode timestamps.
-pub(super) fn eligible(plan: &Plan, metadata: &Metadata) -> bool {
+/// A conformed CFR grid supplies decode order even without initial DTS.
+/// Leave incomplete native clocks to the segmented exporter.
+pub(super) fn eligible(plan: &Plan) -> bool {
     !plan.mode.audio_only()
-        && !metadata.chapters
-        && plan.declaration.is_none()
-        && plan.clips.iter().all(|c| {
-            let source = &plan.sources[&c.clip.source];
-            c.speed == Time::ONE
-                && source.info.cfr
-                && (c.grid.is_some()
-                    || source.video_packets[c.video.clone()]
-                        .iter()
-                        .all(|p| p.dts.is_some()))
+        && plan.clips.iter().all(|clip| {
+            clip.grid.is_some()
+                || plan.sources[&clip.clip.source].video_packets[clip.video.clone()]
+                    .iter()
+                    .all(|p| p.dts.is_some())
         })
 }
 
@@ -96,6 +95,7 @@ pub(super) fn write<W: VideoWriter>(
     output: &Path,
     muxer: &str,
     metadata: &Metadata,
+    chapters: &[(i64, i64, String)],
     track: Option<&audio::Track>,
     hash: &mut Sha256,
     cancel: &AtomicBool,
@@ -103,6 +103,16 @@ pub(super) fn write<W: VideoWriter>(
 ) -> Result<i64> {
     let delay = video_delay(plan, cancel)?;
     let mut writer = W::create(output, muxer, plan.rate, metadata)?;
+    if let Some(target) = plan.declaration {
+        // All sources passed the common configuration and codec budget checks.
+        // Only the output header changes, never the compressed pictures.
+        let first = &plan.sources[&plan.clips[0].clip.source];
+        writer.configuration(&video::target_config(first, Some(target))?)?;
+    }
+    for (start, end, name) in chapters {
+        media::check_cancel(cancel)?;
+        writer.chapter(*start, *end, name)?;
+    }
     let mut pcm = if let Some(track) = track {
         writer.pcm(track.rate, track.channels)?;
         Some(Pcm::open(

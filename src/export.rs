@@ -152,7 +152,7 @@ pub fn stage_job<W: VideoWriter>(
         .map_err(|error| error.to_string())?;
     let parent = process::resolved_path(stage.path()).map_err(|error| error.to_string())?;
     let annotations = metadata.prepare(edit, format, &plan)?;
-    let direct = direct::eligible(&plan, metadata);
+    let direct = direct::eligible(&plan);
     let estimate = space::estimate(&plan, format, annotations.overhead(), direct)?;
     estimate.check(space::available(&parent)?)?;
     let manifest = parent.join("timeline.ffconcat");
@@ -167,6 +167,7 @@ pub fn stage_job<W: VideoWriter>(
             &output,
             muxer,
             metadata,
+            &annotations.chapters,
             track.as_ref(),
             &mut pcm_hash,
             cancel,

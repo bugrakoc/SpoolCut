@@ -42,15 +42,52 @@ An explicit cancel message or stdin closure requests cancellation.
 Progress, errors and completion use stdout. Diagnostics use stderr.
 
 The worker reopens sources and rebuilds the packet plan with hashes.
-For native-speed constant-rate video without chapters or codec declaration
-changes, it writes directly to a seekable staged file when the plan has
-a picture grid or complete decode timestamps. Other video jobs retain
-the segmented FFmpeg exporter. Both paths require
+For video it writes directly to a seekable staged file when each cut has
+a conformed CFR picture grid or complete decode timestamps. Incomplete
+native clocks retain the segmented FFmpeg path where supported. A missing
+clock required by the planner still fails preflight. Both paths require
 independent verification. A direct remux error aborts the job. The parent
 requires completion, clean protocol EOF and successful exit, rechecks the
 destination and cancellation, then publishes without replacement. A forced
 process termination can leave private scratch files. Export never resumes
 from a previous staging directory.
+
+### 0.13.3 development checks
+
+The direct writer uses the planner's rational presentation and decode
+offsets. Video-only CFR uses picture ordinals. VFR scales source intervals
+and rebases decode time at each cut. A shared decode lead accommodates
+reordered pictures across speed changes. Presentation and decode tails
+can fall on different packets. Native audio keeps its original video clock.
+The muxer converts microseconds to the output stream time base.
+
+Before opening the first video stream the worker installs any validated
+AVC or HEVC decoder record and adds requested MKV chapters in nanoseconds.
+The staged probe checks configuration, payloads, timing, requested tags
+and chapter boundaries before publication. MKA uses the existing audio
+exporter. ISO and WAV chapter requests remain unsupported.
+
+With generated fixtures and codec-enabled FFmpeg tools on PATH, run
+`python3 tests/timing_parity.py target/release/spoolcut /path/to/rc4/spoolcut`.
+Build the reference CLI separately from `dev/1.0` at `0e07200`. The test
+blocks video segment creation for the candidate and compares ordered
+packet hashes, codec levels, PTS, ISO DTS and file endpoints with rc.4.
+
+On Linux with libavformat 63, all nine comparisons passed across MP4,
+MOV and MKV for repeated cuts with a shifted source origin, mixed native
+and retimed VFR footage, and a shortened final frame. Formatting, Clippy,
+the locked release build and 103 tests in each feature configuration
+passed. An earlier concurrent Cargo run failed to locate the worker in
+three tests. Both full suites passed on rerun. The worker lifecycle,
+both CLI entry points in `tests/direct.py`, VFR thumbnail regression and
+all 18 generated `tests/stream_copy.py` scenarios passed.
+
+The Qt 0.6.0 comparison passed with FFmpeg and FFprobe 7.1.5. With
+system tools 9.0.3 the MP4 comparison failed on the last decoded video
+packet's duration (33367 µs versus Qt's 33366 µs). The complete MP4
+packet table for that edit matched rc.4 with the same system tools.
+Camera files, interactive desktop use, packaged builds and Windows
+remain unverified for this milestone.
 
 ### 0.13.2 development checks
 

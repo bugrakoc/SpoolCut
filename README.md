@@ -12,7 +12,7 @@ Effects, transitions and multitrack compositing are outside that workflow.
 **Latest stable release: [SpoolCut 0.12.0](https://github.com/bugrakoc/SpoolCut/releases/tag/v0.12.0)**.
 Available for Linux x86-64 and Windows 11 x86-64.
 
-This guide describes 0.13.2 development based on 1.0.0-rc.4.
+This guide describes 0.13.3 development based on 1.0.0-rc.4.
 The stable download has different audio defaults and export controls.
 See the [stable guide](https://github.com/bugrakoc/SpoolCut/blob/v0.12.0/README.md)
 for that build.
@@ -166,11 +166,12 @@ Choose a new name in an existing directory. Automatic preflight checks each file
 including the muxer, stream policy, cuts, destination and available space.
 Checks repeat automatically after settings change. Estimates include retained
 media and an allowance for container headers and packet indexes.
-Native-speed CFR video exports can stream directly into one staged file
-with original AAC, copied PCM, rendered or replacement PCM, or no audio.
-Chapters, codec declaration changes and some source timing still require
-temporary segments. PCM workflows use additional audio files. Space checks
-still reserve segment space conservatively for direct exports.
+The worker can stream video into one staged MP4, MOV or MKV, including
+fixed-rate retiming, supported variable timing and MKV chapters. The same
+audio and codec compatibility checks apply. Native timelines without
+complete decode timestamps may still require temporary segments.
+PCM workflows use additional audio files. Space checks still reserve
+segment space conservatively for direct exports.
 Free space can change. SpoolCut rechecks each job and never
 replaces an existing output.
 

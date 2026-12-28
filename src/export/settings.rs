@@ -430,6 +430,47 @@ mod tests {
         }
     }
 
+    /// Chapter positions refer to the timeline, even when the first complete
+    /// AAC frame starts later. M4A cannot carry the verified chapter layout.
+    #[test]
+    fn audio_only_chapters_preserve_the_timeline_origin() {
+        use crate::{
+            edit::Marker,
+            export::{Metadata, Mode, export_with},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut edit = audio_edit(dir.path().join("aac.mp4"), "aac", &cancel);
+        edit.sequence.markers.push(Marker {
+            position: Time::ZERO,
+            name: "First cue".into(),
+            color: [0; 3],
+        });
+        let tags = Metadata {
+            chapters: true,
+            title: "Audio ü".into(),
+            ..Default::default()
+        };
+        let export = |format: Container| {
+            let path = dir.path().join("audio").with_extension(format.extension());
+            export_with(
+                &edit,
+                format,
+                &path,
+                &Mode::Audio,
+                &tags,
+                None,
+                &cancel,
+                &mut |_| {},
+            )
+        };
+        let report = export(Container::Mka).unwrap().report;
+        assert!(report.contains("Video — omitted"));
+        assert!(report.contains("Verified chapter count for requested markers — 1"));
+        assert!(export(Container::M4a).err().unwrap().contains("MKV or MKA"));
+        assert!(!dir.path().join("audio.m4a").exists());
+    }
+
     /// Inflate only picture payloads to expose any accidental video
     /// reserve in the audio-only estimate. Exercise the exact space gate.
     #[test]

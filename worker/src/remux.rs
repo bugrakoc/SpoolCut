@@ -22,6 +22,8 @@ unsafe extern "C" {
         den: c_int,
         interrupt: extern "C" fn(*mut c_void) -> c_int,
     ) -> c_int;
+    fn sc_configuration(r: *mut c_void, record: *const u8, size: c_int) -> c_int;
+    fn sc_chapter(r: *mut c_void, start: i64, end: i64, title: *const c_char) -> c_int;
     fn sc_tag(r: *mut c_void, key: *const c_char, value: *const c_char) -> c_int;
     fn sc_select(
         r: *mut c_void,
@@ -125,6 +127,25 @@ impl VideoWriter for Writer {
             }
         }
         Ok(writer)
+    }
+
+    fn configuration(&mut self, record: &[u8]) -> Result<()> {
+        let size = record
+            .len()
+            .try_into()
+            .map_err(|_| "Video configuration overflow")?;
+        // SAFETY: the adapter copies exactly size bytes during this borrow.
+        check("setting decoder configuration", unsafe {
+            sc_configuration(self.handle.as_ptr(), record.as_ptr(), size)
+        })
+    }
+
+    fn chapter(&mut self, start: i64, end: i64, title: &str) -> Result<()> {
+        let title = string(title)?;
+        // SAFETY: the output owns the chapter and copies the terminated title.
+        check("setting chapter", unsafe {
+            sc_chapter(self.handle.as_ptr(), start, end, title.as_ptr())
+        })
     }
 
     fn pcm(&mut self, rate: i64, channels: usize) -> Result<()> {

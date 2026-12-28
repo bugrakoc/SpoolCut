@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.3 (unreleased)
+
+- Stream fixed-rate and supported variable-rate edits directly into MP4,
+  MOV and MKV. Use the planned rational timeline and shared decode lead
+  across repeated sources and speed changes.
+- Write verified AVC and HEVC declaration changes into the output header
+  and preserve exact Matroska chapter times without video segments.
+  Retain existing audio-only paths and compatibility checks.
+
 ## 0.13.2 (unreleased)
 
 - Interleave copied AAC with native-speed CFR video in the isolated worker.
